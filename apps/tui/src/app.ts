@@ -1,7 +1,7 @@
 import { createInterface, type Interface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
-import type { EventOf, SessionEvent, SessionId } from '@unagent/contracts';
-import { approvalPrompt, renderEvent } from './render.ts';
+import type { EventOf, SessionEvent, SessionId, SessionSnapshot } from '@unagent/contracts';
+import { approvalPrompt, renderEvent, renderSnapshot } from './render.ts';
 import { SessionClient } from './session-client.ts';
 
 export interface TuiOptions {
@@ -21,7 +21,7 @@ export class TuiApp {
   private readonly output: Writable;
   private readonly rl: Interface;
   private readonly ownInputs: string[] = [];
-  private pendingApproval: EventOf<'approval/requested'> | null = null;
+  private pendingApproval: Pick<EventOf<'approval/requested'>, 'requestId' | 'name' | 'args'> | null = null;
   private running = false;
   private streamed = false;
   private lastSigint = 0;
@@ -43,6 +43,7 @@ export class TuiApp {
         this.output.write(text);
       },
       onStatus: (message) => this.print(`[${message}]`),
+      onSnapshot: (snapshot) => this.onSnapshot(snapshot),
     });
     this.rl.on('line', (line) => void this.onLine(line.trim()));
     this.rl.on('SIGINT', () => void this.onInterruptKey());
@@ -114,6 +115,16 @@ export class TuiApp {
     const line = renderEvent(event, this.streamed);
     if (event.type === 'model/message') this.streamed = false;
     if (line !== null) this.print(line);
+  }
+
+  private onSnapshot(snapshot: SessionSnapshot): void {
+    this.running = snapshot.state === 'running';
+    for (const line of renderSnapshot(snapshot)) this.print(line);
+    const [pending] = snapshot.pendingApprovals;
+    if (pending !== undefined) {
+      this.pendingApproval = pending;
+      this.output.write(approvalPrompt(pending.name, pending.args));
+    }
   }
 
   private print(line: string): void {

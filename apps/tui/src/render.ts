@@ -1,4 +1,4 @@
-import type { EventOf, JsonValue, SessionEvent, ToolResult, TurnOutcome } from '@unagent/contracts';
+import type { EventOf, JsonValue, SessionEvent, SessionSnapshot, ToolResult, TurnOutcome } from '@unagent/contracts';
 
 const MAX_PREVIEW = 160;
 
@@ -53,3 +53,16 @@ export const renderEvent = (event: SessionEvent, streamed: boolean): string | nu
 
 export const approvalPrompt = (name: string, args: JsonValue): string =>
   `Approve ${name} ${preview(args, 200)}?  [y] once  [a] always this session  [n] deny: `;
+
+/** Transcript lines for a snapshot sent instead of a long replay. */
+export const renderSnapshot = (snapshot: SessionSnapshot): string[] => [
+  `[resynced at seq ${snapshot.lastSeq}]`,
+  ...snapshot.transcript.map((item) => {
+    switch (item.kind) {
+      case 'user': return `you> ${item.text}`;
+      case 'assistant': return `${item.text}${item.partial ? ' [interrupted]' : ''}`;
+      case 'tool': return `  ⚙ ${item.name} [${item.status}] ${item.summary}`;
+      case 'turn': return `[turn ${item.outcome}: ${item.detail}]`;
+    }
+  }),
+];

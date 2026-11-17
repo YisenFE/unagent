@@ -28,7 +28,7 @@ describe('daemon protocol', () => {
     const bad = await raw.client.call('initialize', { protocolVersion: 99, client: { name: 't' }, capabilities: [] }).catch((cause: unknown) => cause);
     expect((bad as RemoteError).data?.kind).toBe('version_unsupported');
     const ok = await raw.peer.request('initialize', { protocolVersion: 1, client: { name: 't', future: true }, capabilities: ['x'], extra: 1 });
-    expect(ok).toMatchObject({ protocolVersion: 1, capabilities: ['approval.multi-client'] });
+    expect(ok).toMatchObject({ protocolVersion: 1, capabilities: ['session.resume', 'session.resync', 'approval.multi-client'] });
     const created = await raw.peer.request('session.create', { cwd: '/tmp', someNewOption: 'ignored' });
     expect(created).toMatchObject({ state: 'idle', lastSeq: 1 });
   });
@@ -93,5 +93,35 @@ describe('daemon protocol', () => {
     expect(resolved).toMatchObject({ decision: 'deny', by: 'local-1' });
     await b.waitFor('turn/completed');
     expect(b.events.filter((event) => event.type === 'approval/resolved')).toHaveLength(1);
+  });
+
+  it('resumes a stored session after a daemon restart and serves a snapshot on resync', async () => {
+    const model = new FakeModel([say('first answer')]);
+    daemon = await startTestDaemon({ model });
+    const raw = await daemon.connect();
+    await raw.initialize();
+    const { sessionId } = await raw.client.call('session.create', { cwd: '/tmp' });
+    await raw.client.call('turn.submit', { sessionId, text: 'hello' });
+    await raw.waitFor('turn/completed');
+    await daemon.kernel.sessions.require(sessionId).log.flush();
+    const store = daemon.store.crashedCopy('process');
+    await daemon.stop();
+
+    daemon = await startTestDaemon({ model: new FakeModel([say('second answer')]), store });
+    const next = await daemon.connect();
+    await next.initialize();
+    const missing = await next.client.call('session.attach', { sessionId, afterSeq: 0 }).catch((cause: unknown) => cause);
+    expect((missing as RemoteError).data?.kind).toBe('session_not_found');
+    const resumed = await next.client.call('session.resume', { sessionId, afterSeq: 4 });
+    expect(resumed.events.map((event) => event.type)).toEqual(['model/message', 'turn/completed', 'session/resumed']);
+    const resync = await next.client.call('session.resync', { sessionId, afterSeq: 0 });
+    expect(resync.events).toEqual([]);
+    expect(resync.snapshot?.transcript).toEqual([
+      { kind: 'user', text: 'hello' },
+      { kind: 'assistant', text: 'first answer', partial: false },
+    ]);
+    await next.client.call('turn.submit', { sessionId, text: 'again' });
+    await next.waitFor('turn/completed');
+    expect(next.events.filter((event) => event.type === 'model/message').at(-1)).toMatchObject({ message: { text: 'second answer' } });
   });
 });

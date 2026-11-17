@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { HarnessError, type PluginDefinition, type PluginEntry } from '@unagent/contracts';
 import { approvalAuto } from '@unagent/plugin-approval-auto';
 import { approvalClient } from '@unagent/plugin-approval-client';
@@ -33,13 +34,37 @@ export const defaultProfile = (dataDir: string, env: NodeJS.ProcessEnv): PluginE
   { plugin: toolsShell },
 ];
 
-/** Profile file: `{ "plugins": [{ "use": "tools-fs", "config": {} }, ...] }`. */
+const isPluginDefinition = (value: unknown): value is PluginDefinition<unknown> =>
+  typeof value === 'object' && value !== null && typeof (value as PluginDefinition<unknown>).name === 'string'
+  && typeof (value as PluginDefinition<unknown>).apply === 'function'
+  && typeof (value as PluginDefinition<unknown>).resolveConfig === 'function';
+
+/**
+ * `use` is a built-in name, or a path (starting with "." or "/") to a module
+ * whose default export is a plugin. Plugins are trusted code chosen by the
+ * operator who owns the profile file; nothing here comes from a model or client.
+ */
+const resolvePlugin = async (profilePath: string, use: unknown, index: number): Promise<PluginDefinition<unknown>> => {
+  if (typeof use !== 'string') throw new HarnessError('config_invalid', `${profilePath}: plugins[${index}].use must be a string`);
+  if (!use.startsWith('.') && !use.startsWith('/')) {
+    const builtin = BUILTIN_PLUGINS[use];
+    if (builtin === undefined) throw new HarnessError('config_invalid', `${profilePath}: plugins[${index}].use "${use}" is not a built-in plugin`);
+    return builtin;
+  }
+  const module = (await import(pathToFileURL(resolve(dirname(profilePath), use)).href)) as { default?: unknown };
+  if (!isPluginDefinition(module.default)) {
+    throw new HarnessError('config_invalid', `${profilePath}: ${use} must default-export a plugin with name, resolveConfig and apply`);
+  }
+  return module.default;
+};
+
+/** Profile file: `{ "plugins": [{ "use": "tools-fs" }, { "use": "./my-plugin.ts", "config": {} }] }`. */
 export const loadProfileFile = async (path: string): Promise<PluginEntry[]> => {
   const parsed = JSON.parse(await readFile(path, 'utf8')) as { plugins?: { use?: unknown; config?: unknown }[] };
   if (!Array.isArray(parsed.plugins)) throw new HarnessError('config_invalid', `${path}: "plugins" must be an array`);
-  return parsed.plugins.map((entry, index) => {
-    const plugin = typeof entry.use === 'string' ? BUILTIN_PLUGINS[entry.use] : undefined;
-    if (plugin === undefined) throw new HarnessError('config_invalid', `${path}: plugins[${index}].use is not a known plugin`);
-    return { plugin, config: entry.config };
-  });
+  const entries: PluginEntry[] = [];
+  for (const [index, entry] of parsed.plugins.entries()) {
+    entries.push({ plugin: await resolvePlugin(path, entry.use, index), config: entry.config });
+  }
+  return entries;
 };

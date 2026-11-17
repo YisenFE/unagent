@@ -1,5 +1,5 @@
 import { createConnection, type Socket } from 'node:net';
-import type { ApprovalScope, RequestId, SessionEvent, SessionId, TurnId } from '@unagent/contracts';
+import type { ApprovalScope, RequestId, SessionEvent, SessionId, SessionSnapshot, TurnId } from '@unagent/contracts';
 import { LineDecoder, PROTOCOL_VERSION, RpcPeer, typedClient, type AttachResult, type TypedClient } from '@unagent/protocol';
 
 export interface SessionClientOptions {
@@ -10,6 +10,8 @@ export interface SessionClientOptions {
   onEvent(event: SessionEvent): void;
   onDelta(turnId: TurnId, text: string): void;
   onStatus(message: string): void;
+  /** Called instead of a long replay when the daemon sends a snapshot. */
+  onSnapshot(snapshot: SessionSnapshot): void;
 }
 
 /**
@@ -111,8 +113,12 @@ export class SessionClient {
     await client.call('initialize', { protocolVersion: PROTOCOL_VERSION, client: { name: 'unagent-tui' }, capabilities: [] });
     const result: AttachResult = this.sessionId === undefined
       ? await client.call('session.create', { cwd: this.options.cwd })
-      : await client.call('session.attach', { sessionId: this.sessionId, afterSeq: this.lastSeq });
+      : await client.call('session.resume', { sessionId: this.sessionId, afterSeq: this.lastSeq });
     this.sessionId = result.sessionId;
+    if (result.snapshot !== null) {
+      this.lastSeq = result.snapshot.lastSeq;
+      this.options.onSnapshot(result.snapshot);
+    }
     for (const event of [...result.events, ...buffered].sort((a, b) => a.seq - b.seq)) this.apply(event);
     buffered = null;
     this.client = client;

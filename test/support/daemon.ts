@@ -29,8 +29,8 @@ export interface RawClient {
   close(): void;
 }
 
-export const startTestDaemon = async (options: { model: FakeModel; tools?: ToolDefinition[]; extra?: PluginEntry[] }): Promise<TestDaemon> => {
-  const store = new MemorySessionStore();
+export const startTestDaemon = async (options: { model: FakeModel; tools?: ToolDefinition[]; extra?: PluginEntry[]; store?: MemorySessionStore }): Promise<TestDaemon> => {
+  const store = options.store ?? new MemorySessionStore();
   const kernel = await createKernel({
     plugins: [
       servicePlugin('model', options.model),

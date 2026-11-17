@@ -1,6 +1,6 @@
 import { isAbsolute } from 'node:path';
 import type { SessionId } from '@unagent/contracts';
-import type { Kernel, Principal, Session } from '@unagent/kernel';
+import { projectSnapshot, type Kernel, type Principal, type Session } from '@unagent/kernel';
 import {
   PROTOCOL_VERSION,
   RpcError,
@@ -16,7 +16,10 @@ import {
   type RpcPeer,
 } from '@unagent/protocol';
 
-export const SERVER_CAPABILITIES: Capability[] = ['approval.multi-client'];
+export const SERVER_CAPABILITIES: Capability[] = ['session.resume', 'session.resync', 'approval.multi-client'];
+
+/** A client further behind than this gets a snapshot instead of an event replay. */
+export const RESYNC_THRESHOLD = 1_000;
 
 /** One client connection: protocol methods mapped onto the kernel command bus. */
 export class ClientConnection {
@@ -39,7 +42,7 @@ export class ClientConnection {
     this.peer.close();
   }
 
-  protected attach(session: Session, afterSeq: number): AttachResult {
+  protected attach(session: Session, afterSeq: number, forceSnapshot = false): AttachResult {
     if (!this.subscriptions.has(session.id)) {
       const unsubscribe = session.subscribe((update) => {
         if (update.kind === 'event') this.peer.notify('session.event', { sessionId: session.id, event: update.event });
@@ -47,8 +50,12 @@ export class ClientConnection {
       });
       this.subscriptions.set(session.id, unsubscribe);
     }
-    const events = session.log.events.filter((event) => event.seq > afterSeq);
-    return { sessionId: session.id, state: session.state === 'running' ? 'running' : 'idle', lastSeq: session.log.lastSeq, events, snapshot: null };
+    const state = session.state === 'running' ? 'running' : 'idle';
+    const lastSeq = session.log.lastSeq;
+    if (forceSnapshot || lastSeq - afterSeq > RESYNC_THRESHOLD) {
+      return { sessionId: session.id, state, lastSeq, events: [], snapshot: projectSnapshot(session.log.events, state) };
+    }
+    return { sessionId: session.id, state, lastSeq, events: session.log.events.filter((event) => event.seq > afterSeq), snapshot: null };
   }
 
   protected async handle(method: string, raw: unknown): Promise<unknown> {
@@ -64,6 +71,10 @@ export class ClientConnection {
       }
       case 'session.attach':
         return this.attach(bus.read(this.principal, readSessionId(params)), readInteger(params, 'afterSeq', 0));
+      case 'session.resume':
+        return this.attach(await bus.resume(this.principal, readSessionId(params)), readInteger(params, 'afterSeq', 0));
+      case 'session.resync':
+        return this.attach(bus.read(this.principal, readSessionId(params)), 0, true);
       case 'turn.submit':
         return { inputId: await bus.submit(this.principal, readSessionId(params), readString(params, 'text')) };
       case 'turn.interrupt':

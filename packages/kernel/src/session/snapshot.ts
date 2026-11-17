@@ -1,0 +1,61 @@
+import type { JsonValue, RequestId, SessionEvent, SessionSnapshot, SessionView, ToolResult, TranscriptItem } from '@unagent/contracts';
+
+const BRIEF = 200;
+
+const brief = (value: JsonValue): string => {
+  const text = (typeof value === 'string' ? value : JSON.stringify(value)).replace(/\s+/g, ' ').trim();
+  return text.length > BRIEF ? `${text.slice(0, BRIEF - 1)}…` : text;
+};
+
+const resultSummary = (result: ToolResult): string => (result.status === 'ok' ? brief(result.output) : `${result.code}: ${brief(result.message)}`);
+
+interface Fold {
+  transcript: TranscriptItem[];
+  tools: Map<string, Extract<TranscriptItem, { kind: 'tool' }>>;
+  approvals: Map<RequestId, SessionSnapshot['pendingApprovals'][number]>;
+}
+
+type Folder = (fold: Fold, event: SessionEvent) => void;
+
+const FOLDERS: Partial<Record<SessionEvent['type'], Folder>> = {
+  'input/accepted': (fold, event) => {
+    if (event.type === 'input/accepted') fold.transcript.push({ kind: 'user', text: event.text });
+  },
+  'model/message': (fold, event) => {
+    if (event.type === 'model/message' && event.message.text !== '') {
+      fold.transcript.push({ kind: 'assistant', text: event.message.text, partial: event.partial });
+    }
+  },
+  'tool/requested': (fold, event) => {
+    if (event.type !== 'tool/requested') return;
+    const item = { kind: 'tool', callId: event.callId, name: event.name, status: 'pending', summary: brief(event.args) } as const;
+    const copy = { ...item };
+    fold.tools.set(event.callId, copy);
+    fold.transcript.push(copy);
+  },
+  'tool/result': (fold, event) => {
+    if (event.type !== 'tool/result') return;
+    const item = fold.tools.get(event.callId);
+    if (item === undefined) return;
+    item.status = event.result.status;
+    item.summary = resultSummary(event.result);
+  },
+  'approval/requested': (fold, event) => {
+    if (event.type === 'approval/requested') fold.approvals.set(event.requestId, { requestId: event.requestId, name: event.name, args: event.args });
+  },
+  'approval/resolved': (fold, event) => {
+    if (event.type === 'approval/resolved') fold.approvals.delete(event.requestId);
+  },
+  'turn/completed': (fold, event) => {
+    if (event.type !== 'turn/completed' || event.outcome.status === 'completed') return;
+    const detail = event.outcome.status === 'failed' ? event.outcome.error : event.outcome.reason;
+    fold.transcript.push({ kind: 'turn', outcome: event.outcome.status, detail });
+  },
+};
+
+/** Client view folded from the log. Same input, same output: online and replayed views match. */
+export const projectSnapshot = (events: readonly SessionEvent[], state: SessionView): SessionSnapshot => {
+  const fold: Fold = { transcript: [], tools: new Map(), approvals: new Map() };
+  for (const event of events) FOLDERS[event.type]?.(fold, event);
+  return { lastSeq: events.at(-1)?.seq ?? 0, state, transcript: fold.transcript, pendingApprovals: [...fold.approvals.values()] };
+};

@@ -2,6 +2,8 @@ import { HarnessError, SESSION_FORMAT_VERSION, type SessionId } from '@unagent/c
 import type { Scope } from '../host/scope.ts';
 import { newSessionId } from '../ids.ts';
 import { EventLog } from '../log/event-log.ts';
+import { upgradeLog } from '../log/format.ts';
+import { recoverLog, type RecoveryResult } from './recovery.ts';
 import { Session, type SessionConfig } from './session.ts';
 
 export interface CreateSessionOptions {
@@ -40,6 +42,25 @@ export class SessionManager {
     const session = this.get(id);
     if (session === undefined) throw new HarnessError('session_not_found', `session ${id} is not loaded`);
     return session;
+  }
+
+  /**
+   * Loads a session from the store and closes anything a crash left open
+   * (see docs/architecture.md, "Recovery"). A session already loaded in this
+   * process is returned as is.
+   */
+  async resume(id: SessionId): Promise<{ session: Session; recovery: RecoveryResult | null }> {
+    const loaded = this.get(id);
+    if (loaded !== undefined) return { session: loaded, recovery: null };
+    const handle = await this.profile.get('store').open(id);
+    const stored = upgradeLog(await handle.load());
+    const created = stored.events.find((event) => event.type === 'session/created');
+    if (created?.type !== 'session/created') throw new HarnessError('log_corrupt', `session ${id} has no session/created event`);
+    const log = new EventLog(id, handle, stored.events, this.now);
+    const session = await this.start(id, log, created.cwd);
+    const recovery = await recoverLog(log, stored.droppedBytes);
+    if (recovery.requeued.length > 0) session.enqueue(recovery.requeued);
+    return { session, recovery };
   }
 
   async closeAll(): Promise<void> {

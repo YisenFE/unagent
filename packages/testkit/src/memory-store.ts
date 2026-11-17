@@ -46,6 +46,24 @@ export class MemorySessionStore implements SessionStore {
     for (const entry of this.entries.values()) entry.events.length = entry.durableCount;
   }
 
+  /**
+   * Independent copy of what would survive a crash. `process` (SIGKILL) keeps
+   * everything already written; `power` keeps only fsynced events.
+   */
+  crashedCopy(mode: 'process' | 'power'): MemorySessionStore {
+    const copy = new MemorySessionStore();
+    for (const [id, entry] of this.entries) {
+      const kept = mode === 'power' ? entry.events.slice(0, entry.durableCount) : entry.events;
+      copy.entries.set(id, {
+        header: structuredClone(entry.header),
+        events: structuredClone(kept),
+        durableCount: kept.length,
+        blobs: new Map(entry.blobs),
+      });
+    }
+    return copy;
+  }
+
   events(sessionId: SessionId): SessionEvent[] {
     return [...(this.entries.get(sessionId)?.events ?? [])];
   }

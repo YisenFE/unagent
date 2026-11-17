@@ -34,6 +34,12 @@ export class CommandBus {
     return this.sessions.require(sessionId);
   }
 
+  /** Loads (and recovers) a stored session, or returns the live one. */
+  async resume(principal: Principal, sessionId: SessionId): Promise<Session> {
+    this.require(principal, 'session.read');
+    return (await this.sessions.resume(sessionId)).session;
+  }
+
   submit(principal: Principal, sessionId: SessionId, text: string): Promise<InputId> {
     this.require(principal, 'session.command');
     return this.sessions.require(sessionId).submit(text, 'local');
