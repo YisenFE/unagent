@@ -1,0 +1,8 @@
+{
+  "name": "@unagent/testkit",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": { "@unagent/contracts": "workspace:*" }
+}

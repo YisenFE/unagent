@@ -1,0 +1,15 @@
+{
+  "name": "@unagent/kernel",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@unagent/contracts": "workspace:*"
+  },
+  "devDependencies": {
+    "@unagent/testkit": "workspace:*"
+  }
+}

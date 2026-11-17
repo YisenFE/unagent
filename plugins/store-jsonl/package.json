@@ -1,0 +1,9 @@
+{
+  "name": "@unagent/plugin-store-jsonl",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": { "@unagent/contracts": "workspace:*" },
+  "devDependencies": { "@unagent/kernel": "workspace:*", "@unagent/testkit": "workspace:*" }
+}

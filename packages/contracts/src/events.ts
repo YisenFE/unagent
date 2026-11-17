@@ -51,3 +51,6 @@ export const DURABLE_EVENTS: ReadonlySet<SessionEventType> = new Set<SessionEven
   'turn/completed',
   'log/repaired',
 ]);
+
+/** Narrowed event for a given type, assignable back to SessionEvent. */
+export type EventOf<K extends SessionEventType> = Extract<SessionEvent, { type: K }>;

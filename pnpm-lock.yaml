@@ -29,6 +29,35 @@ importers:
 
   packages/contracts: {}
 
+  packages/kernel:
+    dependencies:
+      '@unagent/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+    devDependencies:
+      '@unagent/testkit':
+        specifier: workspace:*
+        version: link:../testkit
+
+  packages/testkit:
+    dependencies:
+      '@unagent/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+
+  plugins/store-jsonl:
+    dependencies:
+      '@unagent/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+    devDependencies:
+      '@unagent/kernel':
+        specifier: workspace:*
+        version: link:../../packages/kernel
+      '@unagent/testkit':
+        specifier: workspace:*
+        version: link:../../packages/testkit
+
 packages:
 
   '@cacheable/memory@2.2.0':
