@@ -1,0 +1,26 @@
+{
+  "name": "unagent",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.21.0",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "eslint . --max-warnings 0",
+    "test": "vitest run",
+    "check:deps": "node scripts/check-deps.ts",
+    "check": "pnpm typecheck && pnpm lint && pnpm check:deps && pnpm test",
+    "daemon": "node apps/daemon/src/main.ts",
+    "tui": "node apps/tui/src/main.ts"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.6",
+    "eslint": "^10.15.0",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.72.2",
+    "vitest": "^5.1.0"
+  }
+}

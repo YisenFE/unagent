@@ -1,0 +1,53 @@
+import type { CallId, InputId, JsonValue, RequestId, SessionId, TurnId } from './ids.ts';
+import type { AssistantMessage, ToolResult, TurnOutcome } from './messages.ts';
+
+export const SESSION_FORMAT_VERSION = 1;
+
+export type InputSource = 'local' | 'remote' | 'test';
+export type ApprovalDecision = 'allow' | 'deny' | 'expired';
+export type ApprovalScope = 'once' | 'session';
+export type Risk = 'low' | 'high';
+
+/** Every model-visible fact has an event here ("model-visible means logged"). */
+export interface SessionEventMap {
+  'session/created': { profile: string; cwd: string };
+  'session/resumed': { interruptedCalls: CallId[]; expiredApprovals: RequestId[] };
+  'input/accepted': { inputId: InputId; text: string; source: InputSource };
+  'turn/started': { turnId: TurnId; inputIds: InputId[] };
+  'step/started': { turnId: TurnId; step: number };
+  'model/message': { turnId: TurnId; step: number; message: AssistantMessage; partial: boolean };
+  'model/attempt': { turnId: TurnId; step: number; error: string; partialText: string };
+  'tool/requested': { turnId: TurnId; callId: CallId; name: string; args: JsonValue };
+  'approval/requested': { requestId: RequestId; callId: CallId; name: string; args: JsonValue; risk: Risk; expiresAt: number };
+  'approval/resolved': { requestId: RequestId; callId: CallId; decision: ApprovalDecision; scope: ApprovalScope; by: string };
+  'tool/started': { callId: CallId };
+  'tool/result': { callId: CallId; result: ToolResult };
+  'tool/late-result': { callId: CallId };
+  'turn/completed': { turnId: TurnId; outcome: TurnOutcome };
+  'log/repaired': { droppedBytes: number };
+}
+
+export type SessionEventType = keyof SessionEventMap;
+
+export interface EventEnvelope {
+  seq: number;
+  at: number;
+  sessionId: SessionId;
+}
+
+export type SessionEventOf<K extends SessionEventType> = EventEnvelope & { type: K } & SessionEventMap[K];
+export type SessionEvent = { [K in SessionEventType]: SessionEventOf<K> }[SessionEventType];
+
+/** Event body before the log assigns seq/at/sessionId. */
+export type SessionEventDraft = { [K in SessionEventType]: { type: K } & SessionEventMap[K] }[SessionEventType];
+
+/** Events that must be fsynced before the session proceeds. */
+export const DURABLE_EVENTS: ReadonlySet<SessionEventType> = new Set<SessionEventType>([
+  'session/created',
+  'session/resumed',
+  'input/accepted',
+  'tool/started',
+  'approval/resolved',
+  'turn/completed',
+  'log/repaired',
+]);

@@ -1,0 +1,79 @@
+import type { Approver } from './approval.ts';
+import type { SessionEvent } from './events.ts';
+import type { Disposer, JsonValue } from './ids.ts';
+import type { ToolResult } from './messages.ts';
+import type { ModelProvider } from './model.ts';
+import type { SessionStore } from './store.ts';
+import type { ExecContext, SchemaValidator, ToolDefinition, WorkspaceProvider } from './tool.ts';
+
+export interface ToolRegistry {
+  register(tool: ToolDefinition): Disposer;
+  get(name: string): ToolDefinition | undefined;
+  list(): ToolDefinition[];
+}
+
+export interface PromptBuilder {
+  build(cwd: string): Promise<string>;
+}
+
+/** Service keys. Plugins may add keys through declaration merging. */
+export interface Services {
+  model: ModelProvider;
+  store: SessionStore;
+  approver: Approver;
+  validator: SchemaValidator;
+  workspace: WorkspaceProvider;
+  tools: ToolRegistry;
+  prompt: PromptBuilder;
+}
+export type ServiceKey = keyof Services & string;
+
+export interface ToolExecution {
+  tool: ToolDefinition;
+  input: JsonValue;
+  ctx: ExecContext;
+}
+
+/** Waterfall hooks: each handler must call `next` or it short-circuits the chain. */
+export interface WaterfallHooks {
+  'tool/execute': { input: ToolExecution; output: ToolResult };
+}
+export type WaterfallHandler<K extends keyof WaterfallHooks> = (
+  input: WaterfallHooks[K]['input'],
+  next: (input: WaterfallHooks[K]['input']) => Promise<WaterfallHooks[K]['output']>,
+) => Promise<WaterfallHooks[K]['output']>;
+
+/** Emit hooks: observers only; return values are ignored and errors are isolated. */
+export interface EmitHooks {
+  'session/event': SessionEvent;
+}
+
+/** What a plugin sees. Every registration is an effect undone when the plugin unloads. */
+export interface PluginContext {
+  readonly scope: string;
+  provide<K extends ServiceKey>(key: K, impl: Services[K]): void;
+  get<K extends ServiceKey>(key: K): Services[K];
+  tryGet<K extends ServiceKey>(key: K): Services[K] | undefined;
+  effect(fn: () => Disposer): void;
+  hook<K extends keyof WaterfallHooks>(name: K, handler: WaterfallHandler<K>): void;
+  on<K extends keyof EmitHooks>(name: K, listener: (payload: EmitHooks[K]) => void): void;
+}
+
+export interface PluginDefinition<C = unknown> {
+  name: string;
+  /** Services that must exist before `apply` runs; drives activation order. */
+  inject?: ServiceKey[];
+  /** Services this plugin provides; duplicates within one scope are rejected at load time. */
+  provides?: ServiceKey[];
+  /** Validates raw config and fills defaults explicitly; throws HarnessError(config_invalid) when invalid. */
+  resolveConfig(raw: unknown): C;
+  apply(ctx: PluginContext, config: C): void | Promise<void>;
+}
+
+export interface PluginEntry {
+  plugin: PluginDefinition<unknown>;
+  config?: unknown;
+}
+
+/** Identity helper that keeps the config type attached to the plugin. */
+export const definePlugin = <C>(plugin: PluginDefinition<C>): PluginDefinition<C> => plugin;

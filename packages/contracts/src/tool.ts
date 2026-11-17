@@ -1,0 +1,62 @@
+import type { CallId, JsonSchema, JsonValue, SessionId, TurnId } from './ids.ts';
+import type { ToolResult } from './messages.ts';
+
+export interface FsCapability {
+  /** Resolves a path against the workspace; throws WorkspaceEscapeError when it leaves the workspace. */
+  resolve(path: string): Promise<string>;
+  readText(path: string): Promise<string>;
+  writeText(path: string, text: string): Promise<void>;
+  /** Lists files (relative to the workspace root) whose path matches a glob pattern. */
+  glob(pattern: string): Promise<string[]>;
+}
+
+export interface ShellResult {
+  exitCode: number | null;
+  stdout: string;
+  stderr: string;
+  timedOut: boolean;
+}
+
+export interface ShellCapability {
+  exec(command: string, options: { timeoutMs: number; signal: AbortSignal }): Promise<ShellResult>;
+}
+
+/** Capability view handed to a tool; tools never touch the OS directly. */
+export interface ExecContext {
+  sessionId: SessionId;
+  turnId: TurnId;
+  callId: CallId;
+  cwd: string;
+  signal: AbortSignal;
+  fs: FsCapability;
+  shell: ShellCapability;
+}
+
+export interface ToolAnnotations {
+  readOnly?: boolean;
+  destructive?: boolean;
+}
+
+export interface ToolDefinition {
+  name: string;
+  description: string;
+  input: JsonSchema;
+  annotations: ToolAnnotations;
+  /** `input` has already passed schema validation when this runs. */
+  execute(input: JsonValue, ctx: ExecContext): Promise<ToolResult>;
+}
+
+export interface Workspace {
+  readonly root: string;
+  fs: FsCapability;
+  shell: ShellCapability;
+}
+
+export interface WorkspaceProvider {
+  open(cwd: string): Promise<Workspace>;
+}
+
+export interface SchemaValidator {
+  /** Returns null when valid, otherwise a human-readable error. */
+  validate(schema: JsonSchema, value: JsonValue): string | null;
+}
