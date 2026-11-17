@@ -10,9 +10,16 @@ export interface SessionConfig {
   maxSteps: number;
   approvalTimeoutMs: number;
   spillChars: number;
+  /** Requests estimated above this size fail the turn instead of being sent (no compaction before S6). */
+  maxContextTokens: number;
 }
 
-export const DEFAULT_SESSION_CONFIG: SessionConfig = { maxSteps: 50, approvalTimeoutMs: 5 * 60_000, spillChars: 30_000 };
+export const DEFAULT_SESSION_CONFIG: SessionConfig = {
+  maxSteps: 50,
+  approvalTimeoutMs: 5 * 60_000,
+  spillChars: 30_000,
+  maxContextTokens: 200_000,
+};
 
 export type SessionState = 'idle' | 'running' | 'closed';
 
@@ -127,6 +134,7 @@ export class Session {
       this.turnAbort = new AbortController();
       await runTurn({
         scope: this.init.scope, log: this.log, pipeline: this.pipeline, cwd: this.cwd, maxSteps: this.init.config.maxSteps,
+        maxContextTokens: this.init.config.maxContextTokens,
         signal: this.turnAbort.signal, onDelta: (turnId, text) => this.publish({ kind: 'delta', turnId, text }),
       }, inputIds);
       this.turnAbort = undefined;

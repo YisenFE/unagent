@@ -12,3 +12,6 @@ export { findOpenCalls, type OpenCall } from './session/open-calls.ts';
 export { DEFAULT_SESSION_CONFIG, Session, type SessionConfig, type SessionState, type SessionUpdate } from './session/session.ts';
 export { ToolPipeline, type PipelineOptions } from './tools/pipeline.ts';
 export { createToolRegistry } from './tools/registry.ts';
+export { BASE_PROMPT, defaultPromptBuilder } from './prompt.ts';
+export { isInside, resolveInside } from './workspace/boundary.ts';
+export { localWorkspaceProvider } from './workspace/local.ts';

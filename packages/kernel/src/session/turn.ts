@@ -1,4 +1,4 @@
-import { asCallId, type AssistantMessage, type InputId, type ModelProvider, type ToolCall, type TurnId, type TurnOutcome } from '@unagent/contracts';
+import { asCallId, type AssistantMessage, type InputId, type ModelProvider, type ModelRequest, type ToolCall, type TurnId, type TurnOutcome } from '@unagent/contracts';
 import type { Scope } from '../host/scope.ts';
 import { newCallId, newTurnId } from '../ids.ts';
 import type { EventLog } from '../log/event-log.ts';
@@ -12,9 +12,13 @@ export interface TurnEnv {
   pipeline: ToolPipeline;
   cwd: string;
   maxSteps: number;
+  maxContextTokens: number;
   signal: AbortSignal;
   onDelta: (turnId: TurnId, text: string) => void;
 }
+
+/** Rough size check (4 chars per token); the guard only needs the order of magnitude. */
+const estimateTokens = (request: ModelRequest): number => Math.ceil(JSON.stringify(request).length / 4);
 
 type StepResult =
   | { kind: 'message'; message: AssistantMessage }
@@ -28,6 +32,10 @@ const streamStep = async (env: TurnEnv, model: ModelProvider, turnId: TurnId): P
     messages: deriveMessages(env.log.events),
     tools: env.scope.get('tools').list().map(({ name, description, input }) => ({ name, description, input })),
   };
+  const estimate = estimateTokens(request);
+  if (estimate > env.maxContextTokens) {
+    return { kind: 'failed', error: `request is about ${estimate} tokens, above the ${env.maxContextTokens} token limit`, partialText: '' };
+  }
   let text = '';
   const toolCalls: ToolCall[] = [];
   try {

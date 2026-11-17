@@ -1,0 +1,45 @@
+import { glob, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { dirname, isAbsolute, join, relative } from 'node:path';
+import { HarnessError, type FsCapability, type WorkspaceProvider } from '@unagent/contracts';
+import { isInside, resolveInside } from './boundary.ts';
+import { localShell } from './shell.ts';
+
+const IGNORED_DIRS = new Set(['node_modules', '.git']);
+const isIgnored = (path: string): boolean => path.split(/[\\/]/).some((segment) => IGNORED_DIRS.has(segment));
+
+const assertRelativePattern = (pattern: string): void => {
+  if (isAbsolute(pattern) || pattern.split(/[\\/]/).includes('..')) {
+    throw new HarnessError('workspace_escape', `glob pattern "${pattern}" must be relative to the workspace`);
+  }
+};
+
+const localFs = (root: string): FsCapability => ({
+  resolve: (path) => resolveInside(root, path),
+  async readText(path) {
+    return readFile(await resolveInside(root, path), 'utf8');
+  },
+  async writeText(path, text) {
+    const target = await resolveInside(root, path);
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, text);
+  },
+  async glob(pattern) {
+    assertRelativePattern(pattern);
+    const matches: string[] = [];
+    for await (const match of glob(pattern, { cwd: root, exclude: isIgnored })) {
+      const real = await realpath(join(root, match)).catch(() => null);
+      if (real !== null && isInside(root, real)) matches.push(relative(root, join(root, match)));
+    }
+    return matches.sort();
+  },
+});
+
+/** Default workspace: file access confined to the session cwd (reads and writes), unsandboxed shell. */
+export const localWorkspaceProvider: WorkspaceProvider = {
+  async open(cwd) {
+    const root = await realpath(cwd).catch((cause: unknown) => {
+      throw new HarnessError('config_invalid', `workspace directory "${cwd}" is not accessible`, { cause });
+    });
+    return { root, fs: localFs(root), shell: localShell(root) };
+  },
+};

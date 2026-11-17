@@ -3,7 +3,9 @@ import { loadPlugins } from './host/plugin-host.ts';
 import { Scope } from './host/scope.ts';
 import { SessionManager } from './session/manager.ts';
 import { DEFAULT_SESSION_CONFIG, type SessionConfig } from './session/session.ts';
+import { defaultPromptBuilder } from './prompt.ts';
 import { createToolRegistry } from './tools/registry.ts';
+import { localWorkspaceProvider } from './workspace/local.ts';
 
 export interface KernelOptions {
   plugins: readonly PluginEntry[];
@@ -18,10 +20,15 @@ export interface Kernel {
   dispose(): Promise<void>;
 }
 
-/** root (kernel services) -> profile (plugins) -> session (per-session overrides). */
+/**
+ * root (kernel services and replaceable defaults) -> profile (plugins) -> session.
+ * A profile plugin providing `workspace` or `prompt` shadows the root default.
+ */
 export const createKernel = async (options: KernelOptions): Promise<Kernel> => {
   const root = new Scope('root');
   root.defer(root.provide('tools', createToolRegistry()));
+  root.defer(root.provide('workspace', localWorkspaceProvider));
+  root.defer(root.provide('prompt', defaultPromptBuilder));
   const profile = root.fork('profile');
   try {
     await loadPlugins(profile, options.plugins);
