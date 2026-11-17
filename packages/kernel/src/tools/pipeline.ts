@@ -1,0 +1,98 @@
+import type { ExecContext, SessionId, ToolCall, ToolDefinition, ToolResult, TurnId, Workspace } from '@unagent/contracts';
+import { runWaterfall } from '../host/hooks.ts';
+import type { Scope } from '../host/scope.ts';
+import type { EventLog } from '../log/event-log.ts';
+import { requestApproval } from './approval.ts';
+
+export interface PipelineOptions {
+  scope: Scope;
+  log: EventLog;
+  sessionId: SessionId;
+  cwd: string;
+  workspace: Workspace;
+  approvalTimeoutMs: number;
+  spillChars: number;
+  now: () => number;
+}
+
+const error = (code: Extract<ToolResult, { status: 'error' }>['code'], message: string): ToolResult => ({ status: 'error', code, message });
+const NOT_EXECUTED = error('interrupted', 'turn interrupted; the call was not executed');
+const MAYBE_PARTIAL = error('interrupted', 'turn interrupted; the call may have partially executed');
+
+/** validate -> approve -> execute -> log. Every call ends with exactly one tool/result. */
+export class ToolPipeline {
+  private readonly options: PipelineOptions;
+  private readonly allowedForSession = new Set<string>();
+
+  constructor(options: PipelineOptions) {
+    this.options = options;
+  }
+
+  async run(call: ToolCall, turnId: TurnId, signal: AbortSignal): Promise<void> {
+    const { log } = this.options;
+    await log.append({ type: 'tool/requested', turnId, callId: call.id, name: call.name, args: call.args });
+    const result = await this.decide(call, turnId, signal);
+    await log.append({ type: 'tool/result', callId: call.id, result });
+  }
+
+  private async decide(call: ToolCall, turnId: TurnId, signal: AbortSignal): Promise<ToolResult> {
+    if (signal.aborted) return NOT_EXECUTED;
+    const { scope } = this.options;
+    const tool = scope.get('tools').get(call.name);
+    if (tool === undefined) return error('unknown_tool', `no tool named "${call.name}"`);
+    const validator = scope.tryGet('validator');
+    if (validator === undefined) return error('invalid_input', 'no schema validator is configured; refusing to run tools');
+    const invalid = validator.validate(tool.input, call.args);
+    if (invalid !== null) return error('invalid_input', invalid);
+    const denied = await this.approve(call, tool, signal);
+    if (denied !== null) return denied;
+    if (signal.aborted) return NOT_EXECUTED;
+    await this.options.log.append({ type: 'tool/started', callId: call.id });
+    return this.execute(call, tool, turnId, signal);
+  }
+
+  private async approve(call: ToolCall, tool: ToolDefinition, signal: AbortSignal): Promise<ToolResult | null> {
+    if (this.allowedForSession.has(tool.name)) return null;
+    const { scope, log, sessionId, approvalTimeoutMs, now } = this.options;
+    const outcome = await requestApproval({
+      log, sessionId, call, tool, signal, now, approver: scope.tryGet('approver'), timeoutMs: approvalTimeoutMs,
+    });
+    if (outcome.decision === 'allow') {
+      if (outcome.scope === 'session') this.allowedForSession.add(tool.name);
+      return null;
+    }
+    if (signal.aborted) return NOT_EXECUTED;
+    const reason = outcome.decision === 'expired' ? 'approval expired' : `denied by ${outcome.by}`;
+    return error('denied', `${reason}; the call was not executed`);
+  }
+
+  private async execute(call: ToolCall, tool: ToolDefinition, turnId: TurnId, signal: AbortSignal): Promise<ToolResult> {
+    const { scope, log, sessionId, cwd, workspace } = this.options;
+    const ctx: ExecContext = { sessionId, turnId, callId: call.id, cwd, signal, fs: workspace.fs, shell: workspace.shell };
+    let settled = false;
+    const running = runWaterfall(scope, 'tool/execute', { tool, input: call.args, ctx }, (value) => value.tool.execute(value.input, value.ctx))
+      .catch((cause: unknown) => error('failed', cause instanceof Error ? cause.message : String(cause)))
+      .finally(() => {
+        // A result after the turn moved on is dropped but recorded (terminal latch).
+        if (settled) void log.append({ type: 'tool/late-result', callId: call.id }).catch(() => undefined);
+        settled = true;
+      });
+    const interrupted = new Promise<ToolResult>((resolve) => {
+      if (signal.aborted) resolve(MAYBE_PARTIAL);
+      signal.addEventListener('abort', () => resolve(MAYBE_PARTIAL), { once: true });
+    });
+    const result = await Promise.race([running, interrupted]);
+    settled = true;
+    return this.spill(result);
+  }
+
+  private async spill(result: ToolResult): Promise<ToolResult> {
+    if (result.status !== 'ok' || typeof result.output !== 'string' || result.output.length <= this.options.spillChars) return result;
+    const locator = await this.options.log.putBlob(result.output);
+    return {
+      status: 'ok',
+      output: result.output.slice(0, this.options.spillChars),
+      truncated: { locator, totalChars: result.output.length },
+    };
+  }
+}

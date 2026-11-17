@@ -45,6 +45,12 @@ importers:
         specifier: workspace:*
         version: link:../contracts
 
+  plugins/approval-auto:
+    dependencies:
+      '@unagent/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+
   plugins/store-jsonl:
     dependencies:
       '@unagent/contracts':

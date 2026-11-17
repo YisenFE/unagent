@@ -1,0 +1,152 @@
+import { HarnessError, type InputId, type InputSource, type SessionEvent, type SessionId, type TurnId, type Workspace } from '@unagent/contracts';
+import { runEmit } from '../host/hooks.ts';
+import type { Scope } from '../host/scope.ts';
+import { newInputId } from '../ids.ts';
+import type { EventLog } from '../log/event-log.ts';
+import { ToolPipeline } from '../tools/pipeline.ts';
+import { runTurn } from './turn.ts';
+
+export interface SessionConfig {
+  maxSteps: number;
+  approvalTimeoutMs: number;
+  spillChars: number;
+}
+
+export const DEFAULT_SESSION_CONFIG: SessionConfig = { maxSteps: 50, approvalTimeoutMs: 5 * 60_000, spillChars: 30_000 };
+
+export type SessionState = 'idle' | 'running' | 'closed';
+
+/** Transport-level update: logged events plus unlogged streaming deltas. */
+export type SessionUpdate =
+  | { kind: 'event'; event: SessionEvent }
+  | { kind: 'delta'; turnId: TurnId; text: string };
+
+export interface SessionInit {
+  id: SessionId;
+  scope: Scope;
+  log: EventLog;
+  cwd: string;
+  workspace: Workspace;
+  config: SessionConfig;
+  now?: () => number;
+}
+
+/**
+ * Session actor. Inputs queue in the inbox; while idle the next turn takes all
+ * queued inputs. Interrupt is cooperative through one AbortController per turn.
+ */
+export class Session {
+  readonly id: SessionId;
+  readonly cwd: string;
+  readonly log: EventLog;
+  private readonly init: SessionInit;
+  private readonly pipeline: ToolPipeline;
+  private readonly inbox: InputId[] = [];
+  private readonly listeners = new Set<(update: SessionUpdate) => void>();
+  private stateValue: SessionState = 'idle';
+  private turnAbort: AbortController | undefined;
+  private loop: Promise<void> = Promise.resolve();
+  private failure: unknown = undefined;
+
+  constructor(init: SessionInit) {
+    this.init = init;
+    this.id = init.id;
+    this.cwd = init.cwd;
+    this.log = init.log;
+    this.pipeline = new ToolPipeline({
+      scope: init.scope, log: init.log, sessionId: init.id, cwd: init.cwd, workspace: init.workspace,
+      approvalTimeoutMs: init.config.approvalTimeoutMs, spillChars: init.config.spillChars, now: init.now ?? Date.now,
+    });
+    init.log.subscribe((event) => {
+      runEmit(init.scope, 'session/event', event, () => undefined);
+      this.publish({ kind: 'event', event });
+    });
+  }
+
+  get state(): SessionState {
+    return this.stateValue;
+  }
+
+  get scope(): Scope {
+    return this.init.scope;
+  }
+
+  subscribe(listener: (update: SessionUpdate) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  async submit(text: string, source: InputSource): Promise<InputId> {
+    this.assertOpen();
+    const inputId = newInputId();
+    await this.log.append({ type: 'input/accepted', inputId, text, source });
+    this.enqueue([inputId]);
+    return inputId;
+  }
+
+  /** Re-queues inputs recovered from the log (accepted but never consumed). */
+  enqueue(inputIds: InputId[]): void {
+    this.assertOpen();
+    this.inbox.push(...inputIds);
+    if (this.stateValue === 'idle' && this.inbox.length > 0) this.startLoop();
+  }
+
+  /** Returns false when there is no running turn. */
+  interrupt(): boolean {
+    if (this.turnAbort === undefined || this.turnAbort.signal.aborted) return false;
+    this.turnAbort.abort();
+    return true;
+  }
+
+  /** Resolves when the inbox is drained and no turn is running. */
+  whenIdle(): Promise<void> {
+    return this.loop;
+  }
+
+  async close(): Promise<void> {
+    if (this.stateValue === 'closed') return;
+    this.interrupt();
+    await this.loop;
+    this.stateValue = 'closed';
+    await this.log.close();
+    await this.init.scope.dispose();
+  }
+
+  private startLoop(): void {
+    this.stateValue = 'running';
+    this.loop = this.drain().catch((error: unknown) => {
+      // The log is no longer trustworthy; stop accepting work and surface it.
+      this.failure = error;
+      this.stateValue = 'closed';
+    });
+  }
+
+  private async drain(): Promise<void> {
+    while (this.inbox.length > 0) {
+      const inputIds = this.inbox.splice(0);
+      this.turnAbort = new AbortController();
+      await runTurn({
+        scope: this.init.scope, log: this.log, pipeline: this.pipeline, cwd: this.cwd, maxSteps: this.init.config.maxSteps,
+        signal: this.turnAbort.signal, onDelta: (turnId, text) => this.publish({ kind: 'delta', turnId, text }),
+      }, inputIds);
+      this.turnAbort = undefined;
+    }
+    this.stateValue = 'idle';
+  }
+
+  private publish(update: SessionUpdate): void {
+    for (const listener of this.listeners) {
+      try {
+        listener(update);
+      } catch {
+        // A broken subscriber must not stop the session; transports handle their own errors.
+      }
+    }
+  }
+
+  private assertOpen(): void {
+    if (this.stateValue === 'closed') {
+      throw new HarnessError('session_closed', `session ${this.id} is closed`, { cause: this.failure });
+    }
+  }
+}

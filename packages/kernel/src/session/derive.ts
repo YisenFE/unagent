@@ -1,0 +1,34 @@
+import type { ChatMessage, InputId, SessionEvent, ToolResult } from '@unagent/contracts';
+
+export const renderToolResult = (result: ToolResult): string => {
+  if (result.status === 'error') return `[error:${result.code}] ${result.message}`;
+  const body = typeof result.output === 'string' ? result.output : JSON.stringify(result.output);
+  if (result.truncated === undefined) return body;
+  return `${body}\n[output truncated: ${result.truncated.totalChars} chars total, stored as ${result.truncated.locator}]`;
+};
+
+/** Model history projected from the log; the only way a request is built. */
+export const deriveMessages = (events: readonly SessionEvent[]): ChatMessage[] => {
+  const inputs = new Map<InputId, string>();
+  const messages: ChatMessage[] = [];
+  for (const event of events) {
+    switch (event.type) {
+      case 'input/accepted':
+        inputs.set(event.inputId, event.text);
+        break;
+      case 'turn/started':
+        for (const id of event.inputIds) messages.push({ role: 'user', content: inputs.get(id) ?? '' });
+        break;
+      case 'model/message':
+        messages.push({ role: 'assistant', content: event.message.text, toolCalls: event.message.toolCalls });
+        break;
+      case 'tool/result':
+        messages.push({ role: 'tool', callId: event.callId, content: renderToolResult(event.result) });
+        break;
+      default:
+        // Other events are not model-visible.
+        break;
+    }
+  }
+  return messages;
+};
