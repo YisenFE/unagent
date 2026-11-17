@@ -17,12 +17,18 @@ importers:
       '@unagent/contracts':
         specifier: workspace:*
         version: link:packages/contracts
+      '@unagent/daemon':
+        specifier: workspace:*
+        version: link:apps/daemon
       '@unagent/kernel':
         specifier: workspace:*
         version: link:packages/kernel
       '@unagent/plugin-approval-auto':
         specifier: workspace:*
         version: link:plugins/approval-auto
+      '@unagent/plugin-approval-client':
+        specifier: workspace:*
+        version: link:plugins/approval-client
       '@unagent/plugin-model-openai-compat':
         specifier: workspace:*
         version: link:plugins/model-openai-compat
@@ -38,9 +44,15 @@ importers:
       '@unagent/plugin-validator-ajv':
         specifier: workspace:*
         version: link:plugins/validator-ajv
+      '@unagent/protocol':
+        specifier: workspace:*
+        version: link:packages/protocol
       '@unagent/testkit':
         specifier: workspace:*
         version: link:packages/testkit
+      '@unagent/tui':
+        specifier: workspace:*
+        version: link:apps/tui
       eslint:
         specifier: ^10.15.0
         version: 10.15.0
@@ -54,6 +66,65 @@ importers:
         specifier: ^5.1.0
         version: 5.1.0(@types/node@26.6.6)(vite@8.3.8(@types/node@26.6.6))
 
+  apps/daemon:
+    dependencies:
+      '@unagent/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@unagent/kernel':
+        specifier: workspace:*
+        version: link:../../packages/kernel
+      '@unagent/plugin-approval-auto':
+        specifier: workspace:*
+        version: link:../../plugins/approval-auto
+      '@unagent/plugin-approval-client':
+        specifier: workspace:*
+        version: link:../../plugins/approval-client
+      '@unagent/plugin-model-openai-compat':
+        specifier: workspace:*
+        version: link:../../plugins/model-openai-compat
+      '@unagent/plugin-store-jsonl':
+        specifier: workspace:*
+        version: link:../../plugins/store-jsonl
+      '@unagent/plugin-tools-fs':
+        specifier: workspace:*
+        version: link:../../plugins/tools-fs
+      '@unagent/plugin-tools-shell':
+        specifier: workspace:*
+        version: link:../../plugins/tools-shell
+      '@unagent/plugin-validator-ajv':
+        specifier: workspace:*
+        version: link:../../plugins/validator-ajv
+      '@unagent/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+    devDependencies:
+      '@unagent/testkit':
+        specifier: workspace:*
+        version: link:../../packages/testkit
+
+  apps/tui:
+    dependencies:
+      '@unagent/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@unagent/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+    devDependencies:
+      '@unagent/daemon':
+        specifier: workspace:*
+        version: link:../daemon
+      '@unagent/kernel':
+        specifier: workspace:*
+        version: link:../../packages/kernel
+      '@unagent/plugin-approval-client':
+        specifier: workspace:*
+        version: link:../../plugins/approval-client
+      '@unagent/testkit':
+        specifier: workspace:*
+        version: link:../../packages/testkit
+
   packages/contracts: {}
 
   packages/kernel:
@@ -66,6 +137,12 @@ importers:
         specifier: workspace:*
         version: link:../testkit
 
+  packages/protocol:
+    dependencies:
+      '@unagent/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+
   packages/testkit:
     dependencies:
       '@unagent/contracts':
@@ -73,6 +150,12 @@ importers:
         version: link:../contracts
 
   plugins/approval-auto:
+    dependencies:
+      '@unagent/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+
+  plugins/approval-client:
     dependencies:
       '@unagent/contracts':
         specifier: workspace:*

@@ -1,4 +1,5 @@
 import type { PluginEntry } from '@unagent/contracts';
+import { CommandBus } from './bus/command-bus.ts';
 import { loadPlugins } from './host/plugin-host.ts';
 import { Scope } from './host/scope.ts';
 import { SessionManager } from './session/manager.ts';
@@ -17,6 +18,7 @@ export interface Kernel {
   root: Scope;
   profile: Scope;
   sessions: SessionManager;
+  bus: CommandBus;
   dispose(): Promise<void>;
 }
 
@@ -41,6 +43,7 @@ export const createKernel = async (options: KernelOptions): Promise<Kernel> => {
     root,
     profile,
     sessions,
+    bus: new CommandBus(sessions, profile),
     async dispose() {
       await sessions.closeAll();
       await root.dispose();

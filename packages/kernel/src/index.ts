@@ -15,3 +15,4 @@ export { createToolRegistry } from './tools/registry.ts';
 export { BASE_PROMPT, defaultPromptBuilder } from './prompt.ts';
 export { isInside, resolveInside } from './workspace/boundary.ts';
 export { localWorkspaceProvider } from './workspace/local.ts';
+export { ALL_GRANTS, CommandBus, localPrincipal, type Grant, type Principal } from './bus/command-bus.ts';

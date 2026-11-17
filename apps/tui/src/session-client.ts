@@ -1,0 +1,137 @@
+import { createConnection, type Socket } from 'node:net';
+import type { ApprovalScope, RequestId, SessionEvent, SessionId, TurnId } from '@unagent/contracts';
+import { LineDecoder, PROTOCOL_VERSION, RpcPeer, typedClient, type AttachResult, type TypedClient } from '@unagent/protocol';
+
+export interface SessionClientOptions {
+  socketPath: string;
+  cwd: string;
+  sessionId?: SessionId;
+  reconnectDelayMs?: number;
+  onEvent(event: SessionEvent): void;
+  onDelta(turnId: TurnId, text: string): void;
+  onStatus(message: string): void;
+}
+
+/**
+ * Keeps one session attached across disconnects. Events are applied in seq
+ * order exactly once: notifications that race the attach reply are buffered.
+ */
+export class SessionClient {
+  sessionId: SessionId | undefined;
+  lastSeq = 0;
+  private readonly options: SessionClientOptions;
+  private client: TypedClient | undefined;
+  private socket: Socket | undefined;
+  private stopped = false;
+  private connectedOnce: (() => void) | undefined;
+
+  constructor(options: SessionClientOptions) {
+    this.options = options;
+    this.sessionId = options.sessionId;
+  }
+
+  /** Resolves after the first successful attach; keeps reconnecting afterwards. */
+  start(): Promise<void> {
+    return new Promise((resolve) => {
+      this.connectedOnce = resolve;
+      void this.connect();
+    });
+  }
+
+  stop(): void {
+    this.stopped = true;
+    this.socket?.destroy();
+  }
+
+  submit(text: string): Promise<unknown> {
+    return this.require().call('turn.submit', { sessionId: this.requireSession(), text });
+  }
+
+  interrupt(): Promise<{ interrupted: boolean }> {
+    return this.require().call('turn.interrupt', { sessionId: this.requireSession() });
+  }
+
+  respond(requestId: RequestId, decision: 'allow' | 'deny', scope: ApprovalScope): Promise<unknown> {
+    return this.require().call('approval.respond', { sessionId: this.requireSession(), requestId, decision, scope });
+  }
+
+  private async connect(): Promise<void> {
+    if (this.stopped) return;
+    try {
+      await this.attach(await this.open());
+      this.connectedOnce?.();
+      this.connectedOnce = undefined;
+    } catch (error) {
+      this.client = undefined;
+      this.socket?.destroy();
+      this.options.onStatus(`connection failed (${error instanceof Error ? error.message : String(error)}); retrying`);
+      this.retry();
+    }
+  }
+
+  private retry(): void {
+    if (!this.stopped) setTimeout(() => void this.connect(), this.options.reconnectDelayMs ?? 500);
+  }
+
+  private open(): Promise<Socket> {
+    return new Promise((resolve, reject) => {
+      const socket = createConnection(this.options.socketPath);
+      socket.once('connect', () => resolve(socket));
+      socket.once('error', reject);
+    });
+  }
+
+  private async attach(socket: Socket): Promise<void> {
+    this.socket = socket;
+    socket.setEncoding('utf8');
+    const peer = new RpcPeer((line) => void socket.write(line));
+    const decoder = new LineDecoder();
+    socket.on('data', (chunk: string) => decoder.push(chunk).forEach((line) => peer.receive(line)));
+    socket.on('error', () => undefined);
+    let attached = false;
+    socket.on('close', () => {
+      peer.close();
+      this.client = undefined;
+      // Before attach completes, the failed call makes connect() retry.
+      if (attached && !this.stopped) {
+        this.options.onStatus('disconnected from daemon; reconnecting');
+        this.retry();
+      }
+    });
+    let buffered: SessionEvent[] | null = [];
+    const client = typedClient(peer);
+    client.on('session.event', ({ sessionId, event }) => {
+      if (sessionId !== this.sessionId) return;
+      if (buffered === null) this.apply(event);
+      else buffered.push(event);
+    });
+    client.on('session.delta', ({ sessionId, turnId, text }) => {
+      if (sessionId === this.sessionId && buffered === null) this.options.onDelta(turnId, text);
+    });
+    await client.call('initialize', { protocolVersion: PROTOCOL_VERSION, client: { name: 'unagent-tui' }, capabilities: [] });
+    const result: AttachResult = this.sessionId === undefined
+      ? await client.call('session.create', { cwd: this.options.cwd })
+      : await client.call('session.attach', { sessionId: this.sessionId, afterSeq: this.lastSeq });
+    this.sessionId = result.sessionId;
+    for (const event of [...result.events, ...buffered].sort((a, b) => a.seq - b.seq)) this.apply(event);
+    buffered = null;
+    this.client = client;
+    attached = true;
+  }
+
+  private apply(event: SessionEvent): void {
+    if (event.seq <= this.lastSeq) return;
+    this.lastSeq = event.seq;
+    this.options.onEvent(event);
+  }
+
+  private require(): TypedClient {
+    if (this.client === undefined) throw new Error('not connected to the daemon');
+    return this.client;
+  }
+
+  private requireSession(): SessionId {
+    if (this.sessionId === undefined) throw new Error('no session');
+    return this.sessionId;
+  }
+}

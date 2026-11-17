@@ -1,0 +1,21 @@
+{
+  "name": "@unagent/daemon",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "bin": { "unagent-daemon": "./src/main.ts" },
+  "dependencies": {
+    "@unagent/contracts": "workspace:*",
+    "@unagent/kernel": "workspace:*",
+    "@unagent/plugin-approval-auto": "workspace:*",
+    "@unagent/plugin-approval-client": "workspace:*",
+    "@unagent/plugin-model-openai-compat": "workspace:*",
+    "@unagent/plugin-store-jsonl": "workspace:*",
+    "@unagent/plugin-tools-fs": "workspace:*",
+    "@unagent/plugin-tools-shell": "workspace:*",
+    "@unagent/plugin-validator-ajv": "workspace:*",
+    "@unagent/protocol": "workspace:*"
+  },
+  "devDependencies": { "@unagent/testkit": "workspace:*" }
+}

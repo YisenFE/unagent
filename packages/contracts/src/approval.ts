@@ -27,3 +27,13 @@ export interface ApprovalResponse {
 export interface Approver {
   request(request: ApprovalRequest, signal: AbortSignal): Promise<ApprovalResponse>;
 }
+
+/**
+ * Interactive approvals waiting for a client. The first `respond` for a
+ * request wins; later ones return false. Provided by approval plugins that
+ * forward requests to clients.
+ */
+export interface ApprovalInbox {
+  pending(sessionId: SessionId): ApprovalRequest[];
+  respond(sessionId: SessionId, requestId: RequestId, response: ApprovalResponse): boolean;
+}
