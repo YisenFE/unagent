@@ -1,4 +1,4 @@
-import type { ApprovalDecision, ApprovalScope, Approver, SessionId, ToolCall, ToolDefinition } from '@unagent/contracts';
+import type { ApprovalDecision, ApprovalScope, Approver, Risk, SessionId, ToolCall, ToolDefinition } from '@unagent/contracts';
 import type { EventLog } from '../log/event-log.ts';
 import { newRequestId } from '../ids.ts';
 
@@ -17,6 +17,8 @@ interface ApprovalInput {
   timeoutMs: number;
   signal: AbortSignal;
   now: () => number;
+  /** Risk after the tool/before-approval gates; never lower than the tool's own. */
+  risk: Risk;
 }
 
 /**
@@ -27,7 +29,7 @@ export const requestApproval = async (input: ApprovalInput): Promise<ApprovalOut
   const { log, call, tool } = input;
   const requestId = newRequestId();
   const expiresAt = input.now() + input.timeoutMs;
-  const risk = tool.annotations.readOnly === true ? 'low' : 'high';
+  const { risk } = input;
   await log.append({ type: 'approval/requested', requestId, callId: call.id, name: tool.name, args: call.args, risk, expiresAt });
   const outcome = await decide(input, { requestId, expiresAt, risk });
   await log.append({ type: 'approval/resolved', requestId, callId: call.id, ...outcome });

@@ -26,6 +26,9 @@ export const createPluginRuntime = (scope: Scope, plugin: PluginDefinition<unkno
     hook(name, handler) {
       disposers.push(scope.addHook(`waterfall:${name}`, handler));
     },
+    stage(name, handler) {
+      disposers.push(scope.addHook(`stage:${name}`, handler));
+    },
     on(name, listener) {
       disposers.push(scope.addHook(`emit:${name}`, listener));
     },

@@ -1,8 +1,9 @@
-import type { ExecContext, SessionId, ToolCall, ToolDefinition, ToolResult, TurnId, Workspace } from '@unagent/contracts';
+import type { ExecContext, Risk, SessionId, ToolCall, ToolDefinition, ToolResult, TurnId, Workspace } from '@unagent/contracts';
 import { runWaterfall } from '../host/hooks.ts';
 import type { Scope } from '../host/scope.ts';
 import type { EventLog } from '../log/event-log.ts';
 import { requestApproval } from './approval.ts';
+import { runAfterExecute, runBeforeApproval } from './stages.ts';
 
 export interface PipelineOptions {
   scope: Scope;
@@ -19,7 +20,11 @@ const error = (code: Extract<ToolResult, { status: 'error' }>['code'], message: 
 const NOT_EXECUTED = error('interrupted', 'turn interrupted; the call was not executed');
 const MAYBE_PARTIAL = error('interrupted', 'turn interrupted; the call may have partially executed');
 
-/** requested -> validate -> approve -> started -> execute. The turn handle writes the one tool/result per call. */
+/**
+ * requested -> validate -> before-approval gates -> approve -> started -> execute
+ * -> after-execute hooks -> spill. The order is fixed; the turn handle writes
+ * the one tool/result per call.
+ */
 export class ToolPipeline {
   private readonly options: PipelineOptions;
   private readonly allowedForSession = new Set<string>();
@@ -46,18 +51,22 @@ export class ToolPipeline {
     if (validator === undefined) return error('invalid_input', 'no schema validator is configured; refusing to run tools');
     const invalid = validator.validate(tool.input, call.args);
     if (invalid !== null) return error('invalid_input', invalid);
-    const denied = await this.approve(call, tool, signal);
+    const gate = await runBeforeApproval(scope, { sessionId: this.options.sessionId, call, tool });
+    if (gate.deny !== null) return error('denied', `${gate.deny}; the call was not executed`);
+    const denied = await this.approve(call, tool, gate.risk, signal);
     if (denied !== null) return denied;
     if (signal.aborted) return NOT_EXECUTED;
     await this.options.log.append({ type: 'tool/started', callId: call.id });
     return this.execute(call, tool, turnId, signal);
   }
 
-  private async approve(call: ToolCall, tool: ToolDefinition, signal: AbortSignal): Promise<ToolResult | null> {
-    if (this.allowedForSession.has(tool.name)) return null;
+  private async approve(call: ToolCall, tool: ToolDefinition, risk: Risk, signal: AbortSignal): Promise<ToolResult | null> {
+    // A gate that raised the risk makes the approver ask, even for a tool allowed for the session.
+    const raised = risk === 'high' && tool.annotations.readOnly === true;
+    if (this.allowedForSession.has(tool.name) && !raised) return null;
     const { scope, log, sessionId, approvalTimeoutMs, now } = this.options;
     const outcome = await requestApproval({
-      log, sessionId, call, tool, signal, now, approver: scope.tryGet('approver'), timeoutMs: approvalTimeoutMs,
+      log, sessionId, call, tool, signal, now, risk, approver: scope.tryGet('approver'), timeoutMs: approvalTimeoutMs,
     });
     if (outcome.decision === 'allow') {
       if (outcome.scope === 'session') this.allowedForSession.add(tool.name);
@@ -85,7 +94,8 @@ export class ToolPipeline {
     });
     const result = await Promise.race([running, interrupted]);
     settled = true;
-    return this.spill(result);
+    const rewritten = await runAfterExecute(scope, { sessionId, callId: call.id, tool: tool.name, args: call.args, result });
+    return this.spill(rewritten);
   }
 
   private async spill(result: ToolResult): Promise<ToolResult> {

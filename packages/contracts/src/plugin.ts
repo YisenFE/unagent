@@ -2,12 +2,12 @@ import type { ApprovalInbox, Approver } from './approval.ts';
 import type { CommandRegistry } from './commands.ts';
 import type { ContextProvider } from './context.ts';
 import type { AgentLoop } from './loop.ts';
-import type { SessionEvent } from './events.ts';
-import type { Disposer, JsonValue } from './ids.ts';
+import type { Risk, SessionEvent } from './events.ts';
+import type { CallId, Disposer, JsonValue, SessionId } from './ids.ts';
 import type { ToolResult } from './messages.ts';
 import type { ModelProvider } from './model.ts';
 import type { SessionStore } from './store.ts';
-import type { ExecContext, SchemaValidator, ToolDefinition, WorkspaceProvider } from './tool.ts';
+import type { ExecContext, SchemaValidator, ToolAnnotations, ToolDefinition, WorkspaceProvider } from './tool.ts';
 
 export interface ToolRegistry {
   register(tool: ToolDefinition): Disposer;
@@ -54,6 +54,45 @@ export type WaterfallHandler<K extends keyof WaterfallHooks> = (
   next: (input: WaterfallHooks[K]['input']) => Promise<WaterfallHooks[K]['output']>,
 ) => Promise<WaterfallHooks[K]['output']>;
 
+export interface BeforeApprovalInput {
+  sessionId: SessionId;
+  callId: CallId;
+  tool: string;
+  args: JsonValue;
+  annotations: ToolAnnotations;
+  /** Risk so far: "low" for read-only tools, "high" otherwise, or raised by an earlier gate. */
+  risk: Risk;
+}
+
+/**
+ * A gate may only tighten. `deny` ends the call before approval; `risk: "high"`
+ * makes the approver ask about it, even for a tool allowed for the session.
+ * Returning nothing lets the call continue. Any other answer is ignored, so a
+ * gate cannot allow a call or skip approval.
+ */
+export type BeforeApprovalAnswer = { deny: string } | { risk: 'high' } | undefined;
+
+export interface AfterExecuteInput {
+  sessionId: SessionId;
+  callId: CallId;
+  tool: string;
+  args: JsonValue;
+  result: ToolResult;
+}
+
+/**
+ * Hooks at fixed stages of the tool pipeline. Handlers run in registration
+ * order; the kernel combines their answers so the stage order and the
+ * single tool/result per call stay intact.
+ */
+export interface StageHooks {
+  /** After input validation, before approval. */
+  'tool/before-approval': { input: BeforeApprovalInput; output: BeforeApprovalAnswer };
+  /** After the tool ran, before large output is spilled; may rewrite the result, e.g. redact secrets. */
+  'tool/after-execute': { input: AfterExecuteInput; output: ToolResult };
+}
+export type StageHandler<K extends keyof StageHooks> = (input: StageHooks[K]['input']) => Promise<StageHooks[K]['output']>;
+
 /** Emit hooks: observers only; return values are ignored and errors are isolated. */
 export interface EmitHooks {
   'session/event': SessionEvent;
@@ -67,6 +106,8 @@ export interface PluginContext {
   tryGet<K extends ServiceKey>(key: K): Services[K] | undefined;
   effect(fn: () => Disposer): void;
   hook<K extends keyof WaterfallHooks>(name: K, handler: WaterfallHandler<K>): void;
+  /** Registers a handler at a fixed tool pipeline stage; see StageHooks. */
+  stage<K extends keyof StageHooks>(name: K, handler: StageHandler<K>): void;
   on<K extends keyof EmitHooks>(name: K, listener: (payload: EmitHooks[K]) => void): void;
 }
 
