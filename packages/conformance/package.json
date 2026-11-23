@@ -1,0 +1,12 @@
+{
+  "name": "@unagent/conformance",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": {
+    "@unagent/contracts": "workspace:*",
+    "@unagent/kernel": "workspace:*",
+    "@unagent/testkit": "workspace:*"
+  }
+}

@@ -14,6 +14,9 @@ importers:
       '@types/node':
         specifier: ^26.6.6
         version: 26.6.6
+      '@unagent/conformance':
+        specifier: workspace:*
+        version: link:packages/conformance
       '@unagent/contracts':
         specifier: workspace:*
         version: link:packages/contracts
@@ -164,6 +167,18 @@ importers:
         specifier: workspace:*
         version: link:../../packages/testkit
 
+  packages/conformance:
+    dependencies:
+      '@unagent/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@unagent/kernel':
+        specifier: workspace:*
+        version: link:../kernel
+      '@unagent/testkit':
+        specifier: workspace:*
+        version: link:../testkit
+
   packages/contracts: {}
 
   packages/kernel:
@@ -236,12 +251,20 @@ importers:
       '@unagent/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+    devDependencies:
+      '@unagent/conformance':
+        specifier: workspace:*
+        version: link:../../packages/conformance
 
   plugins/loop-default:
     dependencies:
       '@unagent/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+    devDependencies:
+      '@unagent/conformance':
+        specifier: workspace:*
+        version: link:../../packages/conformance
 
   plugins/model-openai-compat:
     dependencies:

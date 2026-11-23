@@ -19,6 +19,7 @@
   "devDependencies": {
     "@rslint/core": "0.10.0",
     "@types/node": "^26.6.6",
+    "@unagent/conformance": "workspace:*",
     "@unagent/contracts": "workspace:*",
     "@unagent/daemon": "workspace:*",
     "@unagent/kernel": "workspace:*",
