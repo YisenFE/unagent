@@ -25,14 +25,15 @@ export interface Kernel {
 }
 
 /**
- * root (kernel registries) -> profile (plugins) -> session. Every capability,
+ * root (commands) -> profile (plugins, tool table) -> session. Every capability,
  * including workspace and prompt, comes from a profile plugin.
  */
 export const createKernel = async (options: KernelOptions): Promise<Kernel> => {
   const root = new Scope('root');
-  root.defer(root.provide('tools', createToolRegistry()));
   root.defer(root.provide('commands', createCommandRegistry()));
   const profile = root.fork('profile');
+  // Each profile has its own tool table, so a plugin's tools reach only the sessions of its profile.
+  profile.defer(profile.provide('tools', createToolRegistry()));
   let events: PluginEventRegistry;
   const subagentTools = new Set<string>();
   try {
@@ -42,7 +43,7 @@ export const createKernel = async (options: KernelOptions): Promise<Kernel> => {
     if (subagent !== undefined) {
       // The kernel registers delegation tools itself and only these receive a SpawnHandle.
       for (const tool of requireContract('subagent', subagent, SUBAGENT_CONTRACTS, ['tools'], '').tools()) {
-        root.defer(root.get('tools').register(tool));
+        profile.defer(profile.get('tools').register(tool));
         subagentTools.add(tool.name);
       }
     }
