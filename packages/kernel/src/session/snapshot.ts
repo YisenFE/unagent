@@ -1,4 +1,4 @@
-import type { JsonValue, RequestId, SessionEvent, SessionSnapshot, SessionView, ToolResult, TranscriptItem } from '@unagent/contracts';
+import { addUsage, emptyUsage, type JsonValue, type RequestId, type SessionEvent, type SessionSnapshot, type SessionView, type ToolResult, type TranscriptItem, type UsageTotals } from '@unagent/contracts';
 
 const BRIEF = 200;
 
@@ -13,6 +13,7 @@ interface Fold {
   transcript: TranscriptItem[];
   tools: Map<string, Extract<TranscriptItem, { kind: 'tool' }>>;
   approvals: Map<RequestId, SessionSnapshot['pendingApprovals'][number]>;
+  usage: UsageTotals;
 }
 
 type Folder = (fold: Fold, event: SessionEvent) => void;
@@ -46,6 +47,9 @@ const FOLDERS: Partial<Record<SessionEvent['type'], Folder>> = {
   'approval/resolved': (fold, event) => {
     if (event.type === 'approval/resolved') fold.approvals.delete(event.requestId);
   },
+  'model/usage': (fold, event) => {
+    if (event.type === 'model/usage') fold.usage = addUsage(fold.usage, event.usage);
+  },
   'turn/completed': (fold, event) => {
     if (event.type !== 'turn/completed' || event.outcome.status === 'completed') return;
     const detail = event.outcome.status === 'failed' ? event.outcome.error : event.outcome.reason;
@@ -55,7 +59,7 @@ const FOLDERS: Partial<Record<SessionEvent['type'], Folder>> = {
 
 /** Client view folded from the log. Same input, same output: online and replayed views match. */
 export const projectSnapshot = (events: readonly SessionEvent[], state: SessionView): SessionSnapshot => {
-  const fold: Fold = { transcript: [], tools: new Map(), approvals: new Map() };
+  const fold: Fold = { transcript: [], tools: new Map(), approvals: new Map(), usage: emptyUsage() };
   for (const event of events) FOLDERS[event.type]?.(fold, event);
-  return { lastSeq: events.at(-1)?.seq ?? 0, state, transcript: fold.transcript, pendingApprovals: [...fold.approvals.values()] };
+  return { lastSeq: events.at(-1)?.seq ?? 0, state, transcript: fold.transcript, pendingApprovals: [...fold.approvals.values()], usage: fold.usage };
 };

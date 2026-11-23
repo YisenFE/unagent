@@ -1,4 +1,5 @@
 import type { ApprovalInbox, Approver } from './approval.ts';
+import type { CommandRegistry } from './commands.ts';
 import type { SessionEvent } from './events.ts';
 import type { Disposer, JsonValue } from './ids.ts';
 import type { ToolResult } from './messages.ts';
@@ -25,6 +26,7 @@ export interface Services {
   validator: SchemaValidator;
   workspace: WorkspaceProvider;
   tools: ToolRegistry;
+  commands: CommandRegistry;
   prompt: PromptBuilder;
 }
 export type ServiceKey = keyof Services & string;

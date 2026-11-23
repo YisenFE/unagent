@@ -1,21 +1,80 @@
-import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { createInterface } from 'node:readline/promises';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { asSessionId } from '@unagent/contracts';
+import { computeBuildId, defaultSocketPath, unagentHome } from '@unagent/protocol';
 import { TuiApp } from './app.ts';
+import { ensureDaemon, type LaunchResult } from './daemon-launcher.ts';
 
-const { values } = parseArgs({ options: { socket: { type: 'string' }, session: { type: 'string' }, cwd: { type: 'string' } } });
-const dataDir = process.env.UNAGENT_HOME ?? join(homedir(), '.unagent');
+const { values } = parseArgs({
+  options: {
+    socket: { type: 'string' },
+    session: { type: 'string' },
+    cwd: { type: 'string' },
+    plain: { type: 'boolean' },
+    'no-daemon': { type: 'boolean' },
+  },
+});
+const home = unagentHome();
+const socketPath = resolve(values.socket ?? defaultSocketPath(home));
+
+const report = (result: LaunchResult, logPath: string): void => {
+  if (result.status === 'started') console.error(`unagent: started daemon (pid ${result.pid}), log: ${logPath}`);
+  if (result.status === 'restarted') {
+    const interrupted = result.interrupted > 0 ? `; ${result.interrupted} running turn(s) were interrupted and can be resumed` : '';
+    console.error(`unagent: restarted daemon (pid ${result.pid}) because ${result.reasons.join('; ')}${interrupted}`);
+  }
+  if (result.status === 'stale') {
+    console.error(`unagent: warning: kept the old daemon because ${result.activeTurns} turn(s) are still running (${result.reasons.join('; ')})`);
+  }
+};
+
+/** Asks on the terminal; without one (pipes, scripts) running turns are never interrupted. */
+const confirmInterrupt = async (activeTurns: number, reasons: string[]): Promise<boolean> => {
+  if (process.stdin.isTTY !== true) return false;
+  const rl = createInterface({ input: process.stdin, output: process.stderr });
+  try {
+    const answer = await rl.question(`unagent: the daemon must restart (${reasons.join('; ')}), but ${activeTurns} turn(s) are still running. Interrupt them and restart now? [y/N] `);
+    return /^y(es)?$/i.test(answer.trim());
+  } finally {
+    rl.close();
+  }
+};
+
+if (values['no-daemon'] !== true) {
+  const logPath = join(home, 'daemon.log');
+  try {
+    const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
+    const result = await ensureDaemon({
+      socketPath,
+      logPath,
+      entry: fileURLToPath(import.meta.resolve('@unagent/daemon/main')),
+      args: ['--socket', socketPath],
+      build: await computeBuildId(repoRoot),
+      confirmInterrupt,
+      onProgress: (message) => console.error(`unagent: ${message}`),
+    });
+    report(result, logPath);
+  } catch (error) {
+    console.error(`unagent: could not start the daemon\n${error instanceof Error ? error.message : String(error)}`);
+    process.exit(1);
+  }
+}
 
 const app = new TuiApp({
-  socketPath: resolve(values.socket ?? join(dataDir, 'daemon.sock')),
-  cwd: resolve(values.cwd ?? process.cwd()),
+  socketPath,
+  // pnpm runs scripts from the repo root; INIT_CWD is where the user typed the command.
+  cwd: resolve(values.cwd ?? process.env.INIT_CWD ?? process.cwd()),
   sessionId: values.session === undefined ? undefined : asSessionId(values.session),
   input: process.stdin,
   output: process.stdout,
+  ...(values.plain === true ? { interactive: false } : {}),
 });
-// Line mode reads stdin without a TTY readline, so Ctrl-C arrives as a process signal.
+// Raw mode delivers Ctrl-C as a key; this handler only fires in plain (piped) mode.
 process.on('SIGINT', () => void app.onInterruptKey());
+// Always give the terminal back (cooked mode, visible cursor) even on an unexpected exit.
+process.on('exit', () => app.close());
 await app.start();
 await app.closed;
 process.exit(0);

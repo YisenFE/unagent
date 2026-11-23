@@ -1,4 +1,4 @@
-import { HarnessError, type InputId, type InputSource, type SessionEvent, type SessionId, type TurnId, type Workspace } from '@unagent/contracts';
+import { HarnessError, type InputId, type InputSource, type SessionEvent, type SessionId, type SessionInfo, type TurnId, type Workspace } from '@unagent/contracts';
 import { runEmit } from '../host/hooks.ts';
 import type { Scope } from '../host/scope.ts';
 import { newInputId } from '../ids.ts';
@@ -26,7 +26,8 @@ export type SessionState = 'idle' | 'running' | 'closed';
 /** Transport-level update: logged events plus unlogged streaming deltas. */
 export type SessionUpdate =
   | { kind: 'event'; event: SessionEvent }
-  | { kind: 'delta'; turnId: TurnId; text: string };
+  | { kind: 'delta'; turnId: TurnId; text: string }
+  | { kind: 'reasoning'; turnId: TurnId; text: string };
 
 export interface SessionInit {
   id: SessionId;
@@ -76,6 +77,19 @@ export class Session {
 
   get scope(): Scope {
     return this.init.scope;
+  }
+
+  /** Model, approval policy and context limit this session runs with. */
+  info(): SessionInfo {
+    const model = this.init.scope.tryGet('model');
+    const approver = this.init.scope.tryGet('approver');
+    const policy = approver === undefined ? null : (approver.describe?.() ?? { mode: 'custom', allowTools: [], denyTools: [] });
+    return {
+      model: model?.displayName ?? model?.id ?? 'none',
+      reasoning: model?.reasoning ?? null,
+      approval: policy,
+      contextLimit: this.init.config.maxContextTokens,
+    };
   }
 
   subscribe(listener: (update: SessionUpdate) => void): () => void {
@@ -136,6 +150,7 @@ export class Session {
         scope: this.init.scope, log: this.log, pipeline: this.pipeline, cwd: this.cwd, maxSteps: this.init.config.maxSteps,
         maxContextTokens: this.init.config.maxContextTokens,
         signal: this.turnAbort.signal, onDelta: (turnId, text) => this.publish({ kind: 'delta', turnId, text }),
+        onReasoning: (turnId, text) => this.publish({ kind: 'reasoning', turnId, text }),
       }, inputIds);
       this.turnAbort = undefined;
     }

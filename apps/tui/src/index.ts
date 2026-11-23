@@ -1,3 +1,14 @@
 export { TuiApp, type TuiOptions } from './app.ts';
+export { LineInput, RawInput, type InputDriver, type InputHandlers } from './input.ts';
+export { layoutInput, wrap, type Layout } from './layout.ts';
+export { LineEditor, applyEditKey } from './line-editor.ts';
 export { approvalPrompt, renderEvent, renderSnapshot } from './render.ts';
+export { Screen } from './screen.ts';
 export { SessionClient, type SessionClientOptions } from './session-client.ts';
+export { createStyle, type Style } from './style.ts';
+export { displayWidth, graphemes, sanitize, splitAtWidth, truncate } from './text.ts';
+export { buildView } from './view.ts';
+export { ensureDaemon, type LaunchOptions, type LaunchResult } from './daemon-launcher.ts';
+export { StatusTracker, emptyStatus, formatTokens, statusRows, type StatusState } from './status.ts';
+export { probeDaemon, staleReasons, type DaemonProbe } from './daemon-probe.ts';
+export { findDaemonPid, stopDaemonProcess } from './daemon-process.ts';

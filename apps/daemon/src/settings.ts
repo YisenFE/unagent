@@ -1,0 +1,294 @@
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { HarnessError, isHarnessError } from '@unagent/contracts';
+import { resolveApprovalConfig, type ApprovalClientConfig } from '@unagent/plugin-approval-client';
+import { TomlError, parse } from 'smol-toml';
+
+/** ~/.unAgent/settings.toml after validation. Keys are snake_case in the file, camelCase here. */
+export interface Settings {
+  model: ModelSettings;
+  approval: ApprovalClientConfig;
+}
+
+export interface ModelSettings {
+  baseUrl: string;
+  model: string;
+  /** Inline key. Prefer `apiKeyEnv` if the file may be shared or synced. */
+  apiKey?: string;
+  apiKeyEnv?: string;
+  headers?: Record<string, string>;
+  /** Requests above this many (estimated) prompt tokens fail instead of being sent. */
+  contextWindow: number;
+  /** "enabled" | "disabled"; omitted leaves the provider default. */
+  thinking?: 'enabled' | 'disabled';
+  /** e.g. "low" | "high" | "max" for DeepSeek; omitted leaves the provider default. */
+  reasoningEffort?: string;
+}
+
+export const DEFAULT_CONTEXT_WINDOW = 200_000;
+const PLACEHOLDER_KEY = 'replace-with-your-key';
+
+/** A JSON string literal is a valid TOML basic string. */
+const quote = (value: string): string => JSON.stringify(value);
+const list = (values: readonly string[]): string => `[${values.map(quote).join(', ')}]`;
+
+interface TemplateValues {
+  baseUrl: string;
+  model: string;
+  apiKey?: string;
+  apiKeyEnv?: string;
+  headers?: Record<string, string>;
+  contextWindow: number;
+  reasoningEffort?: string;
+  thinking?: string;
+  mode: string;
+  allowTools: readonly string[];
+  denyTools: readonly string[];
+}
+
+const DEFAULT_VALUES: TemplateValues = {
+  baseUrl: 'https://api.deepseek.com',
+  model: 'deepseek-flash',
+  apiKey: PLACEHOLDER_KEY,
+  contextWindow: DEFAULT_CONTEXT_WINDOW,
+  reasoningEffort: 'high',
+  mode: 'read-only',
+  allowTools: [],
+  denyTools: [],
+};
+
+const keyLine = (values: TemplateValues): string =>
+  values.apiKeyEnv !== undefined && values.apiKey === undefined
+    ? `api_key_env = ${quote(values.apiKeyEnv)}`
+    : `api_key = ${quote(values.apiKey ?? PLACEHOLDER_KEY)}`;
+
+const optionalLine = (key: string, value: string | undefined, example: string): string =>
+  value === undefined ? `# ${key} = ${quote(example)}` : `${key} = ${quote(value)}`;
+
+/** Commented settings file; also used to convert an earlier settings.json. */
+export const renderSettings = (values: TemplateValues = DEFAULT_VALUES): string => {
+  const headers = Object.entries(values.headers ?? {});
+  return [
+    '# unAgent settings. The daemon reads this file at startup; `pnpm tui` restarts it when the file changes.',
+    '',
+    '[model]',
+    '# Any OpenAI-compatible chat completions endpoint.',
+    `base_url = ${quote(values.baseUrl)}`,
+    `model = ${quote(values.model)}`,
+    '# Put the key here, or replace this line with: api_key_env = "NAME_OF_ENV_VAR"',
+    keyLine(values),
+    '# Requests estimated above this many prompt tokens fail instead of being sent.',
+    `context_window = ${values.contextWindow}`,
+    '# Thinking strength, sent as reasoning_effort (DeepSeek: "low", "high", "max").',
+    optionalLine('reasoning_effort', values.reasoningEffort, 'high'),
+    '# "enabled" or "disabled"; unset uses the provider default (DeepSeek: enabled).',
+    optionalLine('thinking', values.thinking, 'enabled'),
+    ...(headers.length === 0 ? [] : ['', '[model.headers]', ...headers.map(([name, value]) => `${quote(name)} = ${quote(value)}`)]),
+    '',
+    '[approval]',
+    '# "ask": confirm every tool call. "read-only": read tools run without asking. "allow-all": never ask.',
+    `mode = ${quote(values.mode)}`,
+    '# Tools that always run without asking, and tools that are always denied (deny wins).',
+    `allow_tools = ${list(values.allowTools)}`,
+    `deny_tools = ${list(values.denyTools)}`,
+    '',
+  ].join('\n');
+};
+
+export const SETTINGS_TEMPLATE = renderSettings();
+
+const fail = (file: string, message: string): never => {
+  throw new HarnessError('config_invalid', `${file}: ${message}`);
+};
+
+const readTable = (file: string, value: unknown, path: string): Record<string, unknown> => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) fail(file, `[${path}] must be a table`);
+  return value as Record<string, unknown>;
+};
+
+const readOptionalString = (file: string, table: Record<string, unknown>, key: string, path: string): string | undefined => {
+  const value = table[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || value === '') fail(file, `${path}.${key} must be a non-empty string`);
+  return value as string;
+};
+
+const readKey = (file: string, model: Record<string, unknown>): Pick<ModelSettings, 'apiKey' | 'apiKeyEnv'> => {
+  const apiKey = readOptionalString(file, model, 'api_key', 'model');
+  const apiKeyEnv = readOptionalString(file, model, 'api_key_env', 'model');
+  if (apiKey === PLACEHOLDER_KEY) {
+    fail(file, 'set model.api_key to your API key (or replace that line with api_key_env = "ENV_VAR_NAME"), then run `pnpm tui` again');
+  }
+  if (apiKey === undefined && apiKeyEnv === undefined) fail(file, 'set model.api_key or model.api_key_env');
+  return { ...(apiKey === undefined ? {} : { apiKey }), ...(apiKeyEnv === undefined ? {} : { apiKeyEnv }) };
+};
+
+const readHeaders = (file: string, model: Record<string, unknown>): Record<string, string> | undefined => {
+  if (model.headers === undefined) return undefined;
+  const headers = readTable(file, model.headers, 'model.headers');
+  if (Object.values(headers).some((value) => typeof value !== 'string')) fail(file, '[model.headers] values must be strings');
+  return headers as Record<string, string>;
+};
+
+const readContextWindow = (file: string, model: Record<string, unknown>): number => {
+  const value = model.context_window ?? DEFAULT_CONTEXT_WINDOW;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1_000) fail(file, 'model.context_window must be an integer of at least 1000');
+  return value as number;
+};
+
+const readThinking = (file: string, model: Record<string, unknown>): Pick<ModelSettings, 'thinking' | 'reasoningEffort'> => {
+  const thinking = model.thinking;
+  if (thinking !== undefined && thinking !== 'enabled' && thinking !== 'disabled') fail(file, 'model.thinking must be "enabled" or "disabled"');
+  const reasoningEffort = readOptionalString(file, model, 'reasoning_effort', 'model');
+  return {
+    ...(thinking === undefined ? {} : { thinking: thinking as 'enabled' | 'disabled' }),
+    ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+  };
+};
+
+const readModel = (file: string, raw: unknown): ModelSettings => {
+  if (raw === undefined) fail(file, 'a [model] table is required');
+  const model = readTable(file, raw, 'model');
+  const baseUrl = readOptionalString(file, model, 'base_url', 'model') ?? fail(file, 'model.base_url is required');
+  const name = readOptionalString(file, model, 'model', 'model') ?? fail(file, 'model.model is required');
+  const headers = readHeaders(file, model);
+  return {
+    baseUrl,
+    model: name,
+    ...readKey(file, model),
+    ...(headers === undefined ? {} : { headers }),
+    contextWindow: readContextWindow(file, model),
+    ...readThinking(file, model),
+  };
+};
+
+const FIELD_NAMES: Record<string, string> = { '"allowTools"': 'allow_tools', '"denyTools"': 'deny_tools', '"mode"': 'mode' };
+
+/** Approval policy; validated by the approval-client plugin so the rules live in one place. */
+const readApproval = (file: string, raw: unknown): Settings['approval'] => {
+  const table = raw === undefined ? {} : readTable(file, raw, 'approval');
+  try {
+    return resolveApprovalConfig({ mode: table.mode, allowTools: table.allow_tools, denyTools: table.deny_tools });
+  } catch (error) {
+    if (!isHarnessError(error)) throw error;
+    const message = error.message.replace(/^approval-client: /, '').replace(/"(allowTools|denyTools|mode)"/, (name) => FIELD_NAMES[name] ?? name);
+    return fail(file, `approval.${message}`);
+  }
+};
+
+const parseToml = (file: string, text: string): Record<string, unknown> => {
+  try {
+    return parse(text);
+  } catch (error) {
+    if (!(error instanceof TomlError)) throw error;
+    const reason = error.message.split('\n')[0]?.replace(/^Invalid TOML document: /, '') ?? 'syntax error';
+    return fail(file, `invalid TOML at line ${error.line}, column ${error.column}: ${reason}`);
+  }
+};
+
+export const parseSettings = (file: string, text: string): Settings => {
+  const root = parseToml(file, text);
+  return { model: readModel(file, root.model), approval: readApproval(file, root.approval) };
+};
+
+/** Environment variables override single model fields, so one-off runs need no file edit. */
+export const applyEnvOverrides = (settings: Settings, env: NodeJS.ProcessEnv): Settings => {
+  const model = { ...settings.model };
+  if (env.UNAGENT_MODEL_BASE_URL) model.baseUrl = env.UNAGENT_MODEL_BASE_URL;
+  if (env.UNAGENT_MODEL) model.model = env.UNAGENT_MODEL;
+  if (env.UNAGENT_API_KEY_ENV) {
+    model.apiKeyEnv = env.UNAGENT_API_KEY_ENV;
+    delete model.apiKey;
+  }
+  return { ...settings, model };
+};
+
+export type LoadResult =
+  | { status: 'loaded'; settings: Settings; warnings: string[] }
+  | { status: 'created'; file: string };
+
+const readIfExists = async (file: string): Promise<string | null> => {
+  try {
+    return await readFile(file, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+};
+
+const textField = (value: unknown): string | undefined => (typeof value === 'string' && value !== '' ? value : undefined);
+const stringList = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []);
+const objectField = (value: unknown): Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+
+const legacyModel = (model: Record<string, unknown>): Omit<TemplateValues, 'mode' | 'allowTools' | 'denyTools'> => {
+  const apiKey = textField(model.apiKey);
+  const apiKeyEnv = textField(model.apiKeyEnv);
+  const reasoningEffort = textField(model.reasoningEffort);
+  const thinking = textField(model.thinking);
+  const headers = model.headers === undefined ? undefined : (objectField(model.headers) as Record<string, string>);
+  return {
+    baseUrl: textField(model.baseUrl) ?? DEFAULT_VALUES.baseUrl,
+    model: textField(model.model) ?? DEFAULT_VALUES.model,
+    ...(apiKey === undefined && apiKeyEnv === undefined ? { apiKey: PLACEHOLDER_KEY } : {}),
+    ...(apiKey === undefined ? {} : { apiKey }),
+    ...(apiKeyEnv === undefined ? {} : { apiKeyEnv }),
+    ...(headers === undefined ? {} : { headers }),
+    contextWindow: typeof model.contextWindow === 'number' ? model.contextWindow : DEFAULT_CONTEXT_WINDOW,
+    ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+    ...(thinking === undefined ? {} : { thinking }),
+  };
+};
+
+/** Values of an earlier settings.json (camelCase keys); unreadable fields fall back to the defaults. */
+const legacyValues = (text: string): TemplateValues | null => {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const approval = objectField(objectField(raw).approval);
+  const legacyMode = approval.autoAllow === 'none' ? 'ask' : textField(approval.autoAllow);
+  return {
+    ...legacyModel(objectField(objectField(raw).model)),
+    mode: textField(approval.mode) ?? legacyMode ?? 'read-only',
+    allowTools: stringList(approval.allowTools),
+    denyTools: stringList(approval.denyTools),
+  };
+};
+
+/** Writes settings.toml: converted from an earlier settings.json when one exists, else the template. Returns whether it converted. */
+const createSettings = async (file: string): Promise<{ converted: string | null }> => {
+  const legacyFile = join(dirname(file), 'settings.json');
+  const legacy = await readIfExists(legacyFile);
+  const values = legacy === null ? null : legacyValues(legacy);
+  await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+  await writeFile(file, values === null ? SETTINGS_TEMPLATE : renderSettings(values), { mode: 0o600, flag: 'wx' });
+  return { converted: values === null ? null : legacyFile };
+};
+
+/**
+ * Reads settings.toml. When it does not exist, converts an earlier
+ * settings.json (left in place, no longer read) or writes the template;
+ * both are created with mode 0600.
+ */
+export const loadSettings = async (file: string): Promise<LoadResult> => {
+  const warnings: string[] = [];
+  let text = await readIfExists(file);
+  if (text === null) {
+    const { converted } = await createSettings(file);
+    if (converted === null) return { status: 'created', file };
+    warnings.push(`converted ${converted} to ${file}; settings.json is no longer read and can be deleted`);
+    text = await readFile(file, 'utf8');
+  }
+  const settings = parseSettings(file, text);
+  if (settings.approval.mode === 'allow-all') {
+    warnings.push('approval.mode is "allow-all": every tool call (including shell and write_file) runs without asking');
+  }
+  const mode = (await stat(file)).mode & 0o777;
+  if (settings.model.apiKey !== undefined && (mode & 0o077) !== 0) {
+    warnings.push(`${file} contains an API key and is readable by other users (mode ${mode.toString(8)}); run: chmod 600 ${file}`);
+  }
+  return { status: 'loaded', settings, warnings };
+};

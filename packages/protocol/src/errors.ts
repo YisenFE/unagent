@@ -13,7 +13,8 @@ export type ErrorKind =
   | 'unauthorized'
   | 'approval_not_pending'
   | 'workspace_invalid'
-  | 'log_corrupt';
+  | 'log_corrupt'
+  | 'command_not_found';
 
 /** `retryable` is part of the protocol; clients must not guess it. */
 export const ERRORS: Record<ErrorKind, { code: number; retryable: boolean }> = {
@@ -30,6 +31,7 @@ export const ERRORS: Record<ErrorKind, { code: number; retryable: boolean }> = {
   session_closed: { code: -32014, retryable: false },
   workspace_invalid: { code: -32015, retryable: false },
   log_corrupt: { code: -32016, retryable: false },
+  command_not_found: { code: -32017, retryable: false },
 };
 
 export interface RpcErrorData {
@@ -57,6 +59,7 @@ const HARNESS_TO_KIND: Partial<Record<HarnessErrorCode, ErrorKind>> = {
   config_invalid: 'workspace_invalid',
   log_corrupt: 'log_corrupt',
   log_version_unsupported: 'log_corrupt',
+  command_not_found: 'command_not_found',
 };
 
 /** Maps any thrown value to a wire error; unknown errors become `internal` without leaking stacks. */

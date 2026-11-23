@@ -8,21 +8,23 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
-    "lint": "eslint . --max-warnings 0",
+    "lint": "rslint --max-warnings 0",
     "test": "vitest run",
     "check:deps": "node scripts/check-deps.ts",
     "check": "pnpm typecheck && pnpm lint && pnpm check:deps && pnpm test",
     "daemon": "node apps/daemon/src/main.ts",
-    "tui": "node apps/tui/src/main.ts"
+    "tui": "node apps/tui/src/main.ts",
+    "start": "node apps/tui/src/main.ts"
   },
   "devDependencies": {
-    "@eslint/js": "^10.0.1",
+    "@rslint/core": "0.10.0",
     "@types/node": "^26.6.6",
     "@unagent/contracts": "workspace:*",
     "@unagent/daemon": "workspace:*",
     "@unagent/kernel": "workspace:*",
     "@unagent/plugin-approval-auto": "workspace:*",
     "@unagent/plugin-approval-client": "workspace:*",
+    "@unagent/plugin-commands-core": "workspace:*",
     "@unagent/plugin-model-openai-compat": "workspace:*",
     "@unagent/plugin-store-jsonl": "workspace:*",
     "@unagent/plugin-tools-fs": "workspace:*",
@@ -31,9 +33,8 @@
     "@unagent/protocol": "workspace:*",
     "@unagent/testkit": "workspace:*",
     "@unagent/tui": "workspace:*",
-    "eslint": "^10.15.0",
+    "jiti": "^2.7.0",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.72.2",
     "vitest": "^5.1.0"
   }
 }

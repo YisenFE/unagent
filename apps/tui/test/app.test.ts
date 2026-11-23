@@ -30,7 +30,7 @@ const startApp = async (model: FakeModel) => {
   const output = new PassThrough();
   let text = '';
   output.on('data', (chunk: Buffer) => (text += chunk.toString('utf8')));
-  app = new TuiApp({ socketPath: daemon.server.socketPath, cwd: '/tmp', input, output, reconnectDelayMs: 20 });
+  app = new TuiApp({ socketPath: daemon.server.socketPath, cwd: '/tmp', input, output, reconnectDelayMs: 20, interactive: false, color: false });
   await app.start();
   return { input, read: () => text };
 };
@@ -39,14 +39,15 @@ describe('TUI', () => {
   it('streams the reply, asks for approval and shows the tool result', async () => {
     const { input, read } = await startApp(new FakeModel([callTool('write', { text: 'hi' }, 'c1', 'Writing. '), say('All done.', 3)]));
     input.write('please write\n');
-    await waitForOutput(read, /Approve write \{"text":"hi"\}\?/);
+    await waitForOutput(read, /\? Allow write \{"text":"hi"\}/);
     input.write('maybe\n');
+    await waitForOutput(read, /Allow write[^\n]*\n[^]*Allow write/);
     input.write('y\n');
     await waitForOutput(read, /All done\.\n/);
-    expect(read()).toContain('  ⚙ write {"text":"hi"}');
-    expect(read()).toContain('approval: allow by local-1');
-    expect(read()).toContain('↳ ok: {"text":"hi"}');
-    expect(read()).not.toContain('you> please write');
+    expect(read()).toContain('❯ please write');
+    expect(read()).toContain('Writing. \n⏺ write {"text":"hi"}');
+    expect(read()).toContain('⎿ allowed by local-1');
+    expect(read()).toContain('⎿ ok {"text":"hi"}');
   });
 
   it('reconnects after the connection drops and continues the same session', async () => {
@@ -60,5 +61,13 @@ describe('TUI', () => {
     input.write('two\n');
     await waitForOutput(read, /second\n/);
     expect(app?.client.sessionId).toBe(sessionId);
+  });
+
+  it('shows thinking text before the answer, on its own line', async () => {
+    const thinking = { events: [{ type: 'reasoning.delta', text: 'pondering' }, { type: 'text.delta', text: 'Answer.' }, { type: 'finish', reason: 'stop' }] } as const;
+    const { input, read } = await startApp(new FakeModel([{ events: [...thinking.events] }]));
+    input.write('q\n');
+    await waitForOutput(read, /Answer\.\n/);
+    expect(read()).toContain('✻ pondering\nAnswer.\n');
   });
 });

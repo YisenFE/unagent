@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import type { ModelEvent, ModelRequest } from '@unagent/contracts';
 import { afterEach, describe, expect, it } from 'vitest';
 import { OpenAiCompatProvider } from '../src/index.ts';
-import { BROKEN_ARGS, OPENAI_STYLE, VLLM_STYLE } from './fixtures.ts';
+import { BROKEN_ARGS, DEEPSEEK_THINKING, DEEPSEEK_USAGE, OPENAI_STYLE, VLLM_STYLE } from './fixtures.ts';
 
 let server: Server | undefined;
 afterEach(() => new Promise<void>((resolve) => (server === undefined ? resolve() : server.close(() => resolve()))));
@@ -90,5 +90,35 @@ describe('OpenAiCompatProvider', () => {
   it('reports HTTP errors without leaking the key', async () => {
     const { url } = await serve('{"error":"bad key"}', 401);
     await expect(collect(provider(url))).rejects.toThrow(/HTTP 401: \{"error":"bad key"\}/);
+  });
+
+  it('reads DeepSeek cache-hit and reasoning token counts', async () => {
+    const { url } = await serve(DEEPSEEK_USAGE);
+    expect(await collect(provider(url))).toContainEqual({ type: 'usage', input: 1000, output: 50, cached: 800, reasoning: 30 });
+    expect(provider(url).displayName).toBe('m1');
+  });
+
+  it('streams reasoning_content as reasoning deltas and sends earlier reasoning back', async () => {
+    const { url, received } = await serve(DEEPSEEK_THINKING);
+    const withReasoning: ModelRequest = {
+      ...request,
+      messages: [
+        { role: 'user', content: 'hi' },
+        { role: 'assistant', content: '', reasoning: 'Plan: glob.', toolCalls: [{ id: 'x' as never, name: 'glob', args: { pattern: '*' } }] },
+        { role: 'tool', callId: 'x' as never, content: 'a.txt' },
+        { role: 'assistant', content: 'Done.', reasoning: 'Answer now.', toolCalls: [] },
+      ],
+    };
+    const events: ModelEvent[] = [];
+    for await (const event of provider(url).stream(withReasoning, new AbortController().signal)) events.push(event);
+    expect(events.slice(0, 3)).toEqual([
+      { type: 'reasoning.delta', text: 'Need the ' },
+      { type: 'reasoning.delta', text: 'file first.' },
+      { type: 'text.delta', text: 'Reading.' },
+    ]);
+    const messages = received[0]?.messages as Record<string, unknown>[];
+    expect(messages[2]).toMatchObject({ role: 'assistant', content: null, reasoning_content: 'Plan: glob.' });
+    expect(messages[4]).toEqual({ role: 'assistant', content: 'Done.', reasoning_content: 'Answer now.' });
+    expect(messages[1]).not.toHaveProperty('reasoning_content');
   });
 });

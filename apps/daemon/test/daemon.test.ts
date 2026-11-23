@@ -28,7 +28,7 @@ describe('daemon protocol', () => {
     const bad = await raw.client.call('initialize', { protocolVersion: 99, client: { name: 't' }, capabilities: [] }).catch((cause: unknown) => cause);
     expect((bad as RemoteError).data?.kind).toBe('version_unsupported');
     const ok = await raw.peer.request('initialize', { protocolVersion: 1, client: { name: 't', future: true }, capabilities: ['x'], extra: 1 });
-    expect(ok).toMatchObject({ protocolVersion: 1, capabilities: ['session.resume', 'session.resync', 'approval.multi-client'] });
+    expect(ok).toMatchObject({ protocolVersion: 1, capabilities: ['session.resume', 'session.resync', 'approval.multi-client', 'daemon.control', 'commands'] });
     const created = await raw.peer.request('session.create', { cwd: '/tmp', someNewOption: 'ignored' });
     expect(created).toMatchObject({ state: 'idle', lastSeq: 1 });
   });

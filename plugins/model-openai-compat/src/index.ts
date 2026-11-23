@@ -7,11 +7,33 @@ export { OpenAiCompatProvider, type OpenAiCompatOptions } from './provider.ts';
 export interface ModelOpenAiCompatConfig {
   baseUrl: string;
   model: string;
-  /** Name of the environment variable holding the API key; the key itself never goes into config. */
+  /** Inline key (e.g. from ~/.unAgent/settings.toml). Takes precedence over `apiKeyEnv`. */
+  apiKey: string | null;
+  /** Name of the environment variable holding the API key; `null` sends no Authorization header. */
   apiKeyEnv: string | null;
   headers: Record<string, string>;
   includeUsage: boolean;
+  /** Sent as `thinking: { type }` (DeepSeek); `null` leaves the provider default. */
+  thinking: 'enabled' | 'disabled' | null;
+  /** Sent as `reasoning_effort`, e.g. "low" | "high" | "max" (DeepSeek); `null` leaves the provider default. */
+  reasoningEffort: string | null;
 }
+
+const readThinking = (config: Record<string, unknown>): ModelOpenAiCompatConfig['thinking'] => {
+  const value = config.thinking ?? null;
+  if (value !== null && value !== 'enabled' && value !== 'disabled') {
+    throw new HarnessError('config_invalid', 'model-openai-compat: "thinking" must be "enabled" or "disabled"');
+  }
+  return value;
+};
+
+const readEffort = (config: Record<string, unknown>): string | null => {
+  const value = config.reasoningEffort ?? null;
+  if (value !== null && (typeof value !== 'string' || value === '')) {
+    throw new HarnessError('config_invalid', 'model-openai-compat: "reasoningEffort" must be a non-empty string');
+  }
+  return value;
+};
 
 const readHeaders = (raw: unknown): Record<string, string> => {
   if (raw === undefined) return {};
@@ -26,23 +48,32 @@ export const modelOpenAiCompat = definePlugin<ModelOpenAiCompatConfig>({
   provides: ['model'],
   resolveConfig(raw) {
     const config = configObject('model-openai-compat', raw);
-    const apiKeyEnv = config.apiKeyEnv === null ? null : configString('model-openai-compat', config, 'apiKeyEnv', 'OPENAI_API_KEY');
+    if (config.apiKey !== undefined && (typeof config.apiKey !== 'string' || config.apiKey === '')) {
+      // Never echo the value: it may be a secret.
+      throw new HarnessError('config_invalid', 'model-openai-compat: "apiKey" must be a non-empty string');
+    }
+    const apiKey = typeof config.apiKey === 'string' ? config.apiKey : null;
+    const apiKeyEnv = apiKey !== null || config.apiKeyEnv === null ? null : configString('model-openai-compat', config, 'apiKeyEnv', 'OPENAI_API_KEY');
     if (config.includeUsage !== undefined && typeof config.includeUsage !== 'boolean') {
       throw new HarnessError('config_invalid', 'model-openai-compat: "includeUsage" must be a boolean');
     }
     return {
       baseUrl: configString('model-openai-compat', config, 'baseUrl'),
       model: configString('model-openai-compat', config, 'model'),
+      apiKey,
       apiKeyEnv,
       headers: readHeaders(config.headers),
       includeUsage: config.includeUsage !== false,
+      thinking: readThinking(config),
+      reasoningEffort: readEffort(config),
     };
   },
   apply(ctx, config) {
-    const apiKey = config.apiKeyEnv === null ? undefined : process.env[config.apiKeyEnv];
+    const apiKey = config.apiKey ?? (config.apiKeyEnv === null ? undefined : process.env[config.apiKeyEnv]);
     if (config.apiKeyEnv !== null && (apiKey === undefined || apiKey === '')) {
       throw new HarnessError('config_invalid', `model-openai-compat: environment variable ${config.apiKeyEnv} is not set`);
     }
-    ctx.provide('model', new OpenAiCompatProvider({ ...config, apiKey }));
+    const { baseUrl, model, headers, includeUsage, thinking, reasoningEffort } = config;
+    ctx.provide('model', new OpenAiCompatProvider({ baseUrl, model, headers, includeUsage, apiKey, thinking, reasoningEffort }));
   },
 });

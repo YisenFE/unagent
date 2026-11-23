@@ -1,0 +1,87 @@
+import { chmod, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { SETTINGS_TEMPLATE, applyEnvOverrides, defaultProfile, loadSettings, parseSettings } from '../src/index.ts';
+
+const tempDir = async (): Promise<string> => mkdtemp(join(tmpdir(), 'unagent-settings-'));
+const MODEL = '[model]\nbase_url = "https://api.deepseek.com"\nmodel = "deepseek-flash"\napi_key = "sk-secret"\n';
+const parse = (text: string) => parseSettings('s.toml', text);
+
+describe('settings.toml', () => {
+  it('creates a commented 0600 template on first run and refuses the placeholder key', async () => {
+    const file = join(await tempDir(), 'settings.toml');
+    expect(await loadSettings(file)).toEqual({ status: 'created', file });
+    expect((await stat(file)).mode & 0o777).toBe(0o600);
+    expect(await readFile(file, 'utf8')).toBe(SETTINGS_TEMPLATE);
+    expect(SETTINGS_TEMPLATE).toContain('context_window = 200000');
+    await expect(loadSettings(file)).rejects.toThrow(/set model.api_key to your API key/);
+  });
+
+  it('reads snake_case keys, defaults and feeds the model plugin without the context window', () => {
+    const settings = parse(`${MODEL}context_window = 1_000_000\nreasoning_effort = "max"\nthinking = "enabled"\n\n[model.headers]\n"x-team" = "a"\n\n[approval]\nmode = "allow-all"\ndeny_tools = ["shell"]\n`);
+    expect(settings).toEqual({
+      model: {
+        baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash', apiKey: 'sk-secret', headers: { 'x-team': 'a' },
+        contextWindow: 1_000_000, reasoningEffort: 'max', thinking: 'enabled',
+      },
+      approval: { mode: 'allow-all', allowTools: [], denyTools: ['shell'] },
+    });
+    const model = defaultProfile('/data', settings).find((entry) => entry.plugin.name === 'model-openai-compat');
+    const config = model?.plugin.resolveConfig(model.config) as Record<string, unknown>;
+    expect(config).toMatchObject({ apiKey: 'sk-secret', thinking: 'enabled', reasoningEffort: 'max', headers: { 'x-team': 'a' } });
+    expect(config).not.toHaveProperty('contextWindow');
+    expect(parse(MODEL)).toEqual({
+      model: { baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash', apiKey: 'sk-secret', contextWindow: 200_000 },
+      approval: { mode: 'read-only', allowTools: [], denyTools: [] },
+    });
+  });
+
+  it('reports syntax errors with line and column, and bad fields by their file names', () => {
+    expect(() => parse('[model\nx = 1')).toThrow(/s.toml: invalid TOML at line 1, column \d+/);
+    expect(() => parse('[model]\nbase_url = "x"\nmodel = "m"\n')).toThrow(/set model.api_key or model.api_key_env/);
+    expect(() => parse(`${MODEL}context_window = 10\n`)).toThrow(/model.context_window must be an integer/);
+    expect(() => parse(`${MODEL}thinking = "maybe"\n`)).toThrow(/model.thinking must be/);
+    expect(() => parse(`${MODEL}[approval]\nmode = "everything"\n`)).toThrow(/approval.mode must be one of ask, read-only, allow-all/);
+    expect(() => parse(`${MODEL}[approval]\ndeny_tools = "shell"\n`)).toThrow(/approval.deny_tools must be a list of tool names/);
+    expect(() => parse('model = "flat"\n')).toThrow(/\[model\] must be a table/);
+  });
+
+  it('never echoes the key in errors or warnings', async () => {
+    const file = join(await tempDir(), 'settings.toml');
+    await writeFile(file, MODEL);
+    await chmod(file, 0o644);
+    const loaded = await loadSettings(file);
+    expect(loaded.status === 'loaded' && loaded.warnings).toEqual([expect.stringContaining('chmod 600')]);
+    expect(JSON.stringify(loaded)).not.toMatch(/warnings.*sk-secret/);
+    expect(() => parse(`${MODEL}[approval]\nmode = 1\n`)).not.toThrow(/sk-secret/);
+  });
+
+  it('converts an earlier settings.json once and keeps reading the TOML afterwards', async () => {
+    const dir = await tempDir();
+    const legacy = {
+      model: { baseUrl: 'https://api.deepseek.com', model: 'deepseek-v4-pro', apiKey: 'sk-old', contextWindow: 500_000, thinking: 'disabled' },
+      approval: { autoAllow: 'none', denyTools: ['shell'] },
+    };
+    await writeFile(join(dir, 'settings.json'), JSON.stringify(legacy), { mode: 0o600 });
+    const file = join(dir, 'settings.toml');
+    const loaded = await loadSettings(file);
+    if (loaded.status !== 'loaded') throw new Error('expected loaded');
+    expect(loaded.warnings).toEqual([expect.stringContaining('converted')]);
+    expect(loaded.settings).toEqual({
+      model: { baseUrl: 'https://api.deepseek.com', model: 'deepseek-v4-pro', apiKey: 'sk-old', contextWindow: 500_000, thinking: 'disabled' },
+      approval: { mode: 'ask', allowTools: [], denyTools: ['shell'] },
+    });
+    expect((await stat(file)).mode & 0o777).toBe(0o600);
+    const again = await loadSettings(file);
+    expect(again.status === 'loaded' && again.warnings).toEqual([]);
+  });
+
+  it('lets environment variables override single fields', () => {
+    const settings = parse(MODEL);
+    expect(applyEnvOverrides(settings, { UNAGENT_MODEL: 'deepseek-v4-pro', UNAGENT_API_KEY_ENV: 'DS_KEY' }).model).toEqual({
+      baseUrl: 'https://api.deepseek.com', model: 'deepseek-v4-pro', apiKeyEnv: 'DS_KEY', contextWindow: 200_000,
+    });
+    expect(applyEnvOverrides(settings, {})).toEqual(settings);
+  });
+});

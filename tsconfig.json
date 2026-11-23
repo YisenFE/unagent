@@ -16,5 +16,5 @@
     "skipLibCheck": true,
     "isolatedModules": true
   },
-  "include": ["packages/*/src", "packages/*/test", "plugins/*/src", "plugins/*/test", "apps/*/src", "apps/*/test", "scripts", "test", "vitest.config.ts"]
+  "include": ["packages/*/src", "packages/*/test", "plugins/*/src", "plugins/*/test", "apps/*/src", "apps/*/test", "scripts", "test", "vitest.config.ts", "rslint.config.ts"]
 }

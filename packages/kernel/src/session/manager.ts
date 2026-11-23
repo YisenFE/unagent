@@ -63,6 +63,11 @@ export class SessionManager {
     return { session, recovery };
   }
 
+  counts(): { activeTurns: number; sessions: number } {
+    const sessions = [...this.live.values()].filter((session) => session.state !== 'closed');
+    return { activeTurns: sessions.filter((session) => session.state === 'running').length, sessions: sessions.length };
+  }
+
   async closeAll(): Promise<void> {
     await Promise.all([...this.live.values()].map((session) => session.close()));
     this.live.clear();

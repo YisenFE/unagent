@@ -1,5 +1,5 @@
 import { createConnection, type Socket } from 'node:net';
-import type { ApprovalScope, RequestId, SessionEvent, SessionId, SessionSnapshot, TurnId } from '@unagent/contracts';
+import type { ApprovalScope, CommandInfo, CommandResult, RequestId, SessionEvent, SessionId, SessionInfo, SessionSnapshot, TurnId } from '@unagent/contracts';
 import { LineDecoder, PROTOCOL_VERSION, RpcPeer, typedClient, type AttachResult, type TypedClient } from '@unagent/protocol';
 
 export interface SessionClientOptions {
@@ -9,9 +9,15 @@ export interface SessionClientOptions {
   reconnectDelayMs?: number;
   onEvent(event: SessionEvent): void;
   onDelta(turnId: TurnId, text: string): void;
+  /** Thinking text; optional so simple clients can ignore it. */
+  onReasoning?(turnId: TurnId, text: string): void;
   onStatus(message: string): void;
   /** Called instead of a long replay when the daemon sends a snapshot. */
   onSnapshot(snapshot: SessionSnapshot): void;
+  /** Model, approval policy and context limit, sent on every (re)attach. */
+  onInfo?(info: SessionInfo | undefined): void;
+  /** Slash commands the session's plugins provide; [] when the daemon has none. */
+  onCommands?(commands: CommandInfo[]): void;
 }
 
 /**
@@ -51,6 +57,10 @@ export class SessionClient {
 
   interrupt(): Promise<{ interrupted: boolean }> {
     return this.require().call('turn.interrupt', { sessionId: this.requireSession() });
+  }
+
+  runCommand(name: string, args: string): Promise<CommandResult> {
+    return this.require().call('command.run', { sessionId: this.requireSession(), name, args });
   }
 
   respond(requestId: RequestId, decision: 'allow' | 'deny', scope: ApprovalScope): Promise<unknown> {
@@ -110,11 +120,19 @@ export class SessionClient {
     client.on('session.delta', ({ sessionId, turnId, text }) => {
       if (sessionId === this.sessionId && buffered === null) this.options.onDelta(turnId, text);
     });
+    client.on('session.reasoning', ({ sessionId, turnId, text }) => {
+      if (sessionId === this.sessionId && buffered === null) this.options.onReasoning?.(turnId, text);
+    });
     await client.call('initialize', { protocolVersion: PROTOCOL_VERSION, client: { name: 'unagent-tui' }, capabilities: [] });
     const result: AttachResult = this.sessionId === undefined
       ? await client.call('session.create', { cwd: this.options.cwd })
       : await client.call('session.resume', { sessionId: this.sessionId, afterSeq: this.lastSeq });
     this.sessionId = result.sessionId;
+    this.options.onInfo?.(result.info);
+    client.call('command.list', { sessionId: result.sessionId }).then(
+      ({ commands }) => this.options.onCommands?.(commands),
+      () => this.options.onCommands?.([]),
+    );
     if (result.snapshot !== null) {
       this.lastSeq = result.snapshot.lastSeq;
       this.options.onSnapshot(result.snapshot);

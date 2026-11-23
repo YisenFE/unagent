@@ -1,0 +1,114 @@
+import type { ClientAction, CommandInfo, CommandResult } from '@unagent/contracts';
+import type { MenuAction } from './input.ts';
+
+export interface SlashCommand {
+  name: string;
+  args: string;
+}
+
+/**
+ * `/name args` typed on one line. Text like "/usr/bin/env ..." is not a
+ * command (a slash follows the name), so paths still go to the model.
+ */
+export const parseSlashCommand = (text: string): SlashCommand | null => {
+  if (text === '/') return { name: '', args: '' };
+  const match = /^\/([A-Za-z][\w-]*)(?:\s+([\s\S]*))?$/.exec(text);
+  if (match === null) return null;
+  return { name: (match[1] ?? '').toLowerCase(), args: (match[2] ?? '').trim() };
+};
+
+export const findCommand = (commands: readonly CommandInfo[], name: string): CommandInfo | undefined =>
+  commands.find((command) => command.name === name || command.aliases.includes(name));
+
+/** Prefix the menu filters by: what follows "/" while no space has been typed yet; null when the menu is closed. */
+export const menuPrefix = (text: string): string | null => {
+  const match = /^\/([A-Za-z0-9-]*)$/.exec(text);
+  return match === null ? null : (match[1] ?? '').toLowerCase();
+};
+
+/** Commands whose name or alias starts with `prefix`; name matches first, then alphabetical. */
+export const matchCommands = (commands: readonly CommandInfo[], prefix: string): CommandInfo[] => {
+  const byName = commands.filter((command) => command.name.startsWith(prefix));
+  const byAlias = commands.filter((command) => !command.name.startsWith(prefix) && command.aliases.some((alias) => alias.startsWith(prefix)));
+  return [...byName, ...byAlias];
+};
+
+/** What the app does after a menu key. */
+export type MenuOutcome = { type: 'redraw' } | { type: 'complete'; text: string } | { type: 'run'; name: string } | { type: 'submit-typed' };
+
+/**
+ * Slash-command menu state: the known commands, the selected row, and whether
+ * Esc closed the menu for the text currently typed.
+ */
+export class CommandMenu {
+  commands: CommandInfo[] = [];
+  private selected = 0;
+  private dismissedFor: string | null = null;
+
+  /** Typing resets the selection and reopens a menu that Esc closed. */
+  textChanged(text: string): void {
+    this.selected = 0;
+    if (this.dismissedFor !== text) this.dismissedFor = null;
+  }
+
+  /** Matching commands, or null when the menu is closed. */
+  items(text: string, blocked: boolean): CommandInfo[] | null {
+    if (blocked || this.dismissedFor === text) return null;
+    const prefix = menuPrefix(text);
+    return prefix === null ? null : matchCommands(this.commands, prefix);
+  }
+
+  view(text: string, blocked: boolean): { items: CommandInfo[]; selected: number } | null {
+    const items = this.items(text, blocked);
+    return items === null ? null : { items, selected: Math.min(this.selected, Math.max(0, items.length - 1)) };
+  }
+
+  act(action: MenuAction, text: string, items: CommandInfo[]): MenuOutcome {
+    if (action === 'close') {
+      this.dismissedFor = text;
+      return { type: 'redraw' };
+    }
+    if (action === 'up' || action === 'down') {
+      const count = Math.max(1, items.length);
+      this.selected = (this.selected + (action === 'up' ? -1 : 1) + count) % count;
+      return { type: 'redraw' };
+    }
+    const chosen = items[Math.min(this.selected, items.length - 1)];
+    if (chosen === undefined) return action === 'accept' ? { type: 'submit-typed' } : { type: 'redraw' };
+    return action === 'complete' ? { type: 'complete', text: `/${chosen.name} ` } : { type: 'run', name: chosen.name };
+  }
+}
+
+export interface CommandRunner {
+  commands: () => readonly CommandInfo[];
+  run: (name: string, args: string) => Promise<CommandResult>;
+  /** Commits a line to the transcript; text is already sanitized by the caller where needed. */
+  print: (line: string) => void;
+  exit: () => void;
+  echo: (typed: string) => string;
+  error: (message: string) => string;
+  sanitize: (text: string) => string;
+}
+
+/** Carries out one action. Unknown types come from newer plugins and are skipped, not treated as errors. */
+export const performAction = (runner: CommandRunner, action: ClientAction | { type: string }): void => {
+  if (action.type === 'exit') runner.exit();
+  else if (action.type === 'print' && 'text' in action && typeof action.text === 'string') runner.print(runner.sanitize(action.text));
+};
+
+/** Echoes the typed command, rejects unknown names locally, runs it on the daemon and performs the returned actions. */
+export const executeSlashCommand = async (runner: CommandRunner, command: SlashCommand, typed: string): Promise<void> => {
+  runner.print(runner.echo(typed));
+  const known = runner.commands();
+  if (command.name === '' || findCommand(known, command.name) === undefined) {
+    const list = known.map((entry) => `/${entry.name}`).join(', ');
+    runner.print(runner.error(`unknown command ${runner.sanitize(typed)}${list === '' ? '' : `; available: ${list}`}`));
+    return;
+  }
+  try {
+    const result = await runner.run(command.name, command.args);
+    for (const action of result.actions) performAction(runner, action);
+  } catch (error) {
+    runner.print(runner.error(`/${command.name}: ${runner.sanitize(error instanceof Error ? error.message : String(error))}`));
+  }
+};

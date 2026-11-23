@@ -1,68 +1,86 @@
 import type { EventOf, JsonValue, SessionEvent, SessionSnapshot, ToolResult, TurnOutcome } from '@unagent/contracts';
+import type { Style } from './style.ts';
+import { sanitize, truncate } from './text.ts';
 
 const MAX_PREVIEW = 160;
 
+/** One-line, width-limited, escape-free preview of untrusted text or JSON. */
 export const preview = (value: JsonValue | string, max = MAX_PREVIEW): string => {
-  const text = (typeof value === 'string' ? value : JSON.stringify(value)).replace(/\s+/g, ' ').trim();
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+  const text = sanitize(typeof value === 'string' ? value : JSON.stringify(value)).replace(/\s+/g, ' ').trim();
+  return truncate(text, max);
 };
 
-const renderResult = (result: ToolResult): string =>
-  result.status === 'ok' ? `    ↳ ok: ${preview(result.output)}` : `    ↳ ${result.code}: ${preview(result.message)}`;
+const branch = (style: Style): string => `  ${style.dim('⎿')}`;
 
-/** Streamed text is already on screen; only end the line. */
-const renderMessage = (event: EventOf<'model/message'>, streamed: boolean): string | null => {
-  if (streamed) return '';
-  return event.message.text === '' ? null : `${event.message.text}${event.partial ? ' [interrupted]' : ''}`;
+const renderResult = (result: ToolResult, style: Style): string =>
+  result.status === 'ok'
+    ? `${branch(style)} ${style.green('ok')} ${style.dim(preview(result.output))}`
+    : `${branch(style)} ${style.red(result.code)} ${preview(result.message)}`;
+
+/** Streamed text is already on screen; only unstreamed text is printed here. */
+const renderMessage = (event: EventOf<'model/message'>, streamed: boolean, style: Style): string | null => {
+  if (streamed || event.message.text === '') return null;
+  return `${sanitize(event.message.text)}${event.partial ? style.dim(' (interrupted)') : ''}`;
 };
 
-const renderOutcome = (outcome: TurnOutcome): string | null => {
+const renderOutcome = (outcome: TurnOutcome, style: Style): string | null => {
   if (outcome.status === 'completed') return null;
-  if (outcome.status === 'failed') return `[turn failed: ${outcome.error}]`;
-  return `[turn interrupted${outcome.reason === 'crash' ? ' by a daemon crash' : ''}]`;
+  if (outcome.status === 'failed') return style.red(`✗ turn failed: ${sanitize(outcome.error)}`);
+  return style.yellow(`⚠ interrupted${outcome.reason === 'crash' ? ' by a daemon crash' : ''}`);
 };
+
+const DECISION_LABEL = { allow: 'allowed', deny: 'denied', expired: 'expired' } as const;
+
+export const renderUserInput = (text: string, style: Style): string => `\n${style.cyan('❯')} ${style.bold(sanitize(text))}`;
+
+export const renderToolCall = (name: string, args: JsonValue | string, style: Style): string =>
+  `${style.magenta('⏺')} ${style.bold(sanitize(name))} ${style.dim(preview(args, 100))}`;
 
 /**
- * One line (or null) per event. `streamed` tells whether the assistant text
+ * Text (or null) for one event. `streamed` tells whether the assistant text
  * was already printed through deltas, so it is not printed twice.
  */
-export const renderEvent = (event: SessionEvent, streamed: boolean): string | null => {
+export const renderEvent = (event: SessionEvent, streamed: boolean, style: Style): string | null => {
   switch (event.type) {
     case 'input/accepted':
-      return `you> ${event.text}`;
+      return renderUserInput(event.text, style);
     case 'model/message':
-      return renderMessage(event, streamed);
+      return renderMessage(event, streamed, style);
     case 'model/attempt':
-      return `[model error: ${event.error}]`;
+      return style.red(`✗ model error: ${sanitize(event.error)}`);
     case 'tool/requested':
-      return `  ⚙ ${event.name} ${preview(event.args, 120)}`;
+      return renderToolCall(event.name, event.args, style);
     case 'tool/result':
-      return renderResult(event.result);
+      return renderResult(event.result, style);
     case 'approval/resolved':
-      return `    approval: ${event.decision}${event.scope === 'session' ? ' (session)' : ''} by ${event.by}`;
+      return `${branch(style)} ${style.dim(`${DECISION_LABEL[event.decision]}${event.scope === 'session' ? ' for this session' : ''} by ${sanitize(event.by)}`)}`;
     case 'turn/completed':
-      return renderOutcome(event.outcome);
+      return renderOutcome(event.outcome, style);
     case 'session/resumed':
-      return `[session resumed; ${event.interruptedCalls.length} interrupted call(s), ${event.expiredApprovals.length} expired approval(s)]`;
+      return style.dim(`· session resumed: ${event.interruptedCalls.length} interrupted call(s), ${event.expiredApprovals.length} expired approval(s)`);
     case 'log/repaired':
-      return `[log repaired: dropped ${event.droppedBytes} bytes of an incomplete record]`;
+      return style.yellow(`⚠ log repaired: dropped ${event.droppedBytes} bytes of an incomplete record`);
     default:
       return null;
   }
 };
 
-export const approvalPrompt = (name: string, args: JsonValue): string =>
-  `Approve ${name} ${preview(args, 200)}?  [y] once  [a] always this session  [n] deny: `;
+export const approvalChoices = (style: Style): string =>
+  `${style.bold('y')} allow once   ${style.bold('a')} allow for this session   ${style.bold('n')} deny`;
+
+/** Single-line approval prompt for non-interactive output. */
+export const approvalPrompt = (name: string, args: JsonValue, style: Style): string =>
+  `${style.yellow('?')} Allow ${style.bold(sanitize(name))} ${preview(args, 200)}   ${approvalChoices(style)}`;
 
 /** Transcript lines for a snapshot sent instead of a long replay. */
-export const renderSnapshot = (snapshot: SessionSnapshot): string[] => [
-  `[resynced at seq ${snapshot.lastSeq}]`,
+export const renderSnapshot = (snapshot: SessionSnapshot, style: Style): string[] => [
+  style.dim(`· resynced at seq ${snapshot.lastSeq}`),
   ...snapshot.transcript.map((item) => {
     switch (item.kind) {
-      case 'user': return `you> ${item.text}`;
-      case 'assistant': return `${item.text}${item.partial ? ' [interrupted]' : ''}`;
-      case 'tool': return `  ⚙ ${item.name} [${item.status}] ${item.summary}`;
-      case 'turn': return `[turn ${item.outcome}: ${item.detail}]`;
+      case 'user': return renderUserInput(item.text, style);
+      case 'assistant': return `${sanitize(item.text)}${item.partial ? style.dim(' (interrupted)') : ''}`;
+      case 'tool': return `${renderToolCall(item.name, item.summary, style)} ${item.status === 'error' ? style.red('error') : style.dim(item.status)}`;
+      case 'turn': return item.outcome === 'failed' ? style.red(`✗ turn failed: ${sanitize(item.detail)}`) : style.yellow(`⚠ ${item.outcome}: ${item.detail}`);
     }
   }),
 ];

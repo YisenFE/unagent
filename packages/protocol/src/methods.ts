@@ -1,10 +1,20 @@
-import type { ApprovalScope, InputId, RequestId, SessionEvent, SessionId, SessionSnapshot, SessionView, TurnId } from '@unagent/contracts';
+import type { ApprovalScope, CommandInfo, CommandResult, InputId, RequestId, SessionEvent, SessionId, SessionInfo, SessionSnapshot, SessionView, TurnId } from '@unagent/contracts';
 
 export const PROTOCOL_VERSION = 1;
 export const SUPPORTED_VERSIONS: readonly number[] = [1];
 
 /** Capabilities a server may announce; clients ignore ones they do not know. */
-export type Capability = 'session.resume' | 'session.resync' | 'approval.multi-client';
+export type Capability = 'session.resume' | 'session.resync' | 'approval.multi-client' | 'daemon.control' | 'commands';
+
+/** What a daemon reports about itself; fields after `name` are optional so older daemons still parse. */
+export interface ServerInfo {
+  name: string;
+  /** Source fingerprint (see computeBuildId); a mismatch means the daemon runs older code. */
+  build?: string;
+  pid?: number;
+  /** Settings file the daemon loaded and the hash of its content; `null` when started from a profile file. */
+  settings?: { path: string; hash: string } | null;
+}
 
 export interface AttachResult {
   sessionId: SessionId;
@@ -13,12 +23,14 @@ export interface AttachResult {
   /** Either the events after `afterSeq`, or a snapshot when the client is too far behind. */
   events: SessionEvent[];
   snapshot: SessionSnapshot | null;
+  /** Optional so older servers still interoperate; clients show "unknown" without it. */
+  info?: SessionInfo;
 }
 
 export interface Methods {
   initialize: {
     params: { protocolVersion: number; client: { name: string }; capabilities: string[] };
-    result: { protocolVersion: number; server: { name: string }; capabilities: Capability[] };
+    result: { protocolVersion: number; server: ServerInfo; capabilities: Capability[] };
   };
   'session.create': { params: { cwd: string }; result: AttachResult };
   'session.attach': { params: { sessionId: SessionId; afterSeq: number }; result: AttachResult };
@@ -26,6 +38,14 @@ export interface Methods {
   'session.resync': { params: { sessionId: SessionId; afterSeq: number }; result: AttachResult };
   'turn.submit': { params: { sessionId: SessionId; text: string }; result: { inputId: InputId } };
   'turn.interrupt': { params: { sessionId: SessionId }; result: { interrupted: boolean } };
+  /** Slash commands the session's plugins provide. */
+  'command.list': { params: { sessionId: SessionId }; result: { commands: CommandInfo[] } };
+  /** Runs a slash command; `name` has no leading slash. The client performs the returned actions. */
+  'command.run': { params: { sessionId: SessionId; name: string; args: string }; result: CommandResult };
+  /** Number of turns running across all sessions; a client restarts the daemon only when it is 0. */
+  'daemon.status': { params: Record<string, never>; result: { activeTurns: number; sessions: number } };
+  /** Stops the daemon if no turn is running; `accepted: false` otherwise. Needs the device.admin grant. */
+  'daemon.shutdown': { params: { reason: string }; result: { accepted: boolean; activeTurns: number } };
   'approval.respond': {
     params: { sessionId: SessionId; requestId: RequestId; decision: 'allow' | 'deny'; scope: ApprovalScope };
     result: { accepted: true };
@@ -36,5 +56,7 @@ export type MethodName = keyof Methods;
 export interface Notifications {
   'session.event': { sessionId: SessionId; event: SessionEvent };
   'session.delta': { sessionId: SessionId; turnId: TurnId; text: string };
+  /** Thinking text streamed before or between answer text; transport-only like deltas. */
+  'session.reasoning': { sessionId: SessionId; turnId: TurnId; text: string };
 }
 export type NotificationName = keyof Notifications;

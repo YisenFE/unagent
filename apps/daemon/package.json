@@ -3,19 +3,28 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "exports": { ".": "./src/index.ts" },
-  "bin": { "unagent-daemon": "./src/main.ts" },
+  "exports": {
+    ".": "./src/index.ts",
+    "./main": "./src/main.ts"
+  },
+  "bin": {
+    "unagent-daemon": "./src/main.ts"
+  },
   "dependencies": {
     "@unagent/contracts": "workspace:*",
     "@unagent/kernel": "workspace:*",
     "@unagent/plugin-approval-auto": "workspace:*",
     "@unagent/plugin-approval-client": "workspace:*",
+    "@unagent/plugin-commands-core": "workspace:*",
     "@unagent/plugin-model-openai-compat": "workspace:*",
     "@unagent/plugin-store-jsonl": "workspace:*",
     "@unagent/plugin-tools-fs": "workspace:*",
     "@unagent/plugin-tools-shell": "workspace:*",
     "@unagent/plugin-validator-ajv": "workspace:*",
-    "@unagent/protocol": "workspace:*"
+    "@unagent/protocol": "workspace:*",
+    "smol-toml": "1.9.0"
   },
-  "devDependencies": { "@unagent/testkit": "workspace:*" }
+  "devDependencies": {
+    "@unagent/testkit": "workspace:*"
+  }
 }

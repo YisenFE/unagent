@@ -2,20 +2,20 @@ import { chmod, mkdir, rm } from 'node:fs/promises';
 import { createServer, type Server, type Socket } from 'node:net';
 import { dirname } from 'node:path';
 import { localPrincipal, type Kernel } from '@unagent/kernel';
-import { LineDecoder, RpcPeer } from '@unagent/protocol';
-import { ClientConnection } from './connection.ts';
+import { LineDecoder, RpcPeer, canConnect } from '@unagent/protocol';
+import { ClientConnection, DEFAULT_CONTROL, type DaemonControl } from './connection.ts';
 
 export interface DaemonServer {
   socketPath: string;
   close(): Promise<void>;
 }
 
-const serveSocket = (kernel: Kernel, socket: Socket, clientNumber: number): void => {
+const serveSocket = (kernel: Kernel, socket: Socket, clientNumber: number, control: DaemonControl): void => {
   socket.setEncoding('utf8');
   const peer = new RpcPeer((line) => {
     if (!socket.destroyed) socket.write(line);
   });
-  const connection = new ClientConnection(kernel, peer, localPrincipal(`local-${clientNumber}`));
+  const connection = new ClientConnection(kernel, peer, localPrincipal(`local-${clientNumber}`), control);
   const decoder = new LineDecoder();
   socket.on('data', (chunk: string) => {
     for (const line of decoder.push(chunk)) peer.receive(line);
@@ -26,8 +26,10 @@ const serveSocket = (kernel: Kernel, socket: Socket, clientNumber: number): void
 };
 
 /** Listens on a unix socket readable only by the current user (0600). */
-export const startServer = async (kernel: Kernel, socketPath: string): Promise<DaemonServer> => {
+export const startServer = async (kernel: Kernel, socketPath: string, control: DaemonControl = DEFAULT_CONTROL): Promise<DaemonServer> => {
   await mkdir(dirname(socketPath), { recursive: true, mode: 0o700 });
+  // Only a stale socket file may be removed; a live one belongs to another daemon.
+  if (await canConnect(socketPath)) throw new Error(`another unagent-daemon is already listening on ${socketPath}`);
   await rm(socketPath, { force: true });
   let clients = 0;
   const sockets = new Set<Socket>();
@@ -35,7 +37,7 @@ export const startServer = async (kernel: Kernel, socketPath: string): Promise<D
     sockets.add(socket);
     socket.on('close', () => sockets.delete(socket));
     clients += 1;
-    serveSocket(kernel, socket, clients);
+    serveSocket(kernel, socket, clients, control);
   });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);

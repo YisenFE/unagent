@@ -1,4 +1,5 @@
 import type { JsonValue, RequestId } from './ids.ts';
+import type { TokenUsage } from './model.ts';
 
 export type SessionView = 'idle' | 'running';
 
@@ -14,4 +15,43 @@ export interface SessionSnapshot {
   state: SessionView;
   transcript: TranscriptItem[];
   pendingApprovals: { requestId: RequestId; name: string; args: JsonValue }[];
+  usage: UsageTotals;
+}
+
+/** Running totals over every model request of a session. */
+export interface UsageTotals {
+  requests: number;
+  input: number;
+  output: number;
+  reasoning: number;
+  cached: number;
+  /** Prompt tokens of the requests that reported a cache figure; the base of the hit rate. */
+  cacheBase: number;
+  /** Prompt size of the latest request: how full the context window is. */
+  lastInput: number;
+}
+
+export const emptyUsage = (): UsageTotals => ({ requests: 0, input: 0, output: 0, reasoning: 0, cached: 0, cacheBase: 0, lastInput: 0 });
+
+export const addUsage = (totals: UsageTotals, usage: TokenUsage): UsageTotals => ({
+  requests: totals.requests + 1,
+  input: totals.input + usage.input,
+  output: totals.output + usage.output,
+  reasoning: totals.reasoning + (usage.reasoning ?? 0),
+  cached: totals.cached + (usage.cached ?? 0),
+  cacheBase: totals.cacheBase + (usage.cached === undefined ? 0 : usage.input),
+  lastInput: usage.input,
+});
+
+/** Share of prompt tokens served from cache, or null when the provider never reported caching. */
+export const cacheHitRate = (totals: UsageTotals): number | null => (totals.cacheBase === 0 ? null : totals.cached / totals.cacheBase);
+
+/** Static facts about a session for status displays; sent when a client attaches. */
+export interface SessionInfo {
+  model: string;
+  /** Thinking setting label; `null` means the provider default. */
+  reasoning: string | null;
+  /** `null` when no approver is configured: every tool call is denied. */
+  approval: { mode: string; allowTools: string[]; denyTools: string[] } | null;
+  contextLimit: number;
 }

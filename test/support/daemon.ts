@@ -36,7 +36,7 @@ export const startTestDaemon = async (options: { model: FakeModel; tools?: ToolD
       servicePlugin('model', options.model),
       servicePlugin('store', store),
       servicePlugin('validator', acceptAllValidator),
-      { plugin: approvalClient, config: { autoAllow: 'read-only' } },
+      { plugin: approvalClient, config: { mode: 'read-only' } },
       toolsPlugin(options.tools ?? []),
       ...(options.extra ?? []),
     ],

@@ -2,7 +2,7 @@ import type { ChatMessage, FinishReason, JsonValue, ModelRequest } from '@unagen
 
 type WireMessage =
   | { role: 'system' | 'user'; content: string }
-  | { role: 'assistant'; content: string | null; tool_calls?: WireToolCall[] }
+  | { role: 'assistant'; content: string | null; tool_calls?: WireToolCall[]; reasoning_content?: string }
   | { role: 'tool'; tool_call_id: string; content: string };
 
 interface WireToolCall {
@@ -19,14 +19,24 @@ const toWire = (message: ChatMessage): WireMessage => {
     type: 'function',
     function: { name: call.name, arguments: JSON.stringify(call.args) },
   }));
+  // DeepSeek requires earlier reasoning to be sent back whenever the request carries tools.
+  const reasoning = message.reasoning === undefined ? {} : { reasoning_content: message.reasoning };
   return toolCalls.length === 0
-    ? { role: 'assistant', content: message.content }
-    : { role: 'assistant', content: message.content === '' ? null : message.content, tool_calls: toolCalls };
+    ? { role: 'assistant', content: message.content, ...reasoning }
+    : { role: 'assistant', content: message.content === '' ? null : message.content, tool_calls: toolCalls, ...reasoning };
 };
 
-export const buildBody = (request: ModelRequest, model: string, includeUsage: boolean): Record<string, unknown> => ({
+/** Provider-specific request fields; only sent when configured, so other endpoints never see them. */
+export interface ThinkingOptions {
+  thinking: 'enabled' | 'disabled' | null;
+  reasoningEffort: string | null;
+}
+
+export const buildBody = (request: ModelRequest, model: string, includeUsage: boolean, options: ThinkingOptions = { thinking: null, reasoningEffort: null }): Record<string, unknown> => ({
   model,
   stream: true,
+  ...(options.thinking === null ? {} : { thinking: { type: options.thinking } }),
+  ...(options.reasoningEffort === null ? {} : { reasoning_effort: options.reasoningEffort }),
   ...(includeUsage ? { stream_options: { include_usage: true } } : {}),
   messages: [...(request.system === '' ? [] : [{ role: 'system', content: request.system }]), ...request.messages.map(toWire)],
   ...(request.tools.length === 0

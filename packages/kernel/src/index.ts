@@ -18,3 +18,4 @@ export { localWorkspaceProvider } from './workspace/local.ts';
 export { ALL_GRANTS, CommandBus, localPrincipal, type Grant, type Principal } from './bus/command-bus.ts';
 export { recoverLog, type RecoveryResult } from './session/recovery.ts';
 export { projectSnapshot } from './session/snapshot.ts';
+export { createCommandRegistry } from './commands/registry.ts';

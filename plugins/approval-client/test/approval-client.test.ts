@@ -1,15 +1,17 @@
-import { asCallId, asRequestId, asSessionId, type ApprovalRequest } from '@unagent/contracts';
+import { asCallId, asRequestId, asSessionId, isHarnessError, type ApprovalRequest } from '@unagent/contracts';
 import { describe, expect, it } from 'vitest';
-import { createClientApprovals } from '../src/index.ts';
+import { createClientApprovals, policyDecision, resolveApprovalConfig, type ApprovalClientConfig } from '../src/index.ts';
 
 const s1 = asSessionId('s1');
-const request = (id: string, readOnly = false): ApprovalRequest => ({
-  requestId: asRequestId(id), sessionId: s1, callId: asCallId('c'), toolName: 'shell', args: {}, annotations: { readOnly }, risk: 'high', expiresAt: 0,
+const request = (id: string, options: { readOnly?: boolean; tool?: string } = {}): ApprovalRequest => ({
+  requestId: asRequestId(id), sessionId: s1, callId: asCallId('c'), toolName: options.tool ?? 'shell', args: {},
+  annotations: { readOnly: options.readOnly ?? false }, risk: options.readOnly === true ? 'low' : 'high', expiresAt: 0,
 });
+const config = (overrides: Partial<ApprovalClientConfig> = {}): ApprovalClientConfig => ({ mode: 'ask', allowTools: [], denyTools: [], ...overrides });
 
 describe('approval-client', () => {
   it('lets only the first responder decide', async () => {
-    const { approver, inbox } = createClientApprovals({ autoAllow: 'none' });
+    const { approver, inbox } = createClientApprovals(config());
     const decision = approver.request(request('r1'), new AbortController().signal);
     expect(inbox.pending(s1)).toHaveLength(1);
     expect(inbox.respond(s1, asRequestId('r1'), { decision: 'deny', scope: 'once', by: 'a' })).toBe(true);
@@ -18,7 +20,7 @@ describe('approval-client', () => {
   });
 
   it('withdraws a request when the kernel aborts it', async () => {
-    const { approver, inbox } = createClientApprovals({ autoAllow: 'none' });
+    const { approver, inbox } = createClientApprovals(config());
     const controller = new AbortController();
     const decision = approver.request(request('r1'), controller.signal);
     controller.abort();
@@ -26,8 +28,33 @@ describe('approval-client', () => {
     expect(inbox.pending(s1)).toEqual([]);
   });
 
-  it('auto-allows read-only tools by default policy', async () => {
-    const { approver } = createClientApprovals({ autoAllow: 'read-only' });
-    expect(await approver.request(request('r1', true), new AbortController().signal)).toMatchObject({ decision: 'allow' });
+  it('applies the mode: ask, read-only and allow-all', () => {
+    expect(policyDecision(config({ mode: 'ask' }), request('r', { readOnly: true }))).toBeNull();
+    expect(policyDecision(config({ mode: 'read-only' }), request('r', { readOnly: true }))).toMatchObject({ decision: 'allow', by: 'approval-client:read-only' });
+    expect(policyDecision(config({ mode: 'read-only' }), request('r'))).toBeNull();
+    expect(policyDecision(config({ mode: 'allow-all' }), request('r'))).toMatchObject({ decision: 'allow', by: 'approval-client:allow-all' });
+  });
+
+  it('lets denyTools win over allowTools and allow-all', () => {
+    const policy = config({ mode: 'allow-all', allowTools: ['shell'], denyTools: ['shell'] });
+    expect(policyDecision(policy, request('r'))).toMatchObject({ decision: 'deny', by: 'approval-client:deny-list' });
+    expect(policyDecision(config({ allowTools: ['write_file'] }), request('r', { tool: 'write_file' }))).toMatchObject({ decision: 'allow', by: 'approval-client:allow-list' });
+  });
+
+  it('resolves config with defaults, the legacy autoAllow key and validation', () => {
+    expect(resolveApprovalConfig(undefined)).toEqual(config({ mode: 'read-only' }));
+    expect(resolveApprovalConfig({ autoAllow: 'none' })).toEqual(config({ mode: 'ask' }));
+    expect(resolveApprovalConfig({ autoAllow: 'read-only' })).toEqual(config({ mode: 'read-only' }));
+    expect(resolveApprovalConfig({ mode: 'allow-all', allowTools: ['a', 'a'] })).toEqual(config({ mode: 'allow-all', allowTools: ['a'] }));
+    for (const bad of [{ mode: 'everything' }, { allowTools: 'shell' }, { denyTools: [1] }]) {
+      expect(() => resolveApprovalConfig(bad)).toSatisfy((run: () => unknown) => {
+        try {
+          run();
+          return false;
+        } catch (error) {
+          return isHarnessError(error, 'config_invalid');
+        }
+      });
+    }
   });
 });

@@ -4,16 +4,19 @@ import { pathToFileURL } from 'node:url';
 import { HarnessError, type PluginDefinition, type PluginEntry } from '@unagent/contracts';
 import { approvalAuto } from '@unagent/plugin-approval-auto';
 import { approvalClient } from '@unagent/plugin-approval-client';
+import { commandsCore } from '@unagent/plugin-commands-core';
 import { modelOpenAiCompat } from '@unagent/plugin-model-openai-compat';
 import { storeJsonl } from '@unagent/plugin-store-jsonl';
 import { toolsFs } from '@unagent/plugin-tools-fs';
 import { toolsShell } from '@unagent/plugin-tools-shell';
 import { validatorAjv } from '@unagent/plugin-validator-ajv';
+import type { Settings } from './settings.ts';
 
 /** Plugins a profile file may reference by name. */
 export const BUILTIN_PLUGINS: Record<string, PluginDefinition<unknown>> = {
   'approval-auto': approvalAuto,
   'approval-client': approvalClient,
+  'commands-core': commandsCore,
   'model-openai-compat': modelOpenAiCompat,
   'store-jsonl': storeJsonl,
   'tools-fs': toolsFs,
@@ -21,17 +24,26 @@ export const BUILTIN_PLUGINS: Record<string, PluginDefinition<unknown>> = {
   'validator-ajv': validatorAjv,
 } as Record<string, PluginDefinition<unknown>>;
 
-/** Default profile: JSONL store under the data dir, model from UNAGENT_* env vars, client approvals. */
-export const defaultProfile = (dataDir: string, env: NodeJS.ProcessEnv): PluginEntry[] => [
+/** The context window is a kernel setting; the other `model` fields belong to the model plugin. */
+const modelPluginConfig = ({ model }: Settings): Record<string, unknown> => ({
+  baseUrl: model.baseUrl,
+  model: model.model,
+  ...(model.apiKey === undefined ? {} : { apiKey: model.apiKey }),
+  ...(model.apiKeyEnv === undefined ? {} : { apiKeyEnv: model.apiKeyEnv }),
+  ...(model.headers === undefined ? {} : { headers: model.headers }),
+  ...(model.thinking === undefined ? {} : { thinking: model.thinking }),
+  ...(model.reasoningEffort === undefined ? {} : { reasoningEffort: model.reasoningEffort }),
+});
+
+/** Default profile built from ~/.unAgent/settings.toml: JSONL store under the data dir, client approvals. */
+export const defaultProfile = (dataDir: string, settings: Settings): PluginEntry[] => [
   { plugin: storeJsonl, config: { dir: join(dataDir, 'sessions') } },
-  {
-    plugin: modelOpenAiCompat,
-    config: { baseUrl: env.UNAGENT_MODEL_BASE_URL, model: env.UNAGENT_MODEL, apiKeyEnv: env.UNAGENT_API_KEY_ENV ?? 'OPENAI_API_KEY' },
-  },
-  { plugin: approvalClient },
+  { plugin: modelOpenAiCompat, config: modelPluginConfig(settings) },
+  { plugin: approvalClient, config: settings.approval },
   { plugin: validatorAjv },
   { plugin: toolsFs },
   { plugin: toolsShell },
+  { plugin: commandsCore },
 ];
 
 const isPluginDefinition = (value: unknown): value is PluginDefinition<unknown> =>

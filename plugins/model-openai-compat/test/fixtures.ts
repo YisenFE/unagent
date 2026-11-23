@@ -34,3 +34,27 @@ export const BROKEN_ARGS = [
   event(delta({}, 'tool_calls')),
   event('[DONE]'),
 ].join('');
+
+/** DeepSeek style: usage only on the final chunk, cache hit/miss counts and reasoning tokens. */
+export const DEEPSEEK_USAGE = [
+  event({ ...delta({ content: 'hi' }), usage: null }),
+  event({
+    ...delta({}, 'stop'),
+    usage: {
+      prompt_tokens: 1000, completion_tokens: 50, total_tokens: 1050,
+      prompt_cache_hit_tokens: 800, prompt_cache_miss_tokens: 200,
+      completion_tokens_details: { reasoning_tokens: 30 },
+    },
+  }),
+  event('[DONE]'),
+].join('');
+
+/** DeepSeek thinking mode: reasoning_content streams before content and tool calls. */
+export const DEEPSEEK_THINKING = [
+  event(delta({ role: 'assistant', content: null, reasoning_content: 'Need the ' })),
+  event(delta({ reasoning_content: 'file first.' })),
+  event(delta({ content: 'Reading.' })),
+  event(delta({ tool_calls: [{ index: 0, id: 'c1', type: 'function', function: { name: 'read_file', arguments: '{"path":"a"}' } }] })),
+  event(delta({}, 'tool_calls')),
+  event('[DONE]'),
+].join('');

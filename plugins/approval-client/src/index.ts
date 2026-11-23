@@ -1,5 +1,5 @@
 import {
-  configEnum,
+  HarnessError,
   configObject,
   definePlugin,
   type ApprovalInbox,
@@ -8,9 +8,19 @@ import {
   type Approver,
 } from '@unagent/contracts';
 
+/**
+ * `ask`: every call waits for a client. `read-only`: tools annotated readOnly
+ * run without asking. `allow-all`: every call is allowed without asking.
+ */
+export type ApprovalMode = 'ask' | 'read-only' | 'allow-all';
+export const APPROVAL_MODES: readonly ApprovalMode[] = ['ask', 'read-only', 'allow-all'];
+
 export interface ApprovalClientConfig {
-  /** `read-only` answers readOnly tools without asking; `none` asks for every call. */
-  autoAllow: 'read-only' | 'none';
+  mode: ApprovalMode;
+  /** Tool names that run without asking, whatever the mode. */
+  allowTools: string[];
+  /** Tool names that are always denied; wins over `mode` and `allowTools`. */
+  denyTools: string[];
 }
 
 interface Waiting {
@@ -18,14 +28,25 @@ interface Waiting {
   resolve: (response: ApprovalResponse) => void;
 }
 
-/** Approver whose decisions come from clients through the ApprovalInbox. */
+const PLUGIN = 'approval-client';
+
+/** Policy answer, or null when a client has to decide. */
+export const policyDecision = (config: ApprovalClientConfig, request: ApprovalRequest): ApprovalResponse | null => {
+  if (config.denyTools.includes(request.toolName)) return { decision: 'deny', scope: 'once', by: `${PLUGIN}:deny-list` };
+  if (config.allowTools.includes(request.toolName)) return { decision: 'allow', scope: 'once', by: `${PLUGIN}:allow-list` };
+  if (config.mode === 'allow-all') return { decision: 'allow', scope: 'once', by: `${PLUGIN}:allow-all` };
+  if (config.mode === 'read-only' && request.annotations.readOnly === true) return { decision: 'allow', scope: 'once', by: `${PLUGIN}:read-only` };
+  return null;
+};
+
+/** Approver whose decisions come from the policy or from clients through the ApprovalInbox. */
 export const createClientApprovals = (config: ApprovalClientConfig): { approver: Approver; inbox: ApprovalInbox } => {
   const waiting = new Map<string, Waiting>();
   const approver: Approver = {
+    describe: () => ({ mode: config.mode, allowTools: [...config.allowTools], denyTools: [...config.denyTools] }),
     request(request, signal) {
-      if (config.autoAllow === 'read-only' && request.annotations.readOnly === true) {
-        return Promise.resolve({ decision: 'allow', scope: 'once', by: 'approval-client:read-only' });
-      }
+      const decided = policyDecision(config, request);
+      if (decided !== null) return Promise.resolve(decided);
       return new Promise((resolve, reject) => {
         waiting.set(request.requestId, { request, resolve });
         signal.addEventListener('abort', () => {
@@ -48,13 +69,33 @@ export const createClientApprovals = (config: ApprovalClientConfig): { approver:
   return { approver, inbox };
 };
 
+const readToolList = (config: Record<string, unknown>, key: string): string[] => {
+  const value = config[key] ?? [];
+  if (!Array.isArray(value) || value.some((item) => typeof item !== 'string' || item === '')) {
+    throw new HarnessError('config_invalid', `${PLUGIN}: "${key}" must be a list of tool names`);
+  }
+  return [...new Set(value as string[])];
+};
+
+/** `autoAllow` ("read-only" | "none") is the earlier name for `mode`. */
+const readMode = (config: Record<string, unknown>): ApprovalMode => {
+  const legacy = config.autoAllow === 'none' ? 'ask' : config.autoAllow;
+  const mode = config.mode ?? legacy ?? 'read-only';
+  if (typeof mode !== 'string' || !(APPROVAL_MODES as readonly string[]).includes(mode)) {
+    throw new HarnessError('config_invalid', `${PLUGIN}: "mode" must be one of ${APPROVAL_MODES.join(', ')}`);
+  }
+  return mode as ApprovalMode;
+};
+
+export const resolveApprovalConfig = (raw: unknown): ApprovalClientConfig => {
+  const config = configObject(PLUGIN, raw);
+  return { mode: readMode(config), allowTools: readToolList(config, 'allowTools'), denyTools: readToolList(config, 'denyTools') };
+};
+
 export const approvalClient = definePlugin<ApprovalClientConfig>({
-  name: 'approval-client',
+  name: PLUGIN,
   provides: ['approver', 'approvalInbox'],
-  resolveConfig(raw) {
-    const config = configObject('approval-client', raw);
-    return { autoAllow: configEnum('approval-client', config, 'autoAllow', ['read-only', 'none'], 'read-only') };
-  },
+  resolveConfig: resolveApprovalConfig,
   apply(ctx, config) {
     const { approver, inbox } = createClientApprovals(config);
     ctx.provide('approver', approver);

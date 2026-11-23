@@ -1,0 +1,79 @@
+import type { CommandInfo, JsonValue } from '@unagent/contracts';
+import { layoutInput, wrap, type Layout } from './layout.ts';
+import { preview } from './render.ts';
+import type { Style } from './style.ts';
+import { statusRows, type StatusState } from './status.ts';
+import { sanitize, truncate } from './text.ts';
+
+/** Approval menu entries, in display order. `key` is the shortcut shown next to each. */
+export const APPROVAL_OPTIONS = [
+  { key: 'y', label: 'Yes, allow once' },
+  { key: 'a', label: 'Yes, allow this tool for the rest of the session' },
+  { key: 'n', label: 'No, deny (Esc)' },
+] as const;
+
+export const SPINNER = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+
+export interface ViewState {
+  running: boolean;
+  frame: number;
+  approval: { name: string; args: JsonValue; selected: number } | null;
+  text: string;
+  cursor: number;
+  status: StatusState;
+  sessionId: string | undefined;
+  cwd: string;
+  notice: string;
+  /** Slash-command menu; null when closed. */
+  menu: { items: CommandInfo[]; selected: number } | null;
+}
+
+const MENU_LIMIT = 8;
+
+/** Command list above the input box; the selected row is highlighted. */
+const menuRows = (menu: NonNullable<ViewState['menu']>, style: Style, width: number): string[] => {
+  if (menu.items.length === 0) return [style.dim('  no matching command')];
+  const shown = menu.items.slice(0, MENU_LIMIT);
+  const labels = shown.map((command) => `/${command.name}${command.argumentHint === undefined ? '' : ` ${command.argumentHint}`}`);
+  const column = Math.max(...labels.map((label) => label.length)) + 2;
+  const rows = shown.map((command, index) => {
+    const active = index === menu.selected;
+    const aliases = command.aliases.length > 0 ? ` (${command.aliases.map((alias) => `/${alias}`).join(', ')})` : '';
+    const label = (labels[index] ?? '').padEnd(column);
+    const text = truncate(`${active ? '❯' : ' '} ${label}${command.description}${aliases}`, width);
+    return active ? style.cyan(style.bold(text)) : style.dim(text);
+  });
+  if (menu.items.length > MENU_LIMIT) rows.push(style.dim(`  … ${menu.items.length - MENU_LIMIT} more`));
+  rows.push(style.dim(truncate('  ↑/↓ choose · Enter run · Tab complete · Esc close', width)));
+  return rows;
+};
+
+/**
+ * The redrawable bottom region: activity or approval, then the input box and
+ * a footer. Every row fits in `width`, so the row count the screen erases
+ * matches what the terminal shows.
+ */
+export const buildView = (state: ViewState, style: Style, width: number): Layout => {
+  const rows: string[] = [];
+  if (state.approval !== null) {
+    const { name, args, selected } = state.approval;
+    rows.push(...wrap(`${style.yellow('?')} Allow ${style.bold(sanitize(name))} ${style.dim(preview(args, 300))}`, width));
+    APPROVAL_OPTIONS.forEach((option, index) => {
+      const active = index === selected;
+      const label = `${active ? '❯' : ' '} ${index + 1}. ${option.label}`;
+      rows.push(active ? style.cyan(style.bold(truncate(label, width))) : truncate(label, width));
+    });
+    rows.push(style.dim(truncate('  ↑/↓ to choose · Enter to confirm · y/a/n or 1-3 to answer directly', width)));
+  } else if (state.notice !== '') {
+    rows.push(style.yellow(truncate(`! ${state.notice}`, width)));
+  } else if (state.running) {
+    rows.push(`${style.cyan(SPINNER[state.frame % SPINNER.length] ?? '·')} ${style.dim(truncate('Working…  Esc or Ctrl-C to interrupt', width - 2))}`);
+  }
+  if (state.approval === null && state.menu !== null) rows.push(...menuRows(state.menu, style, width));
+  const rule = style.dim('─'.repeat(width));
+  rows.push(rule);
+  const input = layoutInput(style.cyan('❯ '), '  ', state.text, state.cursor, width);
+  const offset = rows.length;
+  rows.push(...input.rows, rule, ...statusRows(state.status, { sessionId: state.sessionId, cwd: state.cwd }, style, width));
+  return { rows, cursorRow: offset + input.cursorRow, cursorCol: input.cursorCol };
+};

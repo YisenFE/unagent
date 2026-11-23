@@ -16,6 +16,7 @@ export const approvalAuto = definePlugin<ApprovalAutoConfig>({
   apply(ctx, config) {
     const by = `approval-auto:${config.policy}`;
     ctx.provide('approver', {
+      describe: () => ({ mode: `auto:${config.policy}`, allowTools: [], denyTools: [] }),
       async request(request) {
         const allow = config.policy === 'allow' || (config.policy === 'read-only' && request.annotations.readOnly === true);
         return { decision: allow ? 'allow' : 'deny', scope: 'once', by };

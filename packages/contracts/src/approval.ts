@@ -26,6 +26,15 @@ export interface ApprovalResponse {
  */
 export interface Approver {
   request(request: ApprovalRequest, signal: AbortSignal): Promise<ApprovalResponse>;
+  /** Policy summary for status displays; optional so simple approvers stay one function. */
+  describe?(): ApprovalPolicyInfo;
+}
+
+export interface ApprovalPolicyInfo {
+  /** Policy name, e.g. "ask", "read-only", "allow-all". */
+  mode: string;
+  allowTools: string[];
+  denyTools: string[];
 }
 
 /**

@@ -1,5 +1,6 @@
 import type { CallId, InputId, JsonValue, RequestId, SessionId, TurnId } from './ids.ts';
 import type { AssistantMessage, ToolResult, TurnOutcome } from './messages.ts';
+import type { TokenUsage } from './model.ts';
 
 export const SESSION_FORMAT_VERSION = 1;
 
@@ -17,6 +18,8 @@ export interface SessionEventMap {
   'step/started': { turnId: TurnId; step: number };
   'model/message': { turnId: TurnId; step: number; message: AssistantMessage; partial: boolean };
   'model/attempt': { turnId: TurnId; step: number; error: string; partialText: string };
+  /** Token usage the provider reported for one model request. Not model-visible; drives cost and context displays. */
+  'model/usage': { turnId: TurnId; step: number; usage: TokenUsage };
   'tool/requested': { turnId: TurnId; callId: CallId; name: string; args: JsonValue };
   'approval/requested': { requestId: RequestId; callId: CallId; name: string; args: JsonValue; risk: Risk; expiresAt: number };
   'approval/resolved': { requestId: RequestId; callId: CallId; decision: ApprovalDecision; scope: ApprovalScope; by: string };

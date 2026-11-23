@@ -10,7 +10,8 @@ export type HarnessErrorCode =
   | 'session_closed'
   | 'workspace_escape'
   | 'unauthorized'
-  | 'approval_not_pending';
+  | 'approval_not_pending'
+  | 'command_not_found';
 
 /** Expected, coded failure that callers may branch on. */
 export class HarnessError extends Error {

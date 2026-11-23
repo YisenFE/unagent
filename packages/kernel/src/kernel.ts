@@ -1,5 +1,6 @@
 import type { PluginEntry } from '@unagent/contracts';
 import { CommandBus } from './bus/command-bus.ts';
+import { createCommandRegistry } from './commands/registry.ts';
 import { loadPlugins } from './host/plugin-host.ts';
 import { Scope } from './host/scope.ts';
 import { SessionManager } from './session/manager.ts';
@@ -29,6 +30,7 @@ export interface Kernel {
 export const createKernel = async (options: KernelOptions): Promise<Kernel> => {
   const root = new Scope('root');
   root.defer(root.provide('tools', createToolRegistry()));
+  root.defer(root.provide('commands', createCommandRegistry()));
   root.defer(root.provide('workspace', localWorkspaceProvider));
   root.defer(root.provide('prompt', defaultPromptBuilder));
   const profile = root.fork('profile');

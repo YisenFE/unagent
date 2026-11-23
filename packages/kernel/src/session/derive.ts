@@ -20,7 +20,12 @@ export const deriveMessages = (events: readonly SessionEvent[]): ChatMessage[] =
         for (const id of event.inputIds) messages.push({ role: 'user', content: inputs.get(id) ?? '' });
         break;
       case 'model/message':
-        messages.push({ role: 'assistant', content: event.message.text, toolCalls: event.message.toolCalls });
+        messages.push({
+          role: 'assistant',
+          content: event.message.text,
+          toolCalls: event.message.toolCalls,
+          ...(event.message.reasoning === undefined ? {} : { reasoning: event.message.reasoning }),
+        });
         break;
       case 'tool/result':
         messages.push({ role: 'tool', callId: event.callId, content: renderToolResult(event.result) });

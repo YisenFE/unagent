@@ -1,5 +1,4 @@
-import js from '@eslint/js';
-import tseslint from 'typescript-eslint';
+import { defineConfig, globalIgnores, js, ts } from '@rslint/core';
 
 const PLUGIN_IMPORT_BAN = {
   patterns: [
@@ -8,11 +7,18 @@ const PLUGIN_IMPORT_BAN = {
   ],
 };
 
-export default tseslint.config(
-  { ignores: ['**/node_modules/**', 'coverage/**'] },
+const ZERO_DEP_BAN = {
+  patterns: [{ regex: '^(?!node:|@unagent/contracts$|\\.)', message: 'Zero-dependency layer: only node: builtins, @unagent/contracts and relative imports.' }],
+};
+
+export default defineConfig([
+  globalIgnores(['**/node_modules/**', 'coverage/**']),
   js.configs.recommended,
-  ...tseslint.configs.recommended,
+  ts.configs.recommended,
   {
+    languageOptions: {
+      parserOptions: { project: ['./tsconfig.json'], tsconfigRootDir: import.meta.dirname },
+    },
     rules: {
       'max-lines': ['warn', { max: 300, skipBlankLines: true, skipComments: true }],
       complexity: ['warn', 15],
@@ -26,10 +32,6 @@ export default tseslint.config(
   },
   {
     files: ['packages/kernel/src/**/*.ts', 'packages/contracts/src/**/*.ts', 'packages/protocol/src/**/*.ts'],
-    rules: {
-      'no-restricted-imports': ['error', {
-        patterns: [{ regex: '^(?!node:|@unagent/contracts$|\\.)', message: 'Zero-dependency layer: only node: builtins, @unagent/contracts and relative imports.' }],
-      }],
-    },
+    rules: { 'no-restricted-imports': ['error', ZERO_DEP_BAN] },
   },
-);
+]);

@@ -1,5 +1,5 @@
 import type { FinishReason, ModelEvent, ModelProvider, ModelRequest } from '@unagent/contracts';
-import { buildBody, mapFinish, parseArguments } from './mapping.ts';
+import { buildBody, mapFinish, parseArguments, type ThinkingOptions } from './mapping.ts';
 import { readSseData } from './sse.ts';
 
 export interface OpenAiCompatOptions {
@@ -8,12 +8,31 @@ export interface OpenAiCompatOptions {
   apiKey: string | undefined;
   headers: Record<string, string>;
   includeUsage: boolean;
+  thinking?: ThinkingOptions['thinking'];
+  reasoningEffort?: string | null;
   fetch?: typeof fetch;
 }
 
+const reasoningLabel = (options: OpenAiCompatOptions): string | undefined => {
+  if (options.thinking === 'disabled') return 'off';
+  if (options.reasoningEffort !== undefined && options.reasoningEffort !== null) return options.reasoningEffort;
+  return options.thinking === 'enabled' ? 'on' : undefined;
+};
+
 interface Chunk {
-  choices?: { delta?: { content?: string | null; tool_calls?: DeltaToolCall[] }; finish_reason?: string | null }[];
-  usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } } | null;
+  choices?: {
+    /** `reasoning_content` is DeepSeek's thinking stream; some servers (vLLM) call it `reasoning`. */
+    delta?: { content?: string | null; reasoning_content?: string | null; reasoning?: string | null; tool_calls?: DeltaToolCall[] };
+    finish_reason?: string | null;
+  }[];
+  usage?: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    prompt_tokens_details?: { cached_tokens?: number } | null;
+    /** DeepSeek reports cache hits under this name as well. */
+    prompt_cache_hit_tokens?: number;
+    completion_tokens_details?: { reasoning_tokens?: number } | null;
+  } | null;
   error?: { message?: string };
 }
 
@@ -50,20 +69,35 @@ interface StreamState {
 }
 
 const usageEvent = (usage: NonNullable<Chunk['usage']>): ModelEvent => {
-  const cached = usage.prompt_tokens_details?.cached_tokens;
-  return { type: 'usage', input: usage.prompt_tokens ?? 0, output: usage.completion_tokens ?? 0, ...(cached === undefined ? {} : { cached }) };
+  const cached = usage.prompt_tokens_details?.cached_tokens ?? usage.prompt_cache_hit_tokens;
+  const reasoning = usage.completion_tokens_details?.reasoning_tokens;
+  return {
+    type: 'usage',
+    input: usage.prompt_tokens ?? 0,
+    output: usage.completion_tokens ?? 0,
+    ...(cached === undefined ? {} : { cached }),
+    ...(reasoning === undefined ? {} : { reasoning }),
+  };
+};
+
+type Choice = NonNullable<Chunk['choices']>[number];
+
+/** Text and thinking deltas of one choice; tool call fragments are merged into `state`. */
+const choiceEvents = (choice: Choice, state: StreamState): ModelEvent[] => {
+  const events: ModelEvent[] = [];
+  const thinking = choice.delta?.reasoning_content ?? choice.delta?.reasoning;
+  if (typeof thinking === 'string' && thinking !== '') events.push({ type: 'reasoning.delta', text: thinking });
+  const content = choice.delta?.content;
+  if (typeof content === 'string' && content !== '') events.push({ type: 'text.delta', text: content });
+  for (const call of choice.delta?.tool_calls ?? []) mergeToolCall(state.pending, call);
+  state.finish = mapFinish(choice.finish_reason) ?? state.finish;
+  return events;
 };
 
 /** Events carried by one chunk; tool call fragments are buffered in `state` until the stream ends. */
 const chunkEvents = (chunk: Chunk, state: StreamState): ModelEvent[] => {
   if (chunk.error !== undefined) throw new Error(`model stream error: ${chunk.error.message ?? 'unknown'}`);
-  const events: ModelEvent[] = [];
-  for (const choice of chunk.choices ?? []) {
-    const content = choice.delta?.content;
-    if (typeof content === 'string' && content !== '') events.push({ type: 'text.delta', text: content });
-    for (const call of choice.delta?.tool_calls ?? []) mergeToolCall(state.pending, call);
-    state.finish = mapFinish(choice.finish_reason) ?? state.finish;
-  }
+  const events = (chunk.choices ?? []).flatMap((choice) => choiceEvents(choice, state));
   if (chunk.usage) events.push(usageEvent(chunk.usage));
   return events;
 };
@@ -78,11 +112,15 @@ const closingEvents = (state: StreamState): ModelEvent[] => [
 /** Stateless adapter for `/chat/completions` streaming endpoints. */
 export class OpenAiCompatProvider implements ModelProvider {
   readonly id: string;
+  readonly displayName: string;
+  readonly reasoning: string | undefined;
   private readonly options: OpenAiCompatOptions;
 
   constructor(options: OpenAiCompatOptions) {
     this.options = options;
     this.id = `openai-compat:${options.model}`;
+    this.displayName = options.model;
+    this.reasoning = reasoningLabel(options);
   }
 
   async *stream(request: ModelRequest, signal: AbortSignal): AsyncIterable<ModelEvent> {
@@ -97,12 +135,13 @@ export class OpenAiCompatProvider implements ModelProvider {
 
   private async open(request: ModelRequest, signal: AbortSignal): Promise<ReadableStream<Uint8Array>> {
     const { baseUrl, model, apiKey, headers, includeUsage } = this.options;
+    const thinking = { thinking: this.options.thinking ?? null, reasoningEffort: this.options.reasoningEffort ?? null };
     const auth: Record<string, string> = apiKey === undefined ? {} : { authorization: `Bearer ${apiKey}` };
     const response = await (this.options.fetch ?? fetch)(`${baseUrl.replace(/\/+$/, '')}/chat/completions`, {
       method: 'POST',
       signal,
       headers: { 'content-type': 'application/json', ...auth, ...headers },
-      body: JSON.stringify(buildBody(request, model, includeUsage)),
+      body: JSON.stringify(buildBody(request, model, includeUsage, thinking)),
     });
     if (!response.ok || response.body === null) throw new Error(await errorText(response));
     return response.body;

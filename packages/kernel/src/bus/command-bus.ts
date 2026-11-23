@@ -1,10 +1,10 @@
-import { HarnessError, type ApprovalScope, type InputId, type RequestId, type SessionId } from '@unagent/contracts';
+import { HarnessError, type ApprovalScope, type CommandInfo, type CommandResult, type InputId, type RequestId, type SessionId } from '@unagent/contracts';
 import type { Scope } from '../host/scope.ts';
 import type { SessionManager } from '../session/manager.ts';
 import type { Session } from '../session/session.ts';
 
-export type Grant = 'session.read' | 'session.command' | 'session.approve' | 'device.create';
-export const ALL_GRANTS: readonly Grant[] = ['session.read', 'session.command', 'session.approve', 'device.create'];
+export type Grant = 'session.read' | 'session.command' | 'session.approve' | 'device.create' | 'device.admin';
+export const ALL_GRANTS: readonly Grant[] = ['session.read', 'session.command', 'session.approve', 'device.create', 'device.admin'];
 
 export interface Principal {
   id: string;
@@ -48,6 +48,38 @@ export class CommandBus {
   interrupt(principal: Principal, sessionId: SessionId): boolean {
     this.require(principal, 'session.command');
     return this.sessions.require(sessionId).interrupt();
+  }
+
+  /** Slash commands available in this session's scope. */
+  listCommands(principal: Principal, sessionId: SessionId): CommandInfo[] {
+    this.require(principal, 'session.read');
+    return this.sessions.require(sessionId).scope.get('commands').list().map((command) => ({
+      name: command.name,
+      description: command.description,
+      aliases: [...(command.aliases ?? [])],
+      ...(command.argumentHint === undefined ? {} : { argumentHint: command.argumentHint }),
+    }));
+  }
+
+  /** Runs a slash command by name or alias; `name` is given without the leading slash. */
+  async runCommand(principal: Principal, sessionId: SessionId, name: string, args: string): Promise<CommandResult> {
+    this.require(principal, 'session.command');
+    const command = this.sessions.require(sessionId).scope.get('commands').get(name);
+    if (command === undefined) throw new HarnessError('command_not_found', `unknown command /${name}`);
+    return command.run({ sessionId, args: args.trim() });
+  }
+
+  /** Turns running across all loaded sessions. */
+  status(principal: Principal): { activeTurns: number; sessions: number } {
+    this.require(principal, 'session.read');
+    return this.sessions.counts();
+  }
+
+  /** Checks the admin grant and that no turn is running; the caller performs the actual shutdown. */
+  canShutdown(principal: Principal): { accepted: boolean; activeTurns: number } {
+    this.require(principal, 'device.admin');
+    const { activeTurns } = this.sessions.counts();
+    return { accepted: activeTurns === 0, activeTurns };
   }
 
   /** First responder wins; a late or unknown response is rejected with approval_not_pending. */

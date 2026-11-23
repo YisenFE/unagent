@@ -1,8 +1,16 @@
-import { createInterface, type Interface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
-import type { EventOf, SessionEvent, SessionId, SessionSnapshot } from '@unagent/contracts';
+import type { CommandInfo, JsonValue, RequestId, SessionEvent, SessionId, SessionSnapshot } from '@unagent/contracts';
+import { CommandMenu, executeSlashCommand, parseSlashCommand, type CommandRunner } from './commands.ts';
+import { LineInput, RawInput, type ApprovalAction, type ApprovalKey, type InputDriver, type InputHandlers, type MenuAction } from './input.ts';
+import type { Layout } from './layout.ts';
 import { approvalPrompt, renderEvent, renderSnapshot } from './render.ts';
+import { Screen } from './screen.ts';
 import { SessionClient } from './session-client.ts';
+import { Indicators } from './indicators.ts';
+import { createStyle, type Style } from './style.ts';
+import { sanitize } from './text.ts';
+import { StatusTracker } from './status.ts';
+import { APPROVAL_OPTIONS, buildView } from './view.ts';
 
 export interface TuiOptions {
   socketPath: string;
@@ -11,27 +19,60 @@ export interface TuiOptions {
   input: Readable;
   output: Writable;
   reconnectDelayMs?: number;
+  /** Raw-mode editing with a redrawn input box; defaults to true when both streams are TTYs. */
+  interactive?: boolean;
+  /** Defaults to `interactive` unless NO_COLOR is set. */
+  color?: boolean;
+  columns?: () => number;
+}
+
+interface PendingApproval {
+  requestId: RequestId;
+  name: string;
+  args: JsonValue;
 }
 
 const DOUBLE_PRESS_MS = 1500;
+const APPROVAL_PROMPT_DELAY_MS = 150;
+const ANSWERS = { y: ['allow', 'once'], a: ['allow', 'session'], n: ['deny', 'once'] } as const;
 
-/** Line-mode terminal client: streams text, shows tool calls, asks for approvals. */
+const isTty = (stream: Readable | Writable): boolean => (stream as { isTTY?: boolean }).isTTY === true;
+const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/**
+ * Terminal client. Interactive mode owns the keyboard (raw mode) and redraws a
+ * bottom region with activity, approvals and the input box; plain mode reads
+ * lines and prints text, for pipes and tests.
+ */
 export class TuiApp {
   readonly client: SessionClient;
-  private readonly output: Writable;
-  private readonly rl: Interface;
-  private readonly ownInputs: string[] = [];
-  private pendingApproval: Pick<EventOf<'approval/requested'>, 'requestId' | 'name' | 'args'> | null = null;
+  readonly closed: Promise<void>;
+  private readonly screen: Screen;
+  private readonly style: Style;
+  private readonly input: InputDriver;
+  private readonly cwd: string;
+  private approval: PendingApproval | null = null;
+  private approvalSelected = 0;
+  private approvalTimer: NodeJS.Timeout | undefined;
+  private readonly status = new StatusTracker();
+  private readonly menu = new CommandMenu();
+  private answering = false;
   private running = false;
   private streamed = false;
-  private lastSigint = 0;
+  private thinking = false;
+  private readonly indicators: Indicators;
+  private lastCtrlC = 0;
+  private isClosed = false;
   private closedResolve: (() => void) | undefined;
-  readonly closed: Promise<void>;
 
   constructor(options: TuiOptions) {
-    this.output = options.output;
+    const interactive = options.interactive ?? (isTty(options.input) && isTty(options.output));
+    this.cwd = options.cwd;
     this.closed = new Promise((resolve) => (this.closedResolve = resolve));
-    this.rl = createInterface({ input: options.input, output: options.output, terminal: false });
+    this.style = createStyle(options.color ?? (interactive && process.env.NO_COLOR === undefined));
+    const columns = options.columns ?? (() => (options.output as { columns?: number }).columns ?? 80);
+    this.screen = new Screen(options.output, interactive, columns);
+    this.indicators = new Indicators(() => this.screen.refresh());
     this.client = new SessionClient({
       socketPath: options.socketPath,
       cwd: options.cwd,
@@ -39,95 +80,244 @@ export class TuiApp {
       reconnectDelayMs: options.reconnectDelayMs,
       onEvent: (event) => this.onEvent(event),
       onDelta: (_turnId, text) => {
+        // Answer text after thinking starts on its own line.
+        if (this.thinking) {
+          this.thinking = false;
+          this.screen.endStream();
+        }
         this.streamed = true;
-        this.output.write(text);
+        this.screen.stream(sanitize(text));
       },
-      onStatus: (message) => this.print(`[${message}]`),
+      onReasoning: (_turnId, text) => {
+        if (!this.thinking) {
+          this.thinking = true;
+          this.screen.stream(this.style.dim('✻ '));
+        }
+        this.streamed = true;
+        // Style each chunk on its own so the dim attribute never spans a committed line break.
+        this.screen.stream(sanitize(text).split('\n').map((line) => (line === '' ? '' : this.style.dim(this.style.italic(line)))).join('\n'));
+      },
+      onStatus: (message) => {
+        this.status.disconnected();
+        this.screen.print(this.style.dim(`· ${sanitize(message)}`));
+      },
       onSnapshot: (snapshot) => this.onSnapshot(snapshot),
+      onCommands: (commands) => {
+        this.menu.commands = commands;
+        this.screen.refresh();
+      },
+      onInfo: (info) => {
+        this.status.attached(info);
+        this.screen.refresh();
+      },
     });
-    this.rl.on('line', (line) => void this.onLine(line.trim()));
-    this.rl.on('SIGINT', () => void this.onInterruptKey());
-    this.rl.on('close', () => this.close());
+    const handlers: InputHandlers = {
+      submit: (text) => void this.submit(text),
+      interrupt: (source) => void this.onInterruptKey(source),
+      eof: () => this.close(),
+      approvalPending: () => this.approval !== null,
+      approval: (action) => this.onApprovalAction(action),
+      menuOpen: () => (this.menuItems()?.length ?? 0) > 0,
+      menu: (action) => this.onMenuAction(action),
+      changed: () => {
+        this.menu.textChanged(this.input.editor?.text ?? '');
+        this.screen.refresh();
+      },
+    };
+    this.input = interactive ? new RawInput(options.input, options.output, handlers) : new LineInput(options.input, handlers);
+    this.screen.setLive(() => this.view());
+    if (interactive) options.output.on('resize', () => this.screen.refresh());
   }
 
   async start(): Promise<void> {
+    const { style } = this;
+    this.screen.print(`${style.magenta('✻')} ${style.bold('unAgent')} ${style.dim(sanitize(this.cwd))}`);
+    if (this.screen.interactive) this.screen.refresh();
     await this.client.start();
-    this.print(`[session ${this.client.sessionId ?? '?'}; Ctrl-C interrupts, /quit exits]`);
+    if (this.screen.interactive) this.screen.refresh();
+    else this.screen.print(style.dim(`· session ${this.client.sessionId ?? '?'} · Ctrl-C interrupts · / lists commands`));
   }
 
-  /** Ctrl-C: interrupt a running turn; when idle, a second press within 1.5s exits. */
-  async onInterruptKey(): Promise<void> {
+  /** Ctrl-C or Esc interrupts a running turn; when idle, Ctrl-C twice exits. */
+  async onInterruptKey(source: 'ctrl-c' | 'escape' = 'ctrl-c'): Promise<void> {
     if (this.running) {
-      const { interrupted } = await this.client.interrupt();
-      this.print(interrupted ? '[interrupt requested]' : '[nothing to interrupt]');
+      const { interrupted } = await this.client.interrupt().catch(() => ({ interrupted: false }));
+      this.showNotice(interrupted ? 'Interrupting…' : 'Nothing to interrupt');
       return;
     }
+    if (source === 'escape') return;
     const now = Date.now();
-    if (now - this.lastSigint < DOUBLE_PRESS_MS) this.close();
-    else this.print('[press Ctrl-C again to exit]');
-    this.lastSigint = now;
+    if (now - this.lastCtrlC < DOUBLE_PRESS_MS) {
+      this.close();
+      return;
+    }
+    this.lastCtrlC = now;
+    this.showNotice('Press Ctrl-C again to exit');
   }
 
   close(): void {
+    if (this.isClosed) return;
+    this.isClosed = true;
+    this.indicators.stop();
+    clearTimeout(this.approvalTimer);
     this.client.stop();
-    this.rl.close();
+    this.input.close();
+    this.screen.close();
     this.closedResolve?.();
   }
 
-  private async onLine(line: string): Promise<void> {
+  private view(): Layout {
+    const editor = this.input.editor;
+    const approval = this.approval === null ? null : { ...this.approval, selected: this.approvalSelected };
+    return buildView(
+      {
+        running: this.running, frame: this.indicators.frame, approval, text: editor?.text ?? '', cursor: editor?.cursor ?? 0,
+        status: this.status.state, sessionId: this.client.sessionId, cwd: this.cwd, notice: this.indicators.notice,
+        menu: this.menu.view(editor?.text ?? '', this.approval !== null),
+      },
+      this.style,
+      this.screen.width,
+    );
+  }
+
+  private menuItems(): CommandInfo[] | null {
+    return this.menu.items(this.input.editor?.text ?? '', this.approval !== null);
+  }
+
+  private onMenuAction(action: MenuAction): void {
+    const editor = this.input.editor;
+    const items = this.menuItems();
+    if (editor === null || items === null) return;
+    const outcome = this.menu.act(action, editor.text, items);
+    if (outcome.type === 'submit-typed') return this.submitTyped();
+    if (outcome.type === 'complete') {
+      editor.clear();
+      editor.insert(outcome.text);
+    } else if (outcome.type === 'run') {
+      editor.clear();
+      void this.submit(`/${outcome.name}`);
+    }
+    this.screen.refresh();
+  }
+
+  /** Enter on a menu with no match: send the typed text as is (it may be an unknown command). */
+  private submitTyped(): void {
+    const text = this.input.editor?.take().trim() ?? '';
+    this.screen.refresh();
+    if (text !== '') void this.submit(text);
+  }
+
+  private async submit(text: string): Promise<void> {
+    const command = parseSlashCommand(text);
+    if (command !== null) {
+      await executeSlashCommand(this.commandRunner, command, text);
+      return;
+    }
     try {
-      if (this.pendingApproval !== null) await this.answerApproval(line);
-      else if (line === '/quit') this.close();
-      else if (line !== '') {
-        this.ownInputs.push(line);
-        await this.client.submit(line);
-      }
+      await this.client.submit(text);
     } catch (error) {
-      this.print(`[error: ${error instanceof Error ? error.message : String(error)}]`);
+      this.screen.print(this.style.red(`✗ ${sanitize(errorText(error))}`));
     }
   }
 
-  private async answerApproval(line: string): Promise<void> {
-    const request = this.pendingApproval;
-    if (request === null) return;
-    const answer = { y: ['allow', 'once'], a: ['allow', 'session'], n: ['deny', 'once'] } as const;
-    const choice = answer[line.toLowerCase() as keyof typeof answer] as (typeof answer)[keyof typeof answer] | undefined;
-    if (choice === undefined) {
-      this.output.write(approvalPrompt(request.name, request.args));
-      return;
+  private readonly commandRunner: CommandRunner = {
+    commands: () => this.menu.commands,
+    run: (name, args) => this.client.runCommand(name, args),
+    print: (line) => this.screen.print(line),
+    exit: () => this.close(),
+    echo: (typed) => `${this.style.magenta('❯')} ${this.style.bold(sanitize(typed))}`,
+    error: (message) => this.style.red(`✗ ${message}`),
+    sanitize,
+  };
+
+  private onApprovalAction(action: ApprovalAction): void {
+    if (this.approval === null) return;
+    if (action.type === 'move') {
+      const count = APPROVAL_OPTIONS.length;
+      this.approvalSelected = (this.approvalSelected + action.delta + count) % count;
+      this.screen.refresh();
+    } else if (action.type === 'confirm') {
+      void this.answerApproval(APPROVAL_OPTIONS[this.approvalSelected]?.key ?? 'n');
+    } else if (action.type === 'answer') {
+      void this.answerApproval(action.key);
+    } else if (this.screen.interactive) {
+      this.showNotice('Use ↑/↓ and Enter, or press y, a or n');
+    } else {
+      this.screen.print(approvalPrompt(this.approval.name, this.approval.args, this.style));
     }
-    await this.client.respond(request.requestId, choice[0], choice[1]);
+  }
+
+  private async answerApproval(key: ApprovalKey): Promise<void> {
+    const approval = this.approval;
+    if (approval === null || this.answering) return;
+    const [decision, scope] = ANSWERS[key];
+    this.answering = true;
+    try {
+      await this.client.respond(approval.requestId, decision, scope);
+    } catch (error) {
+      this.screen.print(this.style.red(`✗ ${sanitize(errorText(error))}`));
+    } finally {
+      this.answering = false;
+    }
   }
 
   private onEvent(event: SessionEvent): void {
-    if (event.type === 'turn/started') this.running = true;
-    if (event.type === 'turn/completed') this.running = false;
-    if (event.type === 'input/accepted' && this.ownInputs[0] === event.text) {
-      this.ownInputs.shift();
-      return;
-    }
+    this.status.apply(event);
+    if (event.type === 'turn/started') this.setRunning(true);
+    if (event.type === 'turn/completed') this.setRunning(false);
     if (event.type === 'approval/requested') {
-      this.pendingApproval = event;
-      this.output.write(approvalPrompt(event.name, event.args));
+      // Policy answers (read-only, allow-all, tool lists) resolve within a few ms; only show a prompt that is still open.
+      const approval = { requestId: event.requestId, name: event.name, args: event.args };
+      clearTimeout(this.approvalTimer);
+      this.approvalTimer = setTimeout(() => this.showApproval(approval), APPROVAL_PROMPT_DELAY_MS);
       return;
     }
-    if (event.type === 'approval/resolved' && this.pendingApproval?.requestId === event.requestId) this.pendingApproval = null;
-    const line = renderEvent(event, this.streamed);
-    if (event.type === 'model/message') this.streamed = false;
-    if (line !== null) this.print(line);
+    if (event.type === 'approval/resolved') {
+      clearTimeout(this.approvalTimer);
+      if (this.approval?.requestId === event.requestId) this.approval = null;
+    }
+    const wasStreamed = this.streamed;
+    if (event.type === 'model/message' || event.type === 'model/attempt' || event.type === 'turn/completed') this.finishStream();
+    const text = renderEvent(event, wasStreamed && event.type === 'model/message', this.style);
+    if (text !== null) this.screen.print(text);
+    else this.screen.refresh();
   }
 
   private onSnapshot(snapshot: SessionSnapshot): void {
-    this.running = snapshot.state === 'running';
-    for (const line of renderSnapshot(snapshot)) this.print(line);
+    this.status.setUsage(snapshot.usage);
+    this.setRunning(snapshot.state === 'running');
+    for (const line of renderSnapshot(snapshot, this.style)) this.screen.print(line);
     const [pending] = snapshot.pendingApprovals;
-    if (pending !== undefined) {
-      this.pendingApproval = pending;
-      this.output.write(approvalPrompt(pending.name, pending.args));
-    }
+    if (pending !== undefined) this.showApproval(pending);
   }
 
-  private print(line: string): void {
-    this.output.write(`${line}\n`);
+  private showApproval(approval: PendingApproval): void {
+    this.approval = approval;
+    this.approvalSelected = 0;
+    if (this.screen.interactive) this.screen.refresh();
+    else this.screen.print(approvalPrompt(approval.name, approval.args, this.style));
+  }
+
+  private finishStream(): void {
+    if (!this.streamed) return;
+    this.streamed = false;
+    this.thinking = false;
+    this.screen.endStream();
+  }
+
+  private setRunning(running: boolean): void {
+    this.running = running;
+    if (!this.screen.interactive) return;
+    this.indicators.spin(running);
+    this.screen.refresh();
+  }
+
+  private showNotice(text: string): void {
+    if (!this.screen.interactive) {
+      this.screen.print(this.style.dim(`· ${text}`));
+      return;
+    }
+    this.indicators.show(text);
+    this.screen.refresh();
   }
 }

@@ -3,16 +3,21 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "exports": { ".": "./src/index.ts" },
-  "bin": { "unagent": "./src/main.ts" },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "bin": {
+    "unagent": "./src/main.ts"
+  },
   "dependencies": {
     "@unagent/contracts": "workspace:*",
+    "@unagent/daemon": "workspace:*",
     "@unagent/protocol": "workspace:*"
   },
   "devDependencies": {
-    "@unagent/daemon": "workspace:*",
     "@unagent/kernel": "workspace:*",
     "@unagent/plugin-approval-client": "workspace:*",
+    "@unagent/plugin-commands-core": "workspace:*",
     "@unagent/testkit": "workspace:*"
   }
 }
