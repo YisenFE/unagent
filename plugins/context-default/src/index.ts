@@ -25,6 +25,7 @@ export const deriveMessages = (events: readonly SessionEvent[]): ChatMessage[] =
           content: event.message.text,
           toolCalls: event.message.toolCalls,
           ...(event.message.reasoning === undefined ? {} : { reasoning: event.message.reasoning }),
+          ...(event.message.raw === undefined ? {} : { raw: event.message.raw }),
         });
         break;
       case 'tool/result':

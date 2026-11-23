@@ -2,6 +2,7 @@ import {
   PROMPT_CONTRACTS,
   asCallId,
   type AssistantMessage,
+  type ProviderBlocks,
   type ModelRequest,
   type SessionEvent,
   type SessionEventDraft,
@@ -44,6 +45,8 @@ const estimateTokens = (request: ModelRequest): number => Math.ceil(JSON.stringi
 const withReasoning = (message: Omit<AssistantMessage, 'reasoning'>, reasoning: string): AssistantMessage =>
   reasoning === '' ? message : { ...message, reasoning };
 
+const withRaw = (message: AssistantMessage, raw: ProviderBlocks | undefined): AssistantMessage => (raw === undefined ? message : { ...message, raw });
+
 const errorText = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause));
 
 /** Model-visible input comes only from the log ("model-visible means logged"), the prompt and the registered tools. */
@@ -58,7 +61,7 @@ const buildRequest = async (env: ModelCallEnv): Promise<ModelRequest> => {
 };
 
 type Streamed =
-  | { kind: 'done'; text: string; reasoning: string; toolCalls: ToolCall[] }
+  | { kind: 'done'; text: string; reasoning: string; toolCalls: ToolCall[]; raw: ProviderBlocks | undefined }
   | { kind: 'interrupted'; text: string; reasoning: string }
   | { kind: 'failed'; error: string; text: string };
 
@@ -67,6 +70,7 @@ const stream = async (env: ModelCallEnv, request: ModelRequest, step: number, si
   let reasoning = '';
   const toolCalls: ToolCall[] = [];
   let usage: TokenUsage | undefined;
+  let raw: ProviderBlocks | undefined;
   try {
     for await (const event of env.scope.get('model').stream(request, signal)) {
       if (signal.aborted) break;
@@ -77,6 +81,8 @@ const stream = async (env: ModelCallEnv, request: ModelRequest, step: number, si
       } else if (event.type === 'text.delta') {
         text += event.text;
         env.onDelta(env.turnId, event.text);
+      } else if (event.type === 'message.raw') {
+        raw = { provider: event.provider, content: event.content };
       } else if (event.type === 'tool.call') {
         toolCalls.push({ id: event.id === '' ? newCallId() : asCallId(event.id), name: event.name, args: event.args });
       }
@@ -89,7 +95,7 @@ const stream = async (env: ModelCallEnv, request: ModelRequest, step: number, si
     if (usage !== undefined) await env.append({ type: 'model/usage', turnId: env.turnId, step, usage });
   }
   if (signal.aborted) return { kind: 'interrupted', text, reasoning };
-  return { kind: 'done', text, reasoning, toolCalls };
+  return { kind: 'done', text, reasoning, toolCalls, raw };
 };
 
 /**
@@ -118,7 +124,7 @@ export const runModelStep = async (env: ModelCallEnv, step: number, signal: Abor
     await env.append({ type: 'model/attempt', turnId, step, error: result.error, partialText: result.text });
     return { kind: 'failed', error: result.error };
   }
-  const message = withReasoning({ text: result.text, toolCalls: result.toolCalls }, result.reasoning);
+  const message = withRaw(withReasoning({ text: result.text, toolCalls: result.toolCalls }, result.reasoning), result.raw);
   await env.append({ type: 'model/message', turnId, step, message, partial: false });
   return { kind: 'message', message };
 };

@@ -1,0 +1,16 @@
+{
+  "name": "@unagent/plugin-model-anthropic",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.11.0",
+    "@unagent/contracts": "workspace:*"
+  },
+  "devDependencies": {
+    "@unagent/testkit": "workspace:*"
+  }
+}

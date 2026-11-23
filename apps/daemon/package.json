@@ -18,6 +18,7 @@
     "@unagent/plugin-commands-core": "workspace:*",
     "@unagent/plugin-context-default": "workspace:*",
     "@unagent/plugin-loop-default": "workspace:*",
+    "@unagent/plugin-model-anthropic": "workspace:*",
     "@unagent/plugin-model-openai-compat": "workspace:*",
     "@unagent/plugin-prompt-default": "workspace:*",
     "@unagent/plugin-store-jsonl": "workspace:*",

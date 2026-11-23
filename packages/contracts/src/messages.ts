@@ -6,6 +6,16 @@ export interface ToolCall {
   args: JsonValue;
 }
 
+/**
+ * A provider's own record of an assistant message, e.g. Claude content blocks
+ * with signed thinking. Logged with the message and sent back unchanged to the
+ * same provider; other providers ignore it.
+ */
+export interface ProviderBlocks {
+  provider: string;
+  content: JsonValue;
+}
+
 export interface AssistantMessage {
   text: string;
   toolCalls: ToolCall[];
@@ -15,12 +25,13 @@ export interface AssistantMessage {
    * tool-calling conversation whose earlier reasoning is missing.
    */
   reasoning?: string;
+  raw?: ProviderBlocks;
 }
 
 /** Provider-neutral model history, always derived from the session log. */
 export type ChatMessage =
   | { role: 'user'; content: string }
-  | { role: 'assistant'; content: string; toolCalls: ToolCall[]; reasoning?: string }
+  | { role: 'assistant'; content: string; toolCalls: ToolCall[]; reasoning?: string; raw?: ProviderBlocks }
   | { role: 'tool'; callId: CallId; content: string };
 
 export type ToolErrorCode = 'unknown_tool' | 'invalid_input' | 'denied' | 'failed' | 'timeout' | 'interrupted';

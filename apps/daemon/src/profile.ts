@@ -8,6 +8,7 @@ import { commandsCore } from '@unagent/plugin-commands-core';
 import { contextDefault } from '@unagent/plugin-context-default';
 import { loopDefault } from '@unagent/plugin-loop-default';
 import { promptDefault } from '@unagent/plugin-prompt-default';
+import { modelAnthropic } from '@unagent/plugin-model-anthropic';
 import { modelOpenAiCompat } from '@unagent/plugin-model-openai-compat';
 import { storeJsonl } from '@unagent/plugin-store-jsonl';
 import { subagentDefault } from '@unagent/plugin-subagent-default';
@@ -25,6 +26,7 @@ export const BUILTIN_PLUGINS: Record<string, PluginDefinition<unknown>> = {
   'context-default': contextDefault,
   'loop-default': loopDefault,
   'prompt-default': promptDefault,
+  'model-anthropic': modelAnthropic,
   'model-openai-compat': modelOpenAiCompat,
   'store-jsonl': storeJsonl,
   'subagent-default': subagentDefault,

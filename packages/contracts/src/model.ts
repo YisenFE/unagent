@@ -29,6 +29,8 @@ export type ModelEvent =
   | { type: 'text.delta'; text: string }
   | { type: 'reasoning.delta'; text: string }
   | { type: 'tool.call'; id: string; name: string; args: JsonValue }
+  /** The provider's own record of the whole message; sent at most once, before `finish`. */
+  | { type: 'message.raw'; provider: string; content: JsonValue }
   | ({ type: 'usage' } & TokenUsage)
   | { type: 'finish'; reason: FinishReason };
 
