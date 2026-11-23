@@ -23,6 +23,7 @@ const readAgentsFile = async (cwd: string): Promise<string | null> => {
 
 /** Default system prompt: base instructions plus the workspace AGENTS.md, if present. */
 export const defaultPromptBuilder: PromptBuilder = {
+  contract: 'prompt@1',
   async build(cwd) {
     const agents = await readAgentsFile(cwd);
     return agents === null ? BASE_PROMPT : `${BASE_PROMPT}\n\n# ${AGENTS_FILE}\n\n${agents}`;

@@ -7,11 +7,13 @@ import { approvalClient } from '@unagent/plugin-approval-client';
 import { commandsCore } from '@unagent/plugin-commands-core';
 import { contextDefault } from '@unagent/plugin-context-default';
 import { loopDefault } from '@unagent/plugin-loop-default';
+import { promptDefault } from '@unagent/plugin-prompt-default';
 import { modelOpenAiCompat } from '@unagent/plugin-model-openai-compat';
 import { storeJsonl } from '@unagent/plugin-store-jsonl';
 import { toolsFs } from '@unagent/plugin-tools-fs';
 import { toolsShell } from '@unagent/plugin-tools-shell';
 import { validatorAjv } from '@unagent/plugin-validator-ajv';
+import { workspaceLocal } from '@unagent/plugin-workspace-local';
 import type { Settings } from './settings.ts';
 
 /** Plugins a profile file may reference by name. */
@@ -21,11 +23,13 @@ export const BUILTIN_PLUGINS: Record<string, PluginDefinition<unknown>> = {
   'commands-core': commandsCore,
   'context-default': contextDefault,
   'loop-default': loopDefault,
+  'prompt-default': promptDefault,
   'model-openai-compat': modelOpenAiCompat,
   'store-jsonl': storeJsonl,
   'tools-fs': toolsFs,
   'tools-shell': toolsShell,
   'validator-ajv': validatorAjv,
+  'workspace-local': workspaceLocal,
 } as Record<string, PluginDefinition<unknown>>;
 
 /** The context window is a kernel setting; the other `model` fields belong to the model plugin. */
@@ -50,6 +54,8 @@ export const defaultProfile = (dataDir: string, settings: Settings): PluginEntry
   { plugin: commandsCore },
   { plugin: loopDefault },
   { plugin: contextDefault },
+  { plugin: workspaceLocal },
+  { plugin: promptDefault },
 ];
 
 const isPluginDefinition = (value: unknown): value is PluginDefinition<unknown> =>

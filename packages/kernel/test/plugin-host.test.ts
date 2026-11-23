@@ -2,7 +2,7 @@ import { definePlugin, isHarnessError, type PluginEntry, type ServiceKey, type S
 import { describe, expect, it } from 'vitest';
 import { loadPlugins, runWaterfall, Scope } from '../src/index.ts';
 
-const prompt = (text: string): Services['prompt'] => ({ build: async () => text });
+const prompt = (text: string): Services['prompt'] => ({ contract: 'prompt@1', build: async () => text });
 
 const plugin = (name: string, options: { inject?: ServiceKey[]; provides?: ServiceKey[]; log?: string[]; fail?: boolean }): PluginEntry => ({
   plugin: definePlugin({

@@ -15,7 +15,11 @@ export interface ToolRegistry {
   list(): ToolDefinition[];
 }
 
+export const PROMPT_CONTRACTS = ['prompt@1'] as const;
+
+/** Builds the system prompt for a session directory. Optional: without one the request has no system prompt. */
 export interface PromptBuilder {
+  readonly contract: (typeof PROMPT_CONTRACTS)[number];
   build(cwd: string): Promise<string>;
 }
 

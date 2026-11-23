@@ -35,6 +35,7 @@ const unavailable = (): never => {
 };
 
 export const nullWorkspace: Services['workspace'] = {
+  contract: 'workspace@1',
   open: async (cwd): Promise<Workspace> => ({
     root: cwd,
     fs: { resolve: unavailable, readText: unavailable, writeText: unavailable, glob: unavailable },

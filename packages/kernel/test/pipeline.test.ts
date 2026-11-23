@@ -69,7 +69,7 @@ describe('tool pipeline', () => {
   it('lets a waterfall hook wrap tool execution', async () => {
     const model = new FakeModel([callTool('echo', { text: 'x' }, 'c1'), say('ok')]);
     const { plugins } = testProfile({ model, tools: [echoTool] });
-    const guard = servicePlugin('prompt', { build: async () => 'sys' });
+    const guard = servicePlugin('prompt', { contract: 'prompt@1', build: async () => 'sys' });
     kernel = await createKernel({ plugins: [...plugins, guard] });
     kernel.profile.addHook('waterfall:tool/execute', async () => ({ status: 'error', code: 'denied', message: 'guarded' }));
     const session = await kernel.sessions.create({ cwd: '/w' });

@@ -1,4 +1,5 @@
 import {
+  PROMPT_CONTRACTS,
   asCallId,
   type AssistantMessage,
   type ModelRequest,
@@ -8,6 +9,7 @@ import {
   type ToolCall,
   type TurnId,
 } from '@unagent/contracts';
+import { requireContract } from '../host/contracts.ts';
 import type { Scope } from '../host/scope.ts';
 import { newCallId } from '../ids.ts';
 import { requireContext } from './context.ts';
@@ -46,7 +48,8 @@ const errorText = (cause: unknown): string => (cause instanceof Error ? cause.me
 
 /** Model-visible input comes only from the log ("model-visible means logged"), the prompt and the registered tools. */
 const buildRequest = async (env: ModelCallEnv): Promise<ModelRequest> => {
-  const prompt = env.scope.tryGet('prompt');
+  const configured = env.scope.tryGet('prompt');
+  const prompt = configured === undefined ? undefined : requireContract('prompt', configured, PROMPT_CONTRACTS, ['build'], '');
   return {
     system: prompt === undefined ? '' : await prompt.build(env.cwd),
     messages: requireContext(env.scope).project(env.events()),

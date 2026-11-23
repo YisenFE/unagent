@@ -1,6 +1,8 @@
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { contextDefault } from '@unagent/plugin-context-default';
 import { loopDefault } from '@unagent/plugin-loop-default';
+import { promptDefault } from '@unagent/plugin-prompt-default';
+import { workspaceLocal } from '@unagent/plugin-workspace-local';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { PluginEntry } from '@unagent/contracts';
@@ -29,6 +31,8 @@ export const createRealKernel = async (model: FakeModel, approver: ApprovalScrip
     plugins: [
       { plugin: loopDefault },
       { plugin: contextDefault },
+      { plugin: workspaceLocal },
+      { plugin: promptDefault },
       servicePlugin('model', model),
       servicePlugin('store', store),
       servicePlugin('approver', { request: approver }),

@@ -1,6 +1,8 @@
 import { spawn } from 'node:child_process';
 import { contextDefault, deriveMessages } from '@unagent/plugin-context-default';
 import { loopDefault } from '@unagent/plugin-loop-default';
+import { promptDefault } from '@unagent/plugin-prompt-default';
+import { workspaceLocal } from '@unagent/plugin-workspace-local';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -43,6 +45,8 @@ const restart = async (dir: string, model: FakeModel): Promise<Kernel> => {
       { plugin: storeJsonl, config: { dir } },
       { plugin: loopDefault },
       { plugin: contextDefault },
+      { plugin: workspaceLocal },
+      { plugin: promptDefault },
       servicePlugin('model', model),
       servicePlugin('validator', acceptAllValidator),
       servicePlugin('approver', { request: allowAll }),

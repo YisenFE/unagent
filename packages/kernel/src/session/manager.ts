@@ -1,4 +1,5 @@
-import { HarnessError, SESSION_FORMAT_VERSION, type SessionId } from '@unagent/contracts';
+import { HarnessError, SESSION_FORMAT_VERSION, WORKSPACE_CONTRACTS, type SessionId } from '@unagent/contracts';
+import { requireContract } from '../host/contracts.ts';
 import type { Scope } from '../host/scope.ts';
 import { newSessionId } from '../ids.ts';
 import { EventLog } from '../log/event-log.ts';
@@ -75,7 +76,8 @@ export class SessionManager {
 
   protected async start(id: SessionId, log: EventLog, cwd: string): Promise<Session> {
     const scope = this.profile.fork(id);
-    const workspace = await scope.get('workspace').open(cwd);
+    const provider = requireContract('workspace', scope.tryGet('workspace'), WORKSPACE_CONTRACTS, ['open'], 'add workspace-local to the profile');
+    const workspace = await provider.open(cwd);
     const session = new Session({ id, scope, log, cwd: workspace.root, workspace, config: this.config, now: this.now });
     this.live.set(id, session);
     return session;

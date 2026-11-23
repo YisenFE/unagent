@@ -49,3 +49,11 @@ describe('context@1', () => {
     expect(eventsOfType(wrong.log.events, 'turn/completed')[0]?.outcome).toMatchObject({ status: 'failed', error: expect.stringContaining('context@1') });
   });
 });
+
+describe('required capabilities', () => {
+  it('refuses to create a session when no plugin provides a workspace', async () => {
+    const { plugins } = testProfile({ model: new FakeModel() });
+    kernel = await createKernel({ plugins: plugins.filter((entry) => entry.plugin.name !== 'test-workspace') });
+    await expect(kernel.sessions.create({ cwd: '/w' })).rejects.toThrow(/no plugin provides "workspace"; add workspace-local to the profile/);
+  });
+});

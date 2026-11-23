@@ -52,7 +52,11 @@ export interface Workspace {
   shell: ShellCapability;
 }
 
+export const WORKSPACE_CONTRACTS = ['workspace@1'] as const;
+
+/** Opens a session's workspace: the file and shell capabilities tools receive. */
 export interface WorkspaceProvider {
+  readonly contract: (typeof WORKSPACE_CONTRACTS)[number];
   open(cwd: string): Promise<Workspace>;
 }
 

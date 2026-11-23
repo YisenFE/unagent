@@ -7,6 +7,8 @@
 import { createKernel } from '@unagent/kernel';
 import { contextDefault } from '@unagent/plugin-context-default';
 import { loopDefault } from '@unagent/plugin-loop-default';
+import { promptDefault } from '@unagent/plugin-prompt-default';
+import { workspaceLocal } from '@unagent/plugin-workspace-local';
 import { storeJsonl } from '@unagent/plugin-store-jsonl';
 import { FakeModel, allowAll, blockingTool, callTool, echoTool, hang, say, servicePlugin, toolsPlugin, acceptAllValidator } from '@unagent/testkit';
 
@@ -31,6 +33,8 @@ const kernel = await createKernel({
     { plugin: storeJsonl, config: { dir } },
     { plugin: loopDefault },
       { plugin: contextDefault },
+      { plugin: workspaceLocal },
+      { plugin: promptDefault },
       servicePlugin('model', model),
     servicePlugin('validator', acceptAllValidator),
     servicePlugin('approver', point === 'B' ? neverAnswer : { request: allowAll }),

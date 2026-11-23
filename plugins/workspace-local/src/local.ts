@@ -36,6 +36,7 @@ const localFs = (root: string): FsCapability => ({
 
 /** Default workspace: file access confined to the session cwd (reads and writes), unsandboxed shell. */
 export const localWorkspaceProvider: WorkspaceProvider = {
+  contract: 'workspace@1',
   async open(cwd) {
     const root = await realpath(cwd).catch((cause: unknown) => {
       throw new HarnessError('config_invalid', `workspace directory "${cwd}" is not accessible`, { cause });

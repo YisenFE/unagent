@@ -41,6 +41,9 @@ importers:
       '@unagent/plugin-model-openai-compat':
         specifier: workspace:*
         version: link:plugins/model-openai-compat
+      '@unagent/plugin-prompt-default':
+        specifier: workspace:*
+        version: link:plugins/prompt-default
       '@unagent/plugin-store-jsonl':
         specifier: workspace:*
         version: link:plugins/store-jsonl
@@ -53,6 +56,9 @@ importers:
       '@unagent/plugin-validator-ajv':
         specifier: workspace:*
         version: link:plugins/validator-ajv
+      '@unagent/plugin-workspace-local':
+        specifier: workspace:*
+        version: link:plugins/workspace-local
       '@unagent/protocol':
         specifier: workspace:*
         version: link:packages/protocol
@@ -98,6 +104,9 @@ importers:
       '@unagent/plugin-model-openai-compat':
         specifier: workspace:*
         version: link:../../plugins/model-openai-compat
+      '@unagent/plugin-prompt-default':
+        specifier: workspace:*
+        version: link:../../plugins/prompt-default
       '@unagent/plugin-store-jsonl':
         specifier: workspace:*
         version: link:../../plugins/store-jsonl
@@ -110,6 +119,9 @@ importers:
       '@unagent/plugin-validator-ajv':
         specifier: workspace:*
         version: link:../../plugins/validator-ajv
+      '@unagent/plugin-workspace-local':
+        specifier: workspace:*
+        version: link:../../plugins/workspace-local
       '@unagent/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
@@ -229,6 +241,12 @@ importers:
         specifier: workspace:*
         version: link:../../packages/testkit
 
+  plugins/prompt-default:
+    dependencies:
+      '@unagent/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+
   plugins/store-jsonl:
     dependencies:
       '@unagent/contracts':
@@ -283,6 +301,12 @@ importers:
       '@unagent/testkit':
         specifier: workspace:*
         version: link:../../packages/testkit
+
+  plugins/workspace-local:
+    dependencies:
+      '@unagent/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
 
 packages:
 

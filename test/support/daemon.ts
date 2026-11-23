@@ -1,6 +1,8 @@
 import { mkdtemp } from 'node:fs/promises';
 import { contextDefault } from '@unagent/plugin-context-default';
 import { loopDefault } from '@unagent/plugin-loop-default';
+import { promptDefault } from '@unagent/plugin-prompt-default';
+import { workspaceLocal } from '@unagent/plugin-workspace-local';
 import { createConnection, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -37,6 +39,8 @@ export const startTestDaemon = async (options: { model: FakeModel; tools?: ToolD
     plugins: [
       { plugin: loopDefault },
       { plugin: contextDefault },
+      { plugin: workspaceLocal },
+      { plugin: promptDefault },
       servicePlugin('model', options.model),
       servicePlugin('store', store),
       servicePlugin('validator', acceptAllValidator),
