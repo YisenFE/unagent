@@ -1,16 +1,17 @@
 import type { Readable, Writable } from 'node:stream';
-import type { CommandInfo, SessionEvent, SessionId, SessionSnapshot, SubagentRef } from '@unagent/contracts';
+import type { CommandInfo, SessionEvent, SessionId, SessionSnapshot } from '@unagent/contracts';
 import { CommandMenu, executeSlashCommand, parseSlashCommand, type CommandRunner } from './commands.ts';
 import { LineInput, RawInput, type ApprovalAction, type ApprovalKey, type InputDriver, type InputHandlers, type MenuAction } from './input.ts';
 import type { Layout } from './layout.ts';
 import { ApprovalQueue, type PendingApproval } from './approvals.ts';
-import { approvalPrompt, renderEvent, renderSnapshot, renderSubagentChange, renderSubagentEvent } from './render.ts';
+import { approvalPrompt, renderEvent, renderSnapshot } from './render.ts';
 import { Screen } from './screen.ts';
 import { SessionClient } from './session-client.ts';
 import { Indicators } from './indicators.ts';
 import { createStyle, type Style } from './style.ts';
 import { sanitize } from './text.ts';
 import { StatusTracker } from './status.ts';
+import { SubagentFeed } from './subagent-feed.ts';
 import { APPROVAL_OPTIONS, buildView } from './view.ts';
 
 export interface TuiOptions {
@@ -51,6 +52,7 @@ export class TuiApp {
   private approvalSelected = 0;
   private readonly approvals: ApprovalQueue;
   private readonly status = new StatusTracker();
+  private readonly subagents: SubagentFeed;
   private readonly menu = new CommandMenu();
   private answering = false;
   private running = false;
@@ -73,6 +75,7 @@ export class TuiApp {
       this.approval = this.approvals.current;
       this.screen.refresh();
     });
+    this.subagents = new SubagentFeed(this.approvals, { print: (line) => this.screen.print(line), refresh: () => this.screen.refresh() }, this.style);
     this.client = new SessionClient({
       socketPath: options.socketPath,
       cwd: options.cwd,
@@ -106,15 +109,9 @@ export class TuiApp {
         this.menu.commands = commands;
         this.screen.refresh();
       },
-      onSubagentEvent: (subagent, event) => this.onSubagentEvent(subagent, event),
-      onSubagentChanged: (change, subagent) => this.screen.print(renderSubagentChange(change, subagent, this.style)),
-      onSubagents: (statuses) => {
-        for (const status of statuses) {
-          for (const pending of status.pendingApprovals) {
-            this.approvals.requested({ ...pending, sessionId: status.subagent.sessionId, subagent: status.subagent }, true);
-          }
-        }
-      },
+      onSubagentEvent: (subagent, event) => this.subagents.event(subagent, event),
+      onSubagentChanged: (change, subagent) => this.subagents.changed(change, subagent),
+      onSubagents: (statuses) => this.subagents.attached(statuses),
       onInfo: (info) => {
         this.status.attached(info);
         this.screen.refresh();
@@ -182,7 +179,7 @@ export class TuiApp {
       {
         running: this.running, frame: this.indicators.frame, approval, text: editor?.text ?? '', cursor: editor?.cursor ?? 0,
         status: this.status.state, sessionId: this.client.sessionId, cwd: this.cwd, notice: this.indicators.notice,
-        menu: this.menu.view(editor?.text ?? '', this.approval !== null),
+        menu: this.menu.view(editor?.text ?? '', this.approval !== null), subagents: this.subagents.entries(),
       },
       this.style,
       this.screen.width,
@@ -291,17 +288,6 @@ export class TuiApp {
     this.setRunning(snapshot.state === 'running');
     for (const line of renderSnapshot(snapshot, this.style)) this.screen.print(line);
     for (const pending of snapshot.pendingApprovals) this.approvals.requested({ ...pending, sessionId: null, subagent: null }, true);
-  }
-
-  /** A subagent's activity goes to the transcript under its name; its approvals join the queue. */
-  private onSubagentEvent(subagent: SubagentRef, event: SessionEvent): void {
-    if (event.type === 'approval/requested') {
-      this.approvals.requested({ requestId: event.requestId, name: event.name, args: event.args, sessionId: subagent.sessionId, subagent });
-    } else if (event.type === 'approval/resolved') {
-      this.approvals.resolved(event.requestId);
-    }
-    const line = renderSubagentEvent(subagent, event, this.style);
-    if (line !== null) this.screen.print(line);
   }
 
   private showApproval(approval: PendingApproval): void {

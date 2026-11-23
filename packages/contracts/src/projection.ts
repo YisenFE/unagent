@@ -1,6 +1,7 @@
 import type { SessionApprovalPolicy } from './approval.ts';
 import type { JsonValue, RequestId, SessionId } from './ids.ts';
 import type { TokenUsage } from './model.ts';
+import type { SubagentProgress } from './subagent-progress.ts';
 
 export type SessionView = 'idle' | 'running';
 
@@ -73,4 +74,6 @@ export interface SubagentStatus {
   subagent: SubagentRef;
   state: SessionView;
   pendingApprovals: SessionSnapshot['pendingApprovals'];
+  /** What it is doing; optional so older daemons still parse. */
+  progress?: SubagentProgress;
 }

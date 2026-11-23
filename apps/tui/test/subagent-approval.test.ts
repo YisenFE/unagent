@@ -51,6 +51,8 @@ describe('subagent approvals in the TUI', () => {
     await until(() => screen().includes('asks for permission'), screen);
     expect(screen()).toMatch(/subagent writer \(session [0-9a-f]{8}\) asks for permission/);
     expect(screen()).toContain('Allow write {"text":"hello"}');
+    expect(screen()).toMatch(/● writer {2}waiting for approval \d+s/);
+    expect(screen()).toContain('task: write the file');
     input.write('y');
 
     await until(() => screen().includes('PARENT-DONE'), screen);
@@ -86,7 +88,10 @@ describe('subagent approvals in the TUI', () => {
     await second.initialize();
     const attached = await second.client.call('session.attach', { sessionId, afterSeq: 0 });
     expect(attached.subagents).toEqual([
-      { subagent: expect.objectContaining({ name: 'late', depth: 1, parentId: sessionId }), state: 'running', pendingApprovals: [expect.objectContaining({ name: 'write' })] },
+      {
+        subagent: expect.objectContaining({ name: 'late', depth: 1, parentId: sessionId }), state: 'running', pendingApprovals: [expect.objectContaining({ name: 'write' })],
+        progress: expect.objectContaining({ task: 't', running: true, pendingApprovals: 1, activeTool: expect.objectContaining({ name: 'write' }) }),
+      },
     ]);
   });
 });

@@ -1,5 +1,5 @@
 import { isAbsolute } from 'node:path';
-import type { SessionId, SubagentRef, SubagentStatus } from '@unagent/contracts';
+import { projectSubagentProgress, type SessionId, type SubagentRef, type SubagentStatus } from '@unagent/contracts';
 import { projectSnapshot, type Kernel, type Principal, type Session } from '@unagent/kernel';
 import {
   PROTOCOL_VERSION,
@@ -113,7 +113,7 @@ export class ClientConnection {
       const child = tree.session(ref.sessionId);
       if (child === undefined) return [];
       const state = child.state === 'running' ? 'running' : 'idle';
-      return [{ subagent: ref, state, pendingApprovals: projectSnapshot(child.log.events, state).pendingApprovals }];
+      return [{ subagent: ref, state, pendingApprovals: projectSnapshot(child.log.events, state).pendingApprovals, progress: projectSubagentProgress(child.log.events) }];
     });
   }
 

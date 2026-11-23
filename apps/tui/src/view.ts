@@ -3,6 +3,7 @@ import { layoutInput, wrap, type Layout } from './layout.ts';
 import { describeSubagent, preview } from './render.ts';
 import type { Style } from './style.ts';
 import { statusRows, type StatusState } from './status.ts';
+import { subagentRows, type SubagentEntry } from './subagents.ts';
 import { sanitize, truncate } from './text.ts';
 
 /** Approval menu entries, in display order. `key` is the shortcut shown next to each. */
@@ -27,6 +28,10 @@ export interface ViewState {
   notice: string;
   /** Slash-command menu; null when closed. */
   menu: { items: CommandInfo[]; selected: number } | null;
+  /** Open subagents below the session, shown under the status rows. */
+  subagents?: SubagentEntry[];
+  /** Clock for elapsed times; defaults to Date.now(). */
+  now?: number;
 }
 
 const MENU_LIMIT = 8;
@@ -80,5 +85,6 @@ export const buildView = (state: ViewState, style: Style, width: number): Layout
   const input = layoutInput(style.cyan('❯ '), '  ', state.text, state.cursor, width);
   const offset = rows.length;
   rows.push(...input.rows, rule, ...statusRows(state.status, { sessionId: state.sessionId, cwd: state.cwd }, style, width));
+  rows.push(...subagentRows(state.subagents ?? [], state.now ?? Date.now(), style, width));
   return { rows, cursorRow: offset + input.cursorRow, cursorCol: input.cursorCol };
 };
