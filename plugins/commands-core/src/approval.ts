@@ -33,8 +33,8 @@ const nextPolicy = (current: SessionApprovalPolicy, words: string[]): SessionApp
 /** Shows or changes this session's approval override; changes are logged and survive resume. */
 export const approvalCommand: CommandDefinition = {
   name: 'approval',
-  description: 'Show or change approval for this session',
-  argumentHint: '[ask|read-only|allow-all|allow <tool>|deny <tool>|reset]',
+  description: 'Show or change approval for this session (ask, read-only, allow-all, allow <tool>, deny <tool>, reset)',
+  argumentHint: '[mode|allow|deny|reset]',
   async run(ctx) {
     const words = ctx.args.split(/\s+/).filter((word) => word !== '');
     if (words.length === 0) return print(describe(ctx.session.approvalPolicy()));

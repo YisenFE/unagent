@@ -29,17 +29,19 @@ export interface ViewState {
 }
 
 const MENU_LIMIT = 8;
+const MENU_LABEL_MAX = 24;
 
 /** Command list above the input box; the selected row is highlighted. */
 const menuRows = (menu: NonNullable<ViewState['menu']>, style: Style, width: number): string[] => {
   if (menu.items.length === 0) return [style.dim('  no matching command')];
   const shown = menu.items.slice(0, MENU_LIMIT);
   const labels = shown.map((command) => `/${command.name}${command.argumentHint === undefined ? '' : ` ${command.argumentHint}`}`);
-  const column = Math.max(...labels.map((label) => label.length)) + 2;
+  // A long argument hint must not push every description off the screen.
+  const column = Math.min(MENU_LABEL_MAX, Math.max(...labels.map((label) => label.length))) + 2;
   const rows = shown.map((command, index) => {
     const active = index === menu.selected;
     const aliases = command.aliases.length > 0 ? ` (${command.aliases.map((alias) => `/${alias}`).join(', ')})` : '';
-    const label = (labels[index] ?? '').padEnd(column);
+    const label = truncate(labels[index] ?? '', column - 2).padEnd(column);
     const text = truncate(`${active ? '❯' : ' '} ${label}${command.description}${aliases}`, width);
     return active ? style.cyan(style.bold(text)) : style.dim(text);
   });

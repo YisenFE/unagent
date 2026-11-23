@@ -62,9 +62,12 @@ describe('slash commands in the TUI', () => {
     const { input, screen } = await startInteractive();
     const sessionId = app?.client.sessionId;
     input.write('/');
-    await until(() => screen().includes('❯ /exit'), screen);
+    await until(() => screen().includes('❯ /approval'), screen);
+    expect(screen()).toContain('/exit');
     expect(screen()).toContain('Exit unAgent (the session keeps running) (/quit)');
     expect(screen()).toContain('Enter run · Tab complete · Esc close');
+    input.write('ex');
+    await until(() => screen().includes('❯ /exit'), screen);
     input.write('\r');
     await app?.closed;
     expect(sessionId === undefined ? undefined : daemon?.kernel.sessions.get(sessionId)?.state).toBe('idle');
@@ -79,7 +82,7 @@ describe('slash commands in the TUI', () => {
     await until(() => !screen().includes('Tab complete'), screen);
     input.write('\u0015/nothing\r');
     await until(() => screen().includes('unknown command /nothing'), screen);
-    expect(screen()).toContain('available: /exit');
+    expect(screen()).toContain('available: /approval, /exit');
     expect(model.requests).toHaveLength(0);
   });
 
@@ -99,7 +102,9 @@ describe('slash commands in the TUI', () => {
     const raw = await daemon.connect();
     await raw.initialize();
     const { sessionId } = await raw.client.call('session.create', { cwd: '/tmp' });
-    expect(await raw.client.call('command.list', { sessionId })).toEqual({ commands: [expect.objectContaining({ name: 'exit', aliases: ['quit'] })] });
+    expect(await raw.client.call('command.list', { sessionId })).toEqual({
+      commands: [expect.objectContaining({ name: 'approval' }), expect.objectContaining({ name: 'exit', aliases: ['quit'] })],
+    });
     expect(await raw.client.call('command.run', { sessionId, name: 'exit', args: '' })).toEqual({ actions: [{ type: 'exit' }] });
     const error = await raw.client.call('command.run', { sessionId, name: 'nope', args: '' }).catch((cause: unknown) => cause);
     expect((error as RemoteError).data).toEqual({ kind: 'command_not_found', retryable: false });
