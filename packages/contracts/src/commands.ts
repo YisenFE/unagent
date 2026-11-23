@@ -1,4 +1,5 @@
-import type { Disposer, SessionId } from './ids.ts';
+import type { SessionApprovalPolicy } from './approval.ts';
+import type { Disposer, JsonValue, SessionId } from './ids.ts';
 
 /**
  * Something a command asks the client to do. Clients ignore action types they
@@ -10,10 +11,27 @@ export type ClientAction =
   /** Show a line of text in the client's transcript. */
   | { type: 'print'; text: string };
 
+/**
+ * What a command may do to its session. Every change goes through the kernel,
+ * which logs it as an event; the handle stops working when the command returns.
+ */
+export interface SessionHandle {
+  readonly sessionId: SessionId;
+  /** Aborted when the command's handle is revoked. */
+  readonly signal: AbortSignal;
+  /** The session's current approval override, or null when the profile policy applies unchanged. */
+  approvalPolicy(): SessionApprovalPolicy | null;
+  /** Sets or (with null) resets the override. Needs the session.approve grant. */
+  setApprovalPolicy(policy: SessionApprovalPolicy | null): Promise<void>;
+  /** Appends an event the command's plugin declared in its `events`. */
+  appendEvent(name: string, payload: JsonValue): Promise<void>;
+}
+
 export interface CommandContext {
   sessionId: SessionId;
   /** Everything after the command name, trimmed; '' when none. */
   args: string;
+  session: SessionHandle;
 }
 
 export interface CommandResult {
@@ -28,6 +46,8 @@ export interface CommandDefinition {
   aliases?: string[];
   /** Shown after the name in menus, e.g. "<model>". */
   argumentHint?: string;
+  /** Name of the plugin that registered the command; set by the kernel, any value a plugin sets is replaced. */
+  owner?: string;
   run(ctx: CommandContext): Promise<CommandResult>;
 }
 

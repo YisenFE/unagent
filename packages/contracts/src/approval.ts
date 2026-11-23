@@ -2,6 +2,20 @@ import type { ApprovalScope, Risk } from './events.ts';
 import type { CallId, JsonValue, RequestId, SessionId } from './ids.ts';
 import type { ToolAnnotations } from './tool.ts';
 
+export type SessionApprovalMode = 'ask' | 'read-only' | 'allow-all';
+
+/**
+ * A user's change to approval for one session (for example through
+ * `/approval`). Logged as approval/policy-changed and replayed on resume.
+ */
+export interface SessionApprovalPolicy {
+  /** Replaces the profile's mode for this session; absent keeps the profile's. */
+  mode?: SessionApprovalMode;
+  /** Added to the profile's lists; a tool in denyTools is always denied. */
+  allowTools: string[];
+  denyTools: string[];
+}
+
 export interface ApprovalRequest {
   requestId: RequestId;
   sessionId: SessionId;
@@ -11,6 +25,8 @@ export interface ApprovalRequest {
   annotations: ToolAnnotations;
   risk: Risk;
   expiresAt: number;
+  /** The session's override, if the user set one; the approver merges it with its own policy. */
+  session?: SessionApprovalPolicy;
 }
 
 export interface ApprovalResponse {

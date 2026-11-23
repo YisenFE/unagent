@@ -1,4 +1,4 @@
-import type { ExecContext, Risk, SessionId, ToolCall, ToolDefinition, ToolResult, TurnId, Workspace } from '@unagent/contracts';
+import type { ExecContext, Risk, SessionApprovalPolicy, SessionId, ToolCall, ToolDefinition, ToolResult, TurnId, Workspace } from '@unagent/contracts';
 import { runWaterfall } from '../host/hooks.ts';
 import type { Scope } from '../host/scope.ts';
 import type { EventLog } from '../log/event-log.ts';
@@ -14,6 +14,8 @@ export interface PipelineOptions {
   approvalTimeoutMs: number;
   spillChars: number;
   now: () => number;
+  /** The session's approval override at the time a call is decided. */
+  sessionPolicy: () => SessionApprovalPolicy | null;
 }
 
 const error = (code: Extract<ToolResult, { status: 'error' }>['code'], message: string): ToolResult => ({ status: 'error', code, message });
@@ -31,6 +33,11 @@ export class ToolPipeline {
 
   constructor(options: PipelineOptions) {
     this.options = options;
+  }
+
+  /** Forgets tools the user allowed "for this session"; used when the session's approval override is reset. */
+  resetSessionAllows(): void {
+    this.allowedForSession.clear();
   }
 
   /** Logs tool/requested. Called for every call of a model message, in issue order, before any call runs. */
@@ -51,6 +58,10 @@ export class ToolPipeline {
     if (validator === undefined) return error('invalid_input', 'no schema validator is configured; refusing to run tools');
     const invalid = validator.validate(tool.input, call.args);
     if (invalid !== null) return error('invalid_input', invalid);
+    // A tool the user denied for this session is refused by the kernel itself, whatever the approver does.
+    if (this.options.sessionPolicy()?.denyTools.includes(tool.name) === true) {
+      return error('denied', 'denied for this session (/approval); the call was not executed');
+    }
     const gate = await runBeforeApproval(scope, { sessionId: this.options.sessionId, call, tool });
     if (gate.deny !== null) return error('denied', `${gate.deny}; the call was not executed`);
     const denied = await this.approve(call, tool, gate.risk, signal);
@@ -67,6 +78,7 @@ export class ToolPipeline {
     const { scope, log, sessionId, approvalTimeoutMs, now } = this.options;
     const outcome = await requestApproval({
       log, sessionId, call, tool, signal, now, risk, approver: scope.tryGet('approver'), timeoutMs: approvalTimeoutMs,
+      session: this.options.sessionPolicy(),
     });
     if (outcome.decision === 'allow') {
       if (outcome.scope === 'session') this.allowedForSession.add(tool.name);

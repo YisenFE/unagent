@@ -1,4 +1,4 @@
-import { HarnessError, type Disposer, type PluginContext, type PluginDefinition, type ServiceKey } from '@unagent/contracts';
+import { HarnessError, type CommandRegistry, type Disposer, type PluginContext, type PluginDefinition, type ServiceKey, type Services } from '@unagent/contracts';
 import type { Scope } from './scope.ts';
 
 export interface PluginRuntime {
@@ -6,6 +6,15 @@ export interface PluginRuntime {
   /** Undo every registration this plugin made, newest first. */
   unload(): Promise<void>;
 }
+
+/** Commands are stamped with the registering plugin, so a command can only append that plugin's events. */
+const ownedCommands = (registry: CommandRegistry, owner: string): CommandRegistry => ({
+  ...registry,
+  register: (command) => registry.register({ ...command, owner }),
+});
+
+const serviceFor = <K extends ServiceKey>(key: K, service: Services[K] | undefined, owner: string): Services[K] | undefined =>
+  key === 'commands' && service !== undefined ? (ownedCommands(service as CommandRegistry, owner) as Services[K]) : service;
 
 export const createPluginRuntime = (scope: Scope, plugin: PluginDefinition<unknown>): PluginRuntime => {
   const disposers: Disposer[] = [];
@@ -18,8 +27,8 @@ export const createPluginRuntime = (scope: Scope, plugin: PluginDefinition<unkno
       }
       disposers.push(scope.provide(key, impl));
     },
-    get: (key) => scope.get(key),
-    tryGet: (key) => scope.tryGet(key),
+    get: (key) => serviceFor(key, scope.get(key), plugin.name) as Services[typeof key],
+    tryGet: (key) => serviceFor(key, scope.tryGet(key), plugin.name),
     effect(fn) {
       disposers.push(fn());
     },

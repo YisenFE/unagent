@@ -32,10 +32,19 @@ const PLUGIN = 'approval-client';
 
 /** Policy answer, or null when a client has to decide. */
 export const policyDecision = (config: ApprovalClientConfig, request: ApprovalRequest): ApprovalResponse | null => {
-  if (config.denyTools.includes(request.toolName)) return { decision: 'deny', scope: 'once', by: `${PLUGIN}:deny-list` };
-  if (config.allowTools.includes(request.toolName)) return { decision: 'allow', scope: 'once', by: `${PLUGIN}:allow-list` };
-  if (config.mode === 'allow-all') return { decision: 'allow', scope: 'once', by: `${PLUGIN}:allow-all` };
-  if (config.mode === 'read-only' && request.annotations.readOnly === true) return { decision: 'allow', scope: 'once', by: `${PLUGIN}:read-only` };
+  const session = request.session;
+  // Deny lists always win; the session override adds to the profile's lists and may replace its mode.
+  if (config.denyTools.includes(request.toolName) || session?.denyTools.includes(request.toolName) === true) {
+    return { decision: 'deny', scope: 'once', by: `${PLUGIN}:deny-list` };
+  }
+  if (config.allowTools.includes(request.toolName) || session?.allowTools.includes(request.toolName) === true) {
+    return { decision: 'allow', scope: 'once', by: `${PLUGIN}:allow-list` };
+  }
+  const mode = session?.mode ?? config.mode;
+  if (mode === 'allow-all') return { decision: 'allow', scope: 'once', by: `${PLUGIN}:allow-all` };
+  if (mode === 'read-only' && request.annotations.readOnly === true && request.risk === 'low') {
+    return { decision: 'allow', scope: 'once', by: `${PLUGIN}:read-only` };
+  }
   return null;
 };
 

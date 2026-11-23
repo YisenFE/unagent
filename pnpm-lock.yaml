@@ -166,6 +166,12 @@ importers:
         specifier: workspace:*
         version: link:../contracts
     devDependencies:
+      '@unagent/plugin-approval-client':
+        specifier: workspace:*
+        version: link:../../plugins/approval-client
+      '@unagent/plugin-commands-core':
+        specifier: workspace:*
+        version: link:../../plugins/commands-core
       '@unagent/plugin-context-default':
         specifier: workspace:*
         version: link:../../plugins/context-default

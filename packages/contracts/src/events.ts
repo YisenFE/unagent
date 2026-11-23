@@ -1,4 +1,5 @@
 import type { CallId, InputId, JsonValue, RequestId, SessionId, TurnId } from './ids.ts';
+import type { SessionApprovalPolicy } from './approval.ts';
 import type { AssistantMessage, ToolResult, TurnOutcome } from './messages.ts';
 import type { TokenUsage } from './model.ts';
 
@@ -23,6 +24,8 @@ export interface SessionEventMap {
   'tool/requested': { turnId: TurnId; callId: CallId; name: string; args: JsonValue };
   'approval/requested': { requestId: RequestId; callId: CallId; name: string; args: JsonValue; risk: Risk; expiresAt: number };
   'approval/resolved': { requestId: RequestId; callId: CallId; decision: ApprovalDecision; scope: ApprovalScope; by: string };
+  /** The session's approval override changed; `null` resets it and clears tools allowed for the session. */
+  'approval/policy-changed': { policy: SessionApprovalPolicy | null; by: string };
   'tool/started': { callId: CallId };
   'tool/result': { callId: CallId; result: ToolResult };
   'tool/late-result': { callId: CallId };
@@ -53,6 +56,7 @@ export const DURABLE_EVENTS: ReadonlySet<SessionEventType> = new Set<SessionEven
   'input/accepted',
   'tool/started',
   'approval/resolved',
+  'approval/policy-changed',
   'turn/completed',
   'log/repaired',
   'plugin/event',

@@ -1,9 +1,10 @@
-import { HarnessError, type InputId, type InputSource, type SessionEvent, type SessionId, type SessionInfo, type TurnId, type Workspace } from '@unagent/contracts';
+import { HarnessError, type InputId, type InputSource, type SessionApprovalPolicy, type SessionEvent, type SessionId, type SessionInfo, type TurnId, type Workspace } from '@unagent/contracts';
 import { runEmit } from '../host/hooks.ts';
 import type { Scope } from '../host/scope.ts';
 import { newInputId } from '../ids.ts';
 import type { EventLog } from '../log/event-log.ts';
 import { ToolPipeline } from '../tools/pipeline.ts';
+import { latestPolicy, normalizePolicy } from '../tools/session-policy.ts';
 import { runTurn } from './turn.ts';
 
 export interface SessionConfig {
@@ -53,15 +54,18 @@ export class Session {
   private turnAbort: AbortController | undefined;
   private loop: Promise<void> = Promise.resolve();
   private failure: unknown = undefined;
+  private approvalPolicyValue: SessionApprovalPolicy | null;
 
   constructor(init: SessionInit) {
     this.init = init;
     this.id = init.id;
     this.cwd = init.cwd;
     this.log = init.log;
+    this.approvalPolicyValue = latestPolicy(init.log.events);
     this.pipeline = new ToolPipeline({
       scope: init.scope, log: init.log, sessionId: init.id, cwd: init.cwd, workspace: init.workspace,
       approvalTimeoutMs: init.config.approvalTimeoutMs, spillChars: init.config.spillChars, now: init.now ?? Date.now,
+      sessionPolicy: () => this.approvalPolicyValue,
     });
     init.log.subscribe((event) => {
       runEmit(init.scope, 'session/event', event, () => undefined);
@@ -86,8 +90,26 @@ export class Session {
       model: model?.displayName ?? model?.id ?? 'none',
       reasoning: model?.reasoning ?? null,
       approval: policy,
+      sessionApproval: this.approvalPolicyValue,
       contextLimit: this.init.config.maxContextTokens,
     };
+  }
+
+  /** The user's approval override for this session, or null when the profile policy applies unchanged. */
+  approvalPolicy(): SessionApprovalPolicy | null {
+    return this.approvalPolicyValue;
+  }
+
+  /**
+   * Logs and applies an approval override; it takes effect for the next tool
+   * call and survives resume. `null` resets it and forgets session-wide allows.
+   */
+  async setApprovalPolicy(policy: SessionApprovalPolicy | null, by: string): Promise<void> {
+    this.assertOpen();
+    const next = policy === null ? null : normalizePolicy(policy);
+    await this.log.append({ type: 'approval/policy-changed', policy: next, by });
+    this.approvalPolicyValue = next;
+    if (next === null) this.pipeline.resetSessionAllows();
   }
 
   subscribe(listener: (update: SessionUpdate) => void): () => void {

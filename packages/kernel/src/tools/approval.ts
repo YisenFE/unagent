@@ -1,4 +1,4 @@
-import type { ApprovalDecision, ApprovalScope, Approver, Risk, SessionId, ToolCall, ToolDefinition } from '@unagent/contracts';
+import type { ApprovalDecision, ApprovalScope, Approver, Risk, SessionApprovalPolicy, SessionId, ToolCall, ToolDefinition } from '@unagent/contracts';
 import type { EventLog } from '../log/event-log.ts';
 import { newRequestId } from '../ids.ts';
 
@@ -19,6 +19,8 @@ interface ApprovalInput {
   now: () => number;
   /** Risk after the tool/before-approval gates; never lower than the tool's own. */
   risk: Risk;
+  /** The user's override for this session, passed to the approver. */
+  session: SessionApprovalPolicy | null;
 }
 
 /**
@@ -63,6 +65,7 @@ const decide = async (
       annotations: input.tool.annotations,
       risk: request.risk,
       expiresAt: request.expiresAt,
+      ...(input.session === null ? {} : { session: input.session }),
     }, controller.signal)
     .then(
       (response): ApprovalOutcome => ({ decision: response.decision, scope: response.scope, by: response.by }),

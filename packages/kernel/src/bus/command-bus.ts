@@ -1,4 +1,6 @@
-import { HarnessError, type ApprovalScope, type CommandInfo, type CommandResult, type InputId, type RequestId, type SessionId } from '@unagent/contracts';
+import { HarnessError, type ApprovalScope, type CommandInfo, type CommandResult, type InputId, type RequestId, type SessionHandle, type SessionId } from '@unagent/contracts';
+import { appendPluginEvent } from '../host/plugin-events.ts';
+import type { PluginEventRegistry } from '../host/profile-check.ts';
 import type { Scope } from '../host/scope.ts';
 import type { SessionManager } from '../session/manager.ts';
 import type { Session } from '../session/session.ts';
@@ -18,10 +20,12 @@ export const localPrincipal = (id: string): Principal => ({ id, grants: new Set(
 export class CommandBus {
   private readonly sessions: SessionManager;
   private readonly profile: Scope;
+  private readonly events: PluginEventRegistry;
 
-  constructor(sessions: SessionManager, profile: Scope) {
+  constructor(sessions: SessionManager, profile: Scope, events: PluginEventRegistry) {
     this.sessions = sessions;
     this.profile = profile;
+    this.events = events;
   }
 
   create(principal: Principal, cwd: string): Promise<Session> {
@@ -64,9 +68,41 @@ export class CommandBus {
   /** Runs a slash command by name or alias; `name` is given without the leading slash. */
   async runCommand(principal: Principal, sessionId: SessionId, name: string, args: string): Promise<CommandResult> {
     this.require(principal, 'session.command');
-    const command = this.sessions.require(sessionId).scope.get('commands').get(name);
+    const session = this.sessions.require(sessionId);
+    const command = session.scope.get('commands').get(name);
     if (command === undefined) throw new HarnessError('command_not_found', `unknown command /${name}`);
-    return command.run({ sessionId, args: args.trim() });
+    const handle = this.sessionHandle(principal, session, command.owner ?? '');
+    try {
+      return await command.run({ sessionId, args: args.trim(), session: handle.handle });
+    } finally {
+      handle.revoke();
+    }
+  }
+
+  /** A handle valid only while one command runs; every change goes through the session and is logged. */
+  private sessionHandle(principal: Principal, session: Session, owner: string): { handle: SessionHandle; revoke: () => void } {
+    const end = new AbortController();
+    const live = (): void => {
+      if (end.signal.aborted) throw new HarnessError('handle_revoked', 'the command has returned; its session handle no longer works');
+    };
+    const methods: SessionHandle = {
+      sessionId: session.id,
+      signal: end.signal,
+      approvalPolicy: () => {
+        live();
+        return session.approvalPolicy();
+      },
+      setApprovalPolicy: async (policy) => {
+        live();
+        this.require(principal, 'session.approve');
+        await session.setApprovalPolicy(policy, principal.id);
+      },
+      appendEvent: async (name, payload) => {
+        live();
+        await appendPluginEvent(session.log, session.scope, this.events, owner, name, payload);
+      },
+    };
+    return { handle: Object.freeze(methods), revoke: () => end.abort() };
   }
 
   /** Turns running across all loaded sessions. */

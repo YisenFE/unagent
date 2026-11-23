@@ -1,3 +1,4 @@
+import type { SessionApprovalPolicy } from './approval.ts';
 import type { JsonValue, RequestId } from './ids.ts';
 import type { TokenUsage } from './model.ts';
 
@@ -53,5 +54,7 @@ export interface SessionInfo {
   reasoning: string | null;
   /** `null` when no approver is configured: every tool call is denied. */
   approval: { mode: string; allowTools: string[]; denyTools: string[] } | null;
+  /** The user's override for this session; optional so older daemons still parse. */
+  sessionApproval?: SessionApprovalPolicy | null;
   contextLimit: number;
 }

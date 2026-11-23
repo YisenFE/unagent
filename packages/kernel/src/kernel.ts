@@ -45,7 +45,7 @@ export const createKernel = async (options: KernelOptions): Promise<Kernel> => {
     root,
     profile,
     sessions,
-    bus: new CommandBus(sessions, profile),
+    bus: new CommandBus(sessions, profile, events),
     events,
     async dispose() {
       await sessions.closeAll();
