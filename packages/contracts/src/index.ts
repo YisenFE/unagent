@@ -6,6 +6,7 @@ export * from './ids.ts';
 export * from './loop.ts';
 export * from './messages.ts';
 export * from './model.ts';
+export * from './plugin-events.ts';
 export * from './plugin.ts';
 export * from './store.ts';
 export * from './tool.ts';

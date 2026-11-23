@@ -1,6 +1,6 @@
 import { definePlugin, type ContextProvider, type PluginEntry } from '@unagent/contracts';
 import { deriveMessages } from '@unagent/plugin-context-default';
-import { FakeModel, eventsOfType, say, testProfile } from '@unagent/testkit';
+import { FakeModel, say, testProfile } from '@unagent/testkit';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createKernel, type Kernel } from '../src/index.ts';
 
@@ -32,28 +32,20 @@ describe('context@1', () => {
     expect(model.requests[1]?.messages).toEqual([{ role: 'user', content: 'two' }]);
   });
 
-  it('fails the turn when no plugin provides context or it implements an unsupported version', async () => {
+  it('refuses a profile without a context provider or with an unsupported version', async () => {
     const { plugins } = testProfile({ model: new FakeModel() });
-    kernel = await createKernel({ plugins: withoutDefaultContext(plugins) });
-    const missing = await kernel.sessions.create({ cwd: '/w' });
-    await missing.submit('go', 'test');
-    await missing.whenIdle();
-    expect(eventsOfType(missing.log.events, 'turn/completed')[0]?.outcome).toMatchObject({ status: 'failed', error: expect.stringContaining('context-default') });
-    await kernel.dispose();
-
+    await expect(createKernel({ plugins: withoutDefaultContext(plugins) })).rejects.toThrow(/no plugin provides "context"; add context-default/);
     const old = { contract: 'context@0', project: () => [] } as unknown as ContextProvider;
-    kernel = await createKernel({ plugins: [...withoutDefaultContext(plugins), contextPlugin(old)] });
-    const wrong = await kernel.sessions.create({ cwd: '/w' });
-    await wrong.submit('go', 'test');
-    await wrong.whenIdle();
-    expect(eventsOfType(wrong.log.events, 'turn/completed')[0]?.outcome).toMatchObject({ status: 'failed', error: expect.stringContaining('context@1') });
+    await expect(createKernel({ plugins: [...withoutDefaultContext(plugins), contextPlugin(old)] })).rejects.toThrow(/must implement context@1/);
   });
 });
 
 describe('required capabilities', () => {
-  it('refuses to create a session when no plugin provides a workspace', async () => {
+  it('refuses a profile without a workspace, model or store', async () => {
     const { plugins } = testProfile({ model: new FakeModel() });
-    kernel = await createKernel({ plugins: plugins.filter((entry) => entry.plugin.name !== 'test-workspace') });
-    await expect(kernel.sessions.create({ cwd: '/w' })).rejects.toThrow(/no plugin provides "workspace"; add workspace-local to the profile/);
+    const without = (name: string) => plugins.filter((entry) => entry.plugin.name !== name);
+    await expect(createKernel({ plugins: without('test-workspace') })).rejects.toThrow(/no plugin provides "workspace"; add workspace-local/);
+    await expect(createKernel({ plugins: without('test-model') })).rejects.toThrow(/no plugin provides "model"/);
+    await expect(createKernel({ plugins: without('test-store') })).rejects.toThrow(/no plugin provides "store"/);
   });
 });

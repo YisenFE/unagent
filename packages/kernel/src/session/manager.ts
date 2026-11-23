@@ -1,5 +1,7 @@
 import { HarnessError, SESSION_FORMAT_VERSION, WORKSPACE_CONTRACTS, type SessionId } from '@unagent/contracts';
 import { requireContract } from '../host/contracts.ts';
+import { checkLoggedPluginEvents, runPluginRecovery } from '../host/plugin-events.ts';
+import type { PluginEventRegistry } from '../host/profile-check.ts';
 import type { Scope } from '../host/scope.ts';
 import { newSessionId } from '../ids.ts';
 import { EventLog } from '../log/event-log.ts';
@@ -16,11 +18,13 @@ export class SessionManager {
   private readonly profile: Scope;
   private readonly config: SessionConfig;
   private readonly now: () => number;
+  private readonly events: PluginEventRegistry;
   protected readonly live = new Map<SessionId, Session>();
 
-  constructor(profile: Scope, config: SessionConfig, now: () => number = Date.now) {
+  constructor(profile: Scope, config: SessionConfig, events: PluginEventRegistry, now: () => number = Date.now) {
     this.profile = profile;
     this.config = config;
+    this.events = events;
     this.now = now;
   }
 
@@ -57,9 +61,11 @@ export class SessionManager {
     const stored = upgradeLog(await handle.load());
     const created = stored.events.find((event) => event.type === 'session/created');
     if (created?.type !== 'session/created') throw new HarnessError('log_corrupt', `session ${id} has no session/created event`);
+    checkLoggedPluginEvents(id, stored.events, this.events);
     const log = new EventLog(id, handle, stored.events, this.now);
     const session = await this.start(id, log, created.cwd);
     const recovery = await recoverLog(log, stored.droppedBytes);
+    await runPluginRecovery(log, session.scope, this.events, id);
     if (recovery.requeued.length > 0) session.enqueue(recovery.requeued);
     return { session, recovery };
   }

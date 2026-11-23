@@ -12,5 +12,7 @@ export type ContextContract = (typeof CONTEXT_CONTRACTS)[number];
  */
 export interface ContextProvider {
   readonly contract: ContextContract;
+  /** Model-visible plugin events this provider puts into history; a profile with others it does not list is rejected. */
+  readonly projects?: readonly string[];
   project(events: readonly SessionEvent[]): ChatMessage[];
 }

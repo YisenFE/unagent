@@ -6,6 +6,7 @@ import type { Risk, SessionEvent } from './events.ts';
 import type { CallId, Disposer, JsonValue, SessionId } from './ids.ts';
 import type { ToolResult } from './messages.ts';
 import type { ModelProvider } from './model.ts';
+import type { PluginEventSpec, PluginRecoveryHook } from './plugin-events.ts';
 import type { SessionStore } from './store.ts';
 import type { ExecContext, SchemaValidator, ToolAnnotations, ToolDefinition, WorkspaceProvider } from './tool.ts';
 
@@ -117,6 +118,10 @@ export interface PluginDefinition<C = unknown> {
   inject?: ServiceKey[];
   /** Services this plugin provides; duplicates within one scope are rejected at load time. */
   provides?: ServiceKey[];
+  /** Session events this plugin defines; checked when the profile loads. */
+  events?: PluginEventSpec[];
+  /** Closes in-progress state of this plugin's events after a crash. */
+  recover?: PluginRecoveryHook;
   /** Validates raw config and fills defaults explicitly; throws HarnessError(config_invalid) when invalid. */
   resolveConfig(raw: unknown): C;
   apply(ctx: PluginContext, config: C): void | Promise<void>;

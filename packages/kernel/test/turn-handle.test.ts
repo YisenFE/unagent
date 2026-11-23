@@ -101,11 +101,9 @@ describe('TurnHandle', () => {
     expect(session.log.lastSeq).toBe(before);
   });
 
-  it('fails the turn when the loop does not implement a supported contract or returns an unknown outcome', async () => {
-    const wrongContract = await start(new FakeModel(), loopPlugin(async () => ({ status: 'completed' }), 'agent-loop@0'));
-    await wrongContract.whenIdle();
-    expect(eventsOfType(wrongContract.log.events, 'turn/completed')[0]?.outcome).toMatchObject({ status: 'failed', error: expect.stringContaining('agent-loop@1') });
-    await kernel?.dispose();
+  it('refuses a loop with an unsupported contract at load time, and fails a turn whose loop returns an unknown outcome', async () => {
+    const { plugins } = testProfile({ model: new FakeModel(), loop: loopPlugin(async () => ({ status: 'completed' }), 'agent-loop@0') });
+    await expect(createKernel({ plugins })).rejects.toThrow(/must implement agent-loop@1/);
     const garbage = await start(new FakeModel(), loopPlugin(async () => ({ status: 'done' }) as never));
     await garbage.whenIdle();
     expect(eventsOfType(garbage.log.events, 'turn/completed')[0]?.outcome).toMatchObject({ status: 'failed', error: 'agent loop returned an unknown turn outcome' });

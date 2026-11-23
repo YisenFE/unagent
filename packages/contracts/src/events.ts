@@ -28,6 +28,8 @@ export interface SessionEventMap {
   'tool/late-result': { callId: CallId };
   'turn/completed': { turnId: TurnId; outcome: TurnOutcome };
   'log/repaired': { droppedBytes: number };
+  /** An event a plugin defined (see plugin-events.ts); `name` is `<plugin>/<event>`. */
+  'plugin/event': { plugin: string; name: string; payload: JsonValue; modelVisible: boolean; ignorable: boolean };
 }
 
 export type SessionEventType = keyof SessionEventMap;
@@ -53,6 +55,7 @@ export const DURABLE_EVENTS: ReadonlySet<SessionEventType> = new Set<SessionEven
   'approval/resolved',
   'turn/completed',
   'log/repaired',
+  'plugin/event',
 ]);
 
 /** Narrowed event for a given type, assignable back to SessionEvent. */

@@ -19,3 +19,5 @@ export { INTERRUPT_GRACE_MS, assertAgentLoop } from './session/turn.ts';
 export { TurnController, type TurnEnding } from './session/turn-handle.ts';
 export { requireContract } from './host/contracts.ts';
 export { requireContext } from './session/context.ts';
+export { appendPluginEvent, checkLoggedPluginEvents, runPluginRecovery } from './host/plugin-events.ts';
+export { checkProfile, type PluginEventRegistry, type RegisteredEvent } from './host/profile-check.ts';

@@ -2,6 +2,7 @@ import type { PluginEntry } from '@unagent/contracts';
 import { CommandBus } from './bus/command-bus.ts';
 import { createCommandRegistry } from './commands/registry.ts';
 import { loadPlugins } from './host/plugin-host.ts';
+import { checkProfile, type PluginEventRegistry } from './host/profile-check.ts';
 import { Scope } from './host/scope.ts';
 import { SessionManager } from './session/manager.ts';
 import { DEFAULT_SESSION_CONFIG, type SessionConfig } from './session/session.ts';
@@ -18,6 +19,7 @@ export interface Kernel {
   profile: Scope;
   sessions: SessionManager;
   bus: CommandBus;
+  events: PluginEventRegistry;
   dispose(): Promise<void>;
 }
 
@@ -30,18 +32,21 @@ export const createKernel = async (options: KernelOptions): Promise<Kernel> => {
   root.defer(root.provide('tools', createToolRegistry()));
   root.defer(root.provide('commands', createCommandRegistry()));
   const profile = root.fork('profile');
+  let events: PluginEventRegistry;
   try {
     await loadPlugins(profile, options.plugins);
+    events = checkProfile(profile, options.plugins);
   } catch (error) {
     await root.dispose();
     throw error;
   }
-  const sessions = new SessionManager(profile, { ...DEFAULT_SESSION_CONFIG, ...options.session }, options.now);
+  const sessions = new SessionManager(profile, { ...DEFAULT_SESSION_CONFIG, ...options.session }, events, options.now);
   return {
     root,
     profile,
     sessions,
     bus: new CommandBus(sessions, profile),
+    events,
     async dispose() {
       await sessions.closeAll();
       await root.dispose();
