@@ -16,6 +16,7 @@
     "@unagent/plugin-approval-auto": "workspace:*",
     "@unagent/plugin-approval-client": "workspace:*",
     "@unagent/plugin-commands-core": "workspace:*",
+    "@unagent/plugin-context-default": "workspace:*",
     "@unagent/plugin-loop-default": "workspace:*",
     "@unagent/plugin-model-openai-compat": "workspace:*",
     "@unagent/plugin-store-jsonl": "workspace:*",

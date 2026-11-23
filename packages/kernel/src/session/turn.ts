@@ -1,4 +1,5 @@
 import { AGENT_LOOP_CONTRACTS, HarnessError, type AgentLoop, type InputId, type TurnId, type TurnOutcome } from '@unagent/contracts';
+import { requireContract } from '../host/contracts.ts';
 import type { Scope } from '../host/scope.ts';
 import { newTurnId } from '../ids.ts';
 import type { EventLog } from '../log/event-log.ts';
@@ -22,16 +23,8 @@ export interface TurnEnv {
 const INTERRUPTED: TurnOutcome = { status: 'interrupted', reason: 'user' };
 
 /** Throws when the agent loop does not implement a contract version this kernel accepts. */
-export const assertAgentLoop = (loop: unknown): AgentLoop => {
-  const candidate = loop as Partial<AgentLoop> | undefined;
-  if (candidate === undefined) {
-    throw new HarnessError('plugin_missing_dependency', 'no plugin provides "agentLoop"; add loop-default to the profile');
-  }
-  if (!(AGENT_LOOP_CONTRACTS as readonly unknown[]).includes(candidate.contract) || typeof candidate.runTurn !== 'function') {
-    throw new HarnessError('contract_violation', `"agentLoop" must implement ${AGENT_LOOP_CONTRACTS.join(' or ')} with a runTurn method`);
-  }
-  return candidate as AgentLoop;
-};
+export const assertAgentLoop = (loop: AgentLoop | undefined): AgentLoop =>
+  requireContract('agentLoop', loop, AGENT_LOOP_CONTRACTS, ['runTurn'], 'add loop-default to the profile');
 
 /** A loop may return anything at runtime; only the documented outcomes reach the log. */
 const checkOutcome = (outcome: unknown): TurnOutcome => {

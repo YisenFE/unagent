@@ -1,4 +1,5 @@
 import { mkdtemp, writeFile } from 'node:fs/promises';
+import { contextDefault } from '@unagent/plugin-context-default';
 import { loopDefault } from '@unagent/plugin-loop-default';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -46,6 +47,7 @@ describe('acceptance: extension (script 4)', () => {
     kernel = await createKernel({
       plugins: [
         { plugin: loopDefault },
+      { plugin: contextDefault },
       servicePlugin('model', model),
         servicePlugin('store', new MemorySessionStore()),
         servicePlugin('approver', { request: allowAll }),

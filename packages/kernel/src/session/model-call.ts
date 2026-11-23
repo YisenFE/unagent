@@ -10,7 +10,7 @@ import {
 } from '@unagent/contracts';
 import type { Scope } from '../host/scope.ts';
 import { newCallId } from '../ids.ts';
-import { deriveMessages } from './derive.ts';
+import { requireContext } from './context.ts';
 
 export interface ModelCallEnv {
   scope: Scope;
@@ -49,7 +49,7 @@ const buildRequest = async (env: ModelCallEnv): Promise<ModelRequest> => {
   const prompt = env.scope.tryGet('prompt');
   return {
     system: prompt === undefined ? '' : await prompt.build(env.cwd),
-    messages: deriveMessages(env.events()),
+    messages: requireContext(env.scope).project(env.events()),
     tools: env.scope.get('tools').list().map(({ name, description, input }) => ({ name, description, input })),
   };
 };

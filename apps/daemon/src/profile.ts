@@ -5,6 +5,7 @@ import { HarnessError, type PluginDefinition, type PluginEntry } from '@unagent/
 import { approvalAuto } from '@unagent/plugin-approval-auto';
 import { approvalClient } from '@unagent/plugin-approval-client';
 import { commandsCore } from '@unagent/plugin-commands-core';
+import { contextDefault } from '@unagent/plugin-context-default';
 import { loopDefault } from '@unagent/plugin-loop-default';
 import { modelOpenAiCompat } from '@unagent/plugin-model-openai-compat';
 import { storeJsonl } from '@unagent/plugin-store-jsonl';
@@ -18,6 +19,7 @@ export const BUILTIN_PLUGINS: Record<string, PluginDefinition<unknown>> = {
   'approval-auto': approvalAuto,
   'approval-client': approvalClient,
   'commands-core': commandsCore,
+  'context-default': contextDefault,
   'loop-default': loopDefault,
   'model-openai-compat': modelOpenAiCompat,
   'store-jsonl': storeJsonl,
@@ -47,6 +49,7 @@ export const defaultProfile = (dataDir: string, settings: Settings): PluginEntry
   { plugin: toolsShell },
   { plugin: commandsCore },
   { plugin: loopDefault },
+  { plugin: contextDefault },
 ];
 
 const isPluginDefinition = (value: unknown): value is PluginDefinition<unknown> =>

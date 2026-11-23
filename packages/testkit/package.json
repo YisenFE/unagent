@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@unagent/contracts": "workspace:*",
+    "@unagent/plugin-context-default": "workspace:*",
     "@unagent/plugin-loop-default": "workspace:*"
   }
 }

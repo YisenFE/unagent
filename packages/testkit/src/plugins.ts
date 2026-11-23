@@ -8,6 +8,7 @@ import {
   type ToolDefinition,
   type Workspace,
 } from '@unagent/contracts';
+import { contextDefault } from '@unagent/plugin-context-default';
 import { loopDefault } from '@unagent/plugin-loop-default';
 import { MemorySessionStore } from './memory-store.ts';
 
@@ -65,6 +66,7 @@ export const testProfile = (options: TestProfileOptions): { plugins: PluginEntry
     servicePlugin('workspace', options.workspace ?? nullWorkspace),
     toolsPlugin(options.tools ?? []),
     options.loop ?? { plugin: loopDefault },
+    { plugin: contextDefault },
   ];
   const approver = options.approver === undefined ? allowAll : options.approver;
   if (approver !== null) plugins.push(servicePlugin('approver', { request: approver }));

@@ -32,6 +32,9 @@ importers:
       '@unagent/plugin-commands-core':
         specifier: workspace:*
         version: link:plugins/commands-core
+      '@unagent/plugin-context-default':
+        specifier: workspace:*
+        version: link:plugins/context-default
       '@unagent/plugin-loop-default':
         specifier: workspace:*
         version: link:plugins/loop-default
@@ -86,6 +89,9 @@ importers:
       '@unagent/plugin-commands-core':
         specifier: workspace:*
         version: link:../../plugins/commands-core
+      '@unagent/plugin-context-default':
+        specifier: workspace:*
+        version: link:../../plugins/context-default
       '@unagent/plugin-loop-default':
         specifier: workspace:*
         version: link:../../plugins/loop-default
@@ -148,6 +154,9 @@ importers:
         specifier: workspace:*
         version: link:../contracts
     devDependencies:
+      '@unagent/plugin-context-default':
+        specifier: workspace:*
+        version: link:../../plugins/context-default
       '@unagent/testkit':
         specifier: workspace:*
         version: link:../testkit
@@ -163,6 +172,9 @@ importers:
       '@unagent/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@unagent/plugin-context-default':
+        specifier: workspace:*
+        version: link:../../plugins/context-default
       '@unagent/plugin-loop-default':
         specifier: workspace:*
         version: link:../../plugins/loop-default
@@ -191,6 +203,12 @@ importers:
       '@unagent/testkit':
         specifier: workspace:*
         version: link:../../packages/testkit
+
+  plugins/context-default:
+    dependencies:
+      '@unagent/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
 
   plugins/loop-default:
     dependencies:

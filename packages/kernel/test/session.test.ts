@@ -1,7 +1,8 @@
 import { FakeModel, blockingTool, callTool, echoTool, eventTypes, eventsOfType, fail, hang, say, testProfile } from '@unagent/testkit';
 import type { MemorySessionStore, TestProfileOptions } from '@unagent/testkit';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createKernel, deriveMessages, type Kernel } from '../src/index.ts';
+import { deriveMessages } from '@unagent/plugin-context-default';
+import { createKernel, type Kernel } from '../src/index.ts';
 
 let kernel: Kernel | undefined;
 afterEach(async () => {

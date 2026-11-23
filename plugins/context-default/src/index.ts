@@ -1,4 +1,4 @@
-import type { ChatMessage, InputId, SessionEvent, ToolResult } from '@unagent/contracts';
+import { definePlugin, type ChatMessage, type ContextProvider, type InputId, type SessionEvent, type ToolResult } from '@unagent/contracts';
 
 export const renderToolResult = (result: ToolResult): string => {
   if (result.status === 'error') return `[error:${result.code}] ${result.message}`;
@@ -7,7 +7,7 @@ export const renderToolResult = (result: ToolResult): string => {
   return `${body}\n[output truncated: ${result.truncated.totalChars} chars total, stored as ${result.truncated.locator}]`;
 };
 
-/** Model history projected from the log; the only way a request is built. */
+/** Full history: every user input, assistant message (with reasoning) and tool result, in log order. No compaction. */
 export const deriveMessages = (events: readonly SessionEvent[]): ChatMessage[] => {
   const inputs = new Map<InputId, string>();
   const messages: ChatMessage[] = [];
@@ -37,3 +37,14 @@ export const deriveMessages = (events: readonly SessionEvent[]): ChatMessage[] =
   }
   return messages;
 };
+
+export const defaultContext: ContextProvider = { contract: 'context@1', project: deriveMessages };
+
+export const contextDefault = definePlugin<undefined>({
+  name: 'context-default',
+  provides: ['context'],
+  resolveConfig: () => undefined,
+  apply(ctx) {
+    ctx.provide('context', defaultContext);
+  },
+});

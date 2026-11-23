@@ -11,7 +11,7 @@ import {
 import type { Scope } from '../host/scope.ts';
 import type { EventLog } from '../log/event-log.ts';
 import type { ToolPipeline } from '../tools/pipeline.ts';
-import { deriveMessages } from './derive.ts';
+import { requireContext } from './context.ts';
 import { runModelStep, type ModelCallEnv } from './model-call.ts';
 import { findOpenCalls } from './open-calls.ts';
 
@@ -100,7 +100,7 @@ export class TurnController {
 
   private async history() {
     this.assertLive();
-    return deriveMessages(this.env.log.events);
+    return requireContext(this.env.scope).project(this.env.log.events);
   }
 
   private async callModel(): Promise<ModelCallResult> {

@@ -10,6 +10,7 @@
     "@unagent/contracts": "workspace:*"
   },
   "devDependencies": {
+    "@unagent/plugin-context-default": "workspace:*",
     "@unagent/testkit": "workspace:*"
   }
 }

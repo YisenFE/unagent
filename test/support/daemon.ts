@@ -1,4 +1,5 @@
 import { mkdtemp } from 'node:fs/promises';
+import { contextDefault } from '@unagent/plugin-context-default';
 import { loopDefault } from '@unagent/plugin-loop-default';
 import { createConnection, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -35,6 +36,7 @@ export const startTestDaemon = async (options: { model: FakeModel; tools?: ToolD
   const kernel = await createKernel({
     plugins: [
       { plugin: loopDefault },
+      { plugin: contextDefault },
       servicePlugin('model', options.model),
       servicePlugin('store', store),
       servicePlugin('validator', acceptAllValidator),

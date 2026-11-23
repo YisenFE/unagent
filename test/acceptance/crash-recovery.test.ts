@@ -1,10 +1,11 @@
 import { spawn } from 'node:child_process';
+import { contextDefault, deriveMessages } from '@unagent/plugin-context-default';
 import { loopDefault } from '@unagent/plugin-loop-default';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { asSessionId, type SessionEvent, type SessionId } from '@unagent/contracts';
-import { createKernel, deriveMessages, projectSnapshot, type Kernel } from '@unagent/kernel';
+import { createKernel, projectSnapshot, type Kernel } from '@unagent/kernel';
 import { storeJsonl } from '@unagent/plugin-store-jsonl';
 import { FakeModel, acceptAllValidator, allowAll, echoTool, eventTypes, eventsOfType, say, servicePlugin, toolsPlugin } from '@unagent/testkit';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -41,6 +42,7 @@ const restart = async (dir: string, model: FakeModel): Promise<Kernel> => {
     plugins: [
       { plugin: storeJsonl, config: { dir } },
       { plugin: loopDefault },
+      { plugin: contextDefault },
       servicePlugin('model', model),
       servicePlugin('validator', acceptAllValidator),
       servicePlugin('approver', { request: allowAll }),
