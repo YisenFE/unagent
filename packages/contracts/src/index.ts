@@ -3,6 +3,7 @@ export * from './commands.ts';
 export * from './errors.ts';
 export * from './events.ts';
 export * from './ids.ts';
+export * from './loop.ts';
 export * from './messages.ts';
 export * from './model.ts';
 export * from './plugin.ts';

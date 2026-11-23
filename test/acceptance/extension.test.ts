@@ -1,4 +1,5 @@
 import { mkdtemp, writeFile } from 'node:fs/promises';
+import { loopDefault } from '@unagent/plugin-loop-default';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadProfileFile } from '@unagent/daemon';
@@ -44,7 +45,8 @@ describe('acceptance: extension (script 4)', () => {
     const model = new FakeModel([callTool('word_count', { path: 'notes.txt' }, 'c1'), say('4 words')]);
     kernel = await createKernel({
       plugins: [
-        servicePlugin('model', model),
+        { plugin: loopDefault },
+      servicePlugin('model', model),
         servicePlugin('store', new MemorySessionStore()),
         servicePlugin('approver', { request: allowAll }),
         ...(await loadProfileFile(join(dir, 'profile.json'))),

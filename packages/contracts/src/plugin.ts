@@ -1,5 +1,6 @@
 import type { ApprovalInbox, Approver } from './approval.ts';
 import type { CommandRegistry } from './commands.ts';
+import type { AgentLoop } from './loop.ts';
 import type { SessionEvent } from './events.ts';
 import type { Disposer, JsonValue } from './ids.ts';
 import type { ToolResult } from './messages.ts';
@@ -19,6 +20,7 @@ export interface PromptBuilder {
 
 /** Service keys. Plugins may add keys through declaration merging. */
 export interface Services {
+  agentLoop: AgentLoop;
   model: ModelProvider;
   store: SessionStore;
   approver: Approver;

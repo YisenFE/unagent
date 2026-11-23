@@ -11,7 +11,11 @@ export type HarnessErrorCode =
   | 'workspace_escape'
   | 'unauthorized'
   | 'approval_not_pending'
-  | 'command_not_found';
+  | 'command_not_found'
+  /** A plugin used a kernel handle against its contract, e.g. ran a tool call twice. */
+  | 'contract_violation'
+  /** A handle was used after its turn or command ended. */
+  | 'handle_revoked';
 
 /** Expected, coded failure that callers may branch on. */
 export class HarnessError extends Error {

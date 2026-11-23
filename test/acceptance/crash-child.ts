@@ -5,6 +5,7 @@
  *   node crash-child.ts <dir> <A|B|C|D>
  */
 import { createKernel } from '@unagent/kernel';
+import { loopDefault } from '@unagent/plugin-loop-default';
 import { storeJsonl } from '@unagent/plugin-store-jsonl';
 import { FakeModel, allowAll, blockingTool, callTool, echoTool, hang, say, servicePlugin, toolsPlugin, acceptAllValidator } from '@unagent/testkit';
 
@@ -27,7 +28,8 @@ const neverAnswer = { request: () => new Promise<never>(() => undefined) };
 const kernel = await createKernel({
   plugins: [
     { plugin: storeJsonl, config: { dir } },
-    servicePlugin('model', model),
+    { plugin: loopDefault },
+      servicePlugin('model', model),
     servicePlugin('validator', acceptAllValidator),
     servicePlugin('approver', point === 'B' ? neverAnswer : { request: allowAll }),
     toolsPlugin([echoTool, block]),

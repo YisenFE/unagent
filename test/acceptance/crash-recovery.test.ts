@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { loopDefault } from '@unagent/plugin-loop-default';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -39,6 +40,7 @@ const restart = async (dir: string, model: FakeModel): Promise<Kernel> => {
   const kernel = await createKernel({
     plugins: [
       { plugin: storeJsonl, config: { dir } },
+      { plugin: loopDefault },
       servicePlugin('model', model),
       servicePlugin('validator', acceptAllValidator),
       servicePlugin('approver', { request: allowAll }),

@@ -19,7 +19,7 @@ const error = (code: Extract<ToolResult, { status: 'error' }>['code'], message: 
 const NOT_EXECUTED = error('interrupted', 'turn interrupted; the call was not executed');
 const MAYBE_PARTIAL = error('interrupted', 'turn interrupted; the call may have partially executed');
 
-/** validate -> approve -> execute -> log. Every call ends with exactly one tool/result. */
+/** requested -> validate -> approve -> started -> execute. The turn handle writes the one tool/result per call. */
 export class ToolPipeline {
   private readonly options: PipelineOptions;
   private readonly allowedForSession = new Set<string>();
@@ -28,14 +28,16 @@ export class ToolPipeline {
     this.options = options;
   }
 
-  async run(call: ToolCall, turnId: TurnId, signal: AbortSignal): Promise<void> {
-    const { log } = this.options;
-    await log.append({ type: 'tool/requested', turnId, callId: call.id, name: call.name, args: call.args });
-    const result = await this.decide(call, turnId, signal);
-    await log.append({ type: 'tool/result', callId: call.id, result });
+  /** Logs tool/requested. Called for every call of a model message, in issue order, before any call runs. */
+  async request(call: ToolCall, turnId: TurnId): Promise<void> {
+    await this.options.log.append({ type: 'tool/requested', turnId, callId: call.id, name: call.name, args: call.args });
   }
 
-  private async decide(call: ToolCall, turnId: TurnId, signal: AbortSignal): Promise<ToolResult> {
+  /**
+   * Runs the fixed stages after tool/requested and returns the result. The
+   * caller logs tool/result, so results of parallel calls keep issue order.
+   */
+  async decide(call: ToolCall, turnId: TurnId, signal: AbortSignal): Promise<ToolResult> {
     if (signal.aborted) return NOT_EXECUTED;
     const { scope } = this.options;
     const tool = scope.get('tools').get(call.name);

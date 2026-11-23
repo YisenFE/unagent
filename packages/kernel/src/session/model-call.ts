@@ -1,0 +1,121 @@
+import {
+  asCallId,
+  type AssistantMessage,
+  type ModelRequest,
+  type SessionEvent,
+  type SessionEventDraft,
+  type TokenUsage,
+  type ToolCall,
+  type TurnId,
+} from '@unagent/contracts';
+import type { Scope } from '../host/scope.ts';
+import { newCallId } from '../ids.ts';
+import { deriveMessages } from './derive.ts';
+
+export interface ModelCallEnv {
+  scope: Scope;
+  cwd: string;
+  maxContextTokens: number;
+  turnId: TurnId;
+  events: () => readonly SessionEvent[];
+  append: (draft: SessionEventDraft) => Promise<unknown>;
+  onDelta: (turnId: TurnId, text: string) => void;
+  onReasoning: (turnId: TurnId, text: string) => void;
+}
+
+export type StepOutcome =
+  | { kind: 'message'; message: AssistantMessage }
+  | { kind: 'interrupted' }
+  | { kind: 'failed'; error: string };
+
+/** Copies only the usage fields, so provider-specific extras never reach the log. */
+const toUsage = (event: TokenUsage): TokenUsage => ({
+  input: event.input,
+  output: event.output,
+  ...(event.cached === undefined ? {} : { cached: event.cached }),
+  ...(event.reasoning === undefined ? {} : { reasoning: event.reasoning }),
+});
+
+/** Rough size check (4 chars per token); the guard only needs the order of magnitude. */
+const estimateTokens = (request: ModelRequest): number => Math.ceil(JSON.stringify(request).length / 4);
+
+const withReasoning = (message: Omit<AssistantMessage, 'reasoning'>, reasoning: string): AssistantMessage =>
+  reasoning === '' ? message : { ...message, reasoning };
+
+const errorText = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause));
+
+/** Model-visible input comes only from the log ("model-visible means logged"), the prompt and the registered tools. */
+const buildRequest = async (env: ModelCallEnv): Promise<ModelRequest> => {
+  const prompt = env.scope.tryGet('prompt');
+  return {
+    system: prompt === undefined ? '' : await prompt.build(env.cwd),
+    messages: deriveMessages(env.events()),
+    tools: env.scope.get('tools').list().map(({ name, description, input }) => ({ name, description, input })),
+  };
+};
+
+type Streamed =
+  | { kind: 'done'; text: string; reasoning: string; toolCalls: ToolCall[] }
+  | { kind: 'interrupted'; text: string; reasoning: string }
+  | { kind: 'failed'; error: string; text: string };
+
+const stream = async (env: ModelCallEnv, request: ModelRequest, step: number, signal: AbortSignal): Promise<Streamed> => {
+  let text = '';
+  let reasoning = '';
+  const toolCalls: ToolCall[] = [];
+  let usage: TokenUsage | undefined;
+  try {
+    for await (const event of env.scope.get('model').stream(request, signal)) {
+      if (signal.aborted) break;
+      if (event.type === 'usage') usage = toUsage(event);
+      else if (event.type === 'reasoning.delta') {
+        reasoning += event.text;
+        env.onReasoning(env.turnId, event.text);
+      } else if (event.type === 'text.delta') {
+        text += event.text;
+        env.onDelta(env.turnId, event.text);
+      } else if (event.type === 'tool.call') {
+        toolCalls.push({ id: event.id === '' ? newCallId() : asCallId(event.id), name: event.name, args: event.args });
+      }
+    }
+  } catch (cause) {
+    if (signal.aborted) return { kind: 'interrupted', text, reasoning };
+    return { kind: 'failed', error: errorText(cause), text };
+  } finally {
+    // Tokens are billed even when the step is interrupted or fails, so record what the provider reported.
+    if (usage !== undefined) await env.append({ type: 'model/usage', turnId: env.turnId, step, usage });
+  }
+  if (signal.aborted) return { kind: 'interrupted', text, reasoning };
+  return { kind: 'done', text, reasoning, toolCalls };
+};
+
+/**
+ * Sends one model request and logs what the step produced: usage, then the
+ * message, the partial message of an interrupted stream, or the failed attempt.
+ */
+export const runModelStep = async (env: ModelCallEnv, step: number, signal: AbortSignal): Promise<StepOutcome> => {
+  const { turnId } = env;
+  const request = await buildRequest(env);
+  const estimate = estimateTokens(request);
+  if (estimate > env.maxContextTokens) {
+    const error = `request is about ${estimate} tokens, above the ${env.maxContextTokens} token limit`;
+    await env.append({ type: 'model/attempt', turnId, step, error, partialText: '' });
+    return { kind: 'failed', error };
+  }
+  const result = await stream(env, request, step, signal);
+  if (result.kind === 'interrupted') {
+    // Text the user already saw stays model-visible; incomplete tool calls are dropped.
+    if (result.text !== '' || result.reasoning !== '') {
+      const message = withReasoning({ text: result.text, toolCalls: [] }, result.reasoning);
+      await env.append({ type: 'model/message', turnId, step, message, partial: true });
+    }
+    return { kind: 'interrupted' };
+  }
+  if (result.kind === 'failed') {
+    await env.append({ type: 'model/attempt', turnId, step, error: result.error, partialText: result.text });
+    return { kind: 'failed', error: result.error };
+  }
+  const message = withReasoning({ text: result.text, toolCalls: result.toolCalls }, result.reasoning);
+  await env.append({ type: 'model/message', turnId, step, message, partial: false });
+  return { kind: 'message', message };
+};

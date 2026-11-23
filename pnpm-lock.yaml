@@ -32,6 +32,9 @@ importers:
       '@unagent/plugin-commands-core':
         specifier: workspace:*
         version: link:plugins/commands-core
+      '@unagent/plugin-loop-default':
+        specifier: workspace:*
+        version: link:plugins/loop-default
       '@unagent/plugin-model-openai-compat':
         specifier: workspace:*
         version: link:plugins/model-openai-compat
@@ -83,6 +86,9 @@ importers:
       '@unagent/plugin-commands-core':
         specifier: workspace:*
         version: link:../../plugins/commands-core
+      '@unagent/plugin-loop-default':
+        specifier: workspace:*
+        version: link:../../plugins/loop-default
       '@unagent/plugin-model-openai-compat':
         specifier: workspace:*
         version: link:../../plugins/model-openai-compat
@@ -157,6 +163,9 @@ importers:
       '@unagent/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@unagent/plugin-loop-default':
+        specifier: workspace:*
+        version: link:../../plugins/loop-default
 
   plugins/approval-auto:
     dependencies:
@@ -182,6 +191,12 @@ importers:
       '@unagent/testkit':
         specifier: workspace:*
         version: link:../../packages/testkit
+
+  plugins/loop-default:
+    dependencies:
+      '@unagent/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
 
   plugins/model-openai-compat:
     dependencies:

@@ -7,7 +7,6 @@ import { ToolPipeline } from '../tools/pipeline.ts';
 import { runTurn } from './turn.ts';
 
 export interface SessionConfig {
-  maxSteps: number;
   approvalTimeoutMs: number;
   spillChars: number;
   /** Requests estimated above this size fail the turn instead of being sent (no compaction before S6). */
@@ -15,7 +14,6 @@ export interface SessionConfig {
 }
 
 export const DEFAULT_SESSION_CONFIG: SessionConfig = {
-  maxSteps: 50,
   approvalTimeoutMs: 5 * 60_000,
   spillChars: 30_000,
   maxContextTokens: 200_000,
@@ -147,7 +145,7 @@ export class Session {
       const inputIds = this.inbox.splice(0);
       this.turnAbort = new AbortController();
       await runTurn({
-        scope: this.init.scope, log: this.log, pipeline: this.pipeline, cwd: this.cwd, maxSteps: this.init.config.maxSteps,
+        scope: this.init.scope, log: this.log, pipeline: this.pipeline, cwd: this.cwd,
         maxContextTokens: this.init.config.maxContextTokens,
         signal: this.turnAbort.signal, onDelta: (turnId, text) => this.publish({ kind: 'delta', turnId, text }),
         onReasoning: (turnId, text) => this.publish({ kind: 'reasoning', turnId, text }),

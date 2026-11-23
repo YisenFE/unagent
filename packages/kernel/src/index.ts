@@ -19,3 +19,5 @@ export { ALL_GRANTS, CommandBus, localPrincipal, type Grant, type Principal } fr
 export { recoverLog, type RecoveryResult } from './session/recovery.ts';
 export { projectSnapshot } from './session/snapshot.ts';
 export { createCommandRegistry } from './commands/registry.ts';
+export { INTERRUPT_GRACE_MS, assertAgentLoop } from './session/turn.ts';
+export { TurnController, type TurnEnding } from './session/turn-handle.ts';

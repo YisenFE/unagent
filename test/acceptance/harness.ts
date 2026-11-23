@@ -1,4 +1,5 @@
 import { mkdtemp, writeFile } from 'node:fs/promises';
+import { loopDefault } from '@unagent/plugin-loop-default';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { PluginEntry } from '@unagent/contracts';
@@ -25,6 +26,7 @@ export const createRealKernel = async (model: FakeModel, approver: ApprovalScrip
   const store = new MemorySessionStore();
   const kernel = await createKernel({
     plugins: [
+      { plugin: loopDefault },
       servicePlugin('model', model),
       servicePlugin('store', store),
       servicePlugin('approver', { request: approver }),

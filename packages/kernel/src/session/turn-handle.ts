@@ -1,0 +1,178 @@
+import {
+  HarnessError,
+  type CallId,
+  type ModelCallResult,
+  type SessionEventDraft,
+  type ToolCall,
+  type ToolResult,
+  type TurnHandle,
+  type TurnId,
+} from '@unagent/contracts';
+import type { Scope } from '../host/scope.ts';
+import type { EventLog } from '../log/event-log.ts';
+import type { ToolPipeline } from '../tools/pipeline.ts';
+import { deriveMessages } from './derive.ts';
+import { runModelStep, type ModelCallEnv } from './model-call.ts';
+import { findOpenCalls } from './open-calls.ts';
+
+export interface TurnControllerEnv {
+  scope: Scope;
+  log: EventLog;
+  pipeline: ToolPipeline;
+  cwd: string;
+  maxContextTokens: number;
+  turnId: TurnId;
+  /** The user's interrupt for this turn. */
+  signal: AbortSignal;
+  onDelta: (turnId: TurnId, text: string) => void;
+  onReasoning: (turnId: TurnId, text: string) => void;
+}
+
+/** How the turn ended, used in the result of calls the kernel closes. */
+export type TurnEnding = 'ended' | 'failed' | 'interrupted';
+
+const WORDING: Record<TurnEnding, string> = { ended: 'turn ended', failed: 'turn failed', interrupted: 'turn interrupted' };
+
+const violation = (message: string): HarnessError => new HarnessError('contract_violation', message);
+
+interface Waiter {
+  resolve: (result: ToolResult) => void;
+  reject: (error: unknown) => void;
+}
+
+/**
+ * Owns the TurnHandle of one turn and keeps the kernel invariants while a
+ * plugin drives it: every log write goes through here, tool results are
+ * written in the order the model issued the calls, and after `finish` the
+ * handle rejects every call.
+ */
+export class TurnController {
+  readonly handle: TurnHandle;
+  private readonly env: TurnControllerEnv;
+  private readonly end = new AbortController();
+  /** The user's interrupt or the end of the turn, whichever comes first. */
+  private readonly signal: AbortSignal;
+  private live = true;
+  private step = 0;
+  /** Calls of the latest model message, in issue order. */
+  private calls: ToolCall[] = [];
+  /** Index in `calls` of the next tool/result to write. */
+  private next = 0;
+  private readonly invoked = new Set<CallId>();
+  private readonly results = new Map<CallId, ToolResult>();
+  private readonly waiters = new Map<CallId, Waiter>();
+  private writing: Promise<void> = Promise.resolve();
+
+  constructor(env: TurnControllerEnv) {
+    this.env = env;
+    this.signal = AbortSignal.any([env.signal, this.end.signal]);
+    this.handle = Object.freeze({
+      turnId: env.turnId,
+      signal: env.signal,
+      history: () => this.history(),
+      callModel: () => this.callModel(),
+      runTool: (callId: CallId) => this.runTool(callId),
+    });
+  }
+
+  /**
+   * Revokes the handle, stops work still running for it, and closes every
+   * call of the turn that has no result: with its computed result if it has
+   * one, otherwise as interrupted.
+   */
+  async finish(ending: TurnEnding): Promise<void> {
+    if (!this.live) return;
+    this.live = false;
+    this.end.abort();
+    await this.writing.catch(() => undefined);
+    for (const open of findOpenCalls(this.env.log.events, this.env.turnId)) {
+      const result: ToolResult = this.results.get(open.callId) ?? {
+        status: 'error',
+        code: 'interrupted',
+        message: `${WORDING[ending]}; the call ${open.started ? 'may have partially executed' : 'was not executed'}`,
+      };
+      await this.env.log.append({ type: 'tool/result', callId: open.callId, result });
+      this.waiters.get(open.callId)?.resolve(result);
+    }
+    this.waiters.clear();
+    this.results.clear();
+  }
+
+  private async history() {
+    this.assertLive();
+    return deriveMessages(this.env.log.events);
+  }
+
+  private async callModel(): Promise<ModelCallResult> {
+    this.assertLive();
+    if (this.next < this.calls.length) throw violation('every tool call of the previous model message needs a result before the next model call');
+    const step = this.step;
+    if (this.env.signal.aborted) return { kind: 'interrupted', step };
+    this.step += 1;
+    await this.append({ type: 'step/started', turnId: this.env.turnId, step });
+    const outcome = await runModelStep(this.modelEnv(), step, this.signal);
+    if (outcome.kind !== 'message') return { ...outcome, step };
+    this.calls = outcome.message.toolCalls;
+    this.next = 0;
+    this.invoked.clear();
+    // tool/requested for every call comes first, in issue order, before any call runs.
+    for (const call of this.calls) {
+      this.assertLive();
+      await this.env.pipeline.request(call, this.env.turnId);
+    }
+    return { kind: 'message', step, message: outcome.message };
+  }
+
+  private runTool(callId: CallId): Promise<ToolResult> {
+    this.assertLive();
+    const index = this.calls.findIndex((call) => call.id === callId);
+    const call = this.calls[index];
+    if (call === undefined) throw violation(`${callId} is not a tool call of the latest model message`);
+    if (this.invoked.has(callId)) throw violation(`tool call ${callId} was already run`);
+    const skipped = this.calls.slice(0, index).find((earlier) => !this.invoked.has(earlier.id));
+    if (skipped !== undefined) throw violation(`run tool calls in the order the model issued them; ${skipped.id} comes before ${callId}`);
+    this.invoked.add(callId);
+    const done = new Promise<ToolResult>((resolve, reject) => this.waiters.set(callId, { resolve, reject }));
+    void this.env.pipeline.decide(call, this.env.turnId, this.signal).then(
+      (result) => this.settle(callId, result),
+      (cause: unknown) => this.settle(callId, { status: 'error', code: 'failed', message: cause instanceof Error ? cause.message : String(cause) }),
+    );
+    return done;
+  }
+
+  private settle(callId: CallId, result: ToolResult): void {
+    this.results.set(callId, result);
+    this.writing = this.writing.then(() => this.writeReady()).catch((error: unknown) => {
+      for (const waiter of this.waiters.values()) waiter.reject(error);
+      this.waiters.clear();
+    });
+  }
+
+  /** Writes results that are ready, stopping at the first earlier call still running. */
+  private async writeReady(): Promise<void> {
+    while (this.live && this.next < this.calls.length) {
+      const call = this.calls[this.next];
+      const result = call === undefined ? undefined : this.results.get(call.id);
+      if (call === undefined || result === undefined) return;
+      await this.env.log.append({ type: 'tool/result', callId: call.id, result });
+      this.results.delete(call.id);
+      this.next += 1;
+      this.waiters.get(call.id)?.resolve(result);
+      this.waiters.delete(call.id);
+    }
+  }
+
+  private modelEnv(): ModelCallEnv {
+    const { scope, cwd, maxContextTokens, turnId, log, onDelta, onReasoning } = this.env;
+    return { scope, cwd, maxContextTokens, turnId, onDelta, onReasoning, events: () => log.events, append: (draft) => this.append(draft) };
+  }
+
+  private append(draft: SessionEventDraft): Promise<unknown> {
+    this.assertLive();
+    return this.env.log.append(draft);
+  }
+
+  private assertLive(): void {
+    if (!this.live) throw new HarnessError('handle_revoked', `turn ${this.env.turnId} has ended; its handle no longer works`);
+  }
+}

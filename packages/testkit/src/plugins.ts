@@ -8,6 +8,7 @@ import {
   type ToolDefinition,
   type Workspace,
 } from '@unagent/contracts';
+import { loopDefault } from '@unagent/plugin-loop-default';
 import { MemorySessionStore } from './memory-store.ts';
 
 /** Provides one fixed service implementation. */
@@ -50,6 +51,8 @@ export interface TestProfileOptions {
   approver?: ApprovalScript | null;
   workspace?: Services['workspace'];
   store?: Services['store'];
+  /** Replaces the default agent loop, e.g. to run a conformance suite against another implementation. */
+  loop?: PluginEntry;
 }
 
 /** A complete profile for kernel tests; pass `approver: null` to test fail-closed behavior. */
@@ -61,6 +64,7 @@ export const testProfile = (options: TestProfileOptions): { plugins: PluginEntry
     servicePlugin('validator', acceptAllValidator),
     servicePlugin('workspace', options.workspace ?? nullWorkspace),
     toolsPlugin(options.tools ?? []),
+    options.loop ?? { plugin: loopDefault },
   ];
   const approver = options.approver === undefined ? allowAll : options.approver;
   if (approver !== null) plugins.push(servicePlugin('approver', { request: approver }));
