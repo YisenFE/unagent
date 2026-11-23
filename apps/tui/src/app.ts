@@ -1,9 +1,10 @@
 import type { Readable, Writable } from 'node:stream';
-import type { CommandInfo, JsonValue, RequestId, SessionEvent, SessionId, SessionSnapshot } from '@unagent/contracts';
+import type { CommandInfo, SessionEvent, SessionId, SessionSnapshot, SubagentRef } from '@unagent/contracts';
 import { CommandMenu, executeSlashCommand, parseSlashCommand, type CommandRunner } from './commands.ts';
 import { LineInput, RawInput, type ApprovalAction, type ApprovalKey, type InputDriver, type InputHandlers, type MenuAction } from './input.ts';
 import type { Layout } from './layout.ts';
-import { approvalPrompt, renderEvent, renderSnapshot } from './render.ts';
+import { ApprovalQueue, type PendingApproval } from './approvals.ts';
+import { approvalPrompt, renderEvent, renderSnapshot, renderSubagentChange, renderSubagentEvent } from './render.ts';
 import { Screen } from './screen.ts';
 import { SessionClient } from './session-client.ts';
 import { Indicators } from './indicators.ts';
@@ -26,12 +27,6 @@ export interface TuiOptions {
   columns?: () => number;
 }
 
-interface PendingApproval {
-  requestId: RequestId;
-  name: string;
-  args: JsonValue;
-}
-
 const DOUBLE_PRESS_MS = 1500;
 const APPROVAL_PROMPT_DELAY_MS = 150;
 const ANSWERS = { y: ['allow', 'once'], a: ['allow', 'session'], n: ['deny', 'once'] } as const;
@@ -51,9 +46,10 @@ export class TuiApp {
   private readonly style: Style;
   private readonly input: InputDriver;
   private readonly cwd: string;
+  /** The approval shown now: the oldest one still open, of this session or of a subagent below it. */
   private approval: PendingApproval | null = null;
   private approvalSelected = 0;
-  private approvalTimer: NodeJS.Timeout | undefined;
+  private readonly approvals: ApprovalQueue;
   private readonly status = new StatusTracker();
   private readonly menu = new CommandMenu();
   private answering = false;
@@ -73,6 +69,10 @@ export class TuiApp {
     const columns = options.columns ?? (() => (options.output as { columns?: number }).columns ?? 80);
     this.screen = new Screen(options.output, interactive, columns);
     this.indicators = new Indicators(() => this.screen.refresh());
+    this.approvals = new ApprovalQueue(APPROVAL_PROMPT_DELAY_MS, (item) => this.showApproval(item), () => {
+      this.approval = this.approvals.current;
+      this.screen.refresh();
+    });
     this.client = new SessionClient({
       socketPath: options.socketPath,
       cwd: options.cwd,
@@ -105,6 +105,15 @@ export class TuiApp {
       onCommands: (commands) => {
         this.menu.commands = commands;
         this.screen.refresh();
+      },
+      onSubagentEvent: (subagent, event) => this.onSubagentEvent(subagent, event),
+      onSubagentChanged: (change, subagent) => this.screen.print(renderSubagentChange(change, subagent, this.style)),
+      onSubagents: (statuses) => {
+        for (const status of statuses) {
+          for (const pending of status.pendingApprovals) {
+            this.approvals.requested({ ...pending, sessionId: status.subagent.sessionId, subagent: status.subagent }, true);
+          }
+        }
       },
       onInfo: (info) => {
         this.status.attached(info);
@@ -159,7 +168,7 @@ export class TuiApp {
     if (this.isClosed) return;
     this.isClosed = true;
     this.indicators.stop();
-    clearTimeout(this.approvalTimer);
+    this.approvals.clear();
     this.client.stop();
     this.input.close();
     this.screen.close();
@@ -168,7 +177,7 @@ export class TuiApp {
 
   private view(): Layout {
     const editor = this.input.editor;
-    const approval = this.approval === null ? null : { ...this.approval, selected: this.approvalSelected };
+    const approval = this.approval === null ? null : { ...this.approval, selected: this.approvalSelected, waiting: this.approvals.waiting };
     return buildView(
       {
         running: this.running, frame: this.indicators.frame, approval, text: editor?.text ?? '', cursor: editor?.cursor ?? 0,
@@ -243,7 +252,7 @@ export class TuiApp {
     } else if (this.screen.interactive) {
       this.showNotice('Use ↑/↓ and Enter, or press y, a or n');
     } else {
-      this.screen.print(approvalPrompt(this.approval.name, this.approval.args, this.style));
+      this.screen.print(approvalPrompt(this.approval.name, this.approval.args, this.style, this.approval.subagent));
     }
   }
 
@@ -253,7 +262,7 @@ export class TuiApp {
     const [decision, scope] = ANSWERS[key];
     this.answering = true;
     try {
-      await this.client.respond(approval.requestId, decision, scope);
+      await this.client.respond(approval.requestId, decision, scope, approval.sessionId ?? undefined);
     } catch (error) {
       this.screen.print(this.style.red(`✗ ${sanitize(errorText(error))}`));
     } finally {
@@ -266,16 +275,10 @@ export class TuiApp {
     if (event.type === 'turn/started') this.setRunning(true);
     if (event.type === 'turn/completed') this.setRunning(false);
     if (event.type === 'approval/requested') {
-      // Policy answers (read-only, allow-all, tool lists) resolve within a few ms; only show a prompt that is still open.
-      const approval = { requestId: event.requestId, name: event.name, args: event.args };
-      clearTimeout(this.approvalTimer);
-      this.approvalTimer = setTimeout(() => this.showApproval(approval), APPROVAL_PROMPT_DELAY_MS);
+      this.approvals.requested({ requestId: event.requestId, name: event.name, args: event.args, sessionId: null, subagent: null });
       return;
     }
-    if (event.type === 'approval/resolved') {
-      clearTimeout(this.approvalTimer);
-      if (this.approval?.requestId === event.requestId) this.approval = null;
-    }
+    if (event.type === 'approval/resolved') this.approvals.resolved(event.requestId);
     const wasStreamed = this.streamed;
     if (event.type === 'model/message' || event.type === 'model/attempt' || event.type === 'turn/completed') this.finishStream();
     const text = renderEvent(event, wasStreamed && event.type === 'model/message', this.style);
@@ -287,15 +290,25 @@ export class TuiApp {
     this.status.setUsage(snapshot.usage);
     this.setRunning(snapshot.state === 'running');
     for (const line of renderSnapshot(snapshot, this.style)) this.screen.print(line);
-    const [pending] = snapshot.pendingApprovals;
-    if (pending !== undefined) this.showApproval(pending);
+    for (const pending of snapshot.pendingApprovals) this.approvals.requested({ ...pending, sessionId: null, subagent: null }, true);
+  }
+
+  /** A subagent's activity goes to the transcript under its name; its approvals join the queue. */
+  private onSubagentEvent(subagent: SubagentRef, event: SessionEvent): void {
+    if (event.type === 'approval/requested') {
+      this.approvals.requested({ requestId: event.requestId, name: event.name, args: event.args, sessionId: subagent.sessionId, subagent });
+    } else if (event.type === 'approval/resolved') {
+      this.approvals.resolved(event.requestId);
+    }
+    const line = renderSubagentEvent(subagent, event, this.style);
+    if (line !== null) this.screen.print(line);
   }
 
   private showApproval(approval: PendingApproval): void {
     this.approval = approval;
     this.approvalSelected = 0;
     if (this.screen.interactive) this.screen.refresh();
-    else this.screen.print(approvalPrompt(approval.name, approval.args, this.style));
+    else this.screen.print(approvalPrompt(approval.name, approval.args, this.style, approval.subagent));
   }
 
   private finishStream(): void {

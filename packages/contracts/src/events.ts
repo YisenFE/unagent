@@ -13,7 +13,16 @@ export type Risk = 'low' | 'high';
 /** Every model-visible fact has an event here ("model-visible means logged"). */
 export interface SessionEventMap {
   /** `parent`, `depth` and `tools` are set for subagent child sessions only. */
-  'session/created': { profile: string; cwd: string; parent?: { sessionId: SessionId; callId: CallId }; depth?: number; tools?: string[] };
+  'session/created': {
+    profile: string;
+    cwd: string;
+    parent?: { sessionId: SessionId; callId: CallId };
+    name?: string;
+    depth?: number;
+    tools?: string[];
+  };
+  /** The session was closed on purpose (a subagent closed by its parent); it accepts no more input. */
+  'session/closed': { by: string; reason: string };
   'session/resumed': { interruptedCalls: CallId[]; expiredApprovals: RequestId[] };
   'input/accepted': { inputId: InputId; text: string; source: InputSource };
   'turn/started': { turnId: TurnId; inputIds: InputId[] };
@@ -54,6 +63,7 @@ export type SessionEventDraft = { [K in SessionEventType]: { type: K } & Session
 export const DURABLE_EVENTS: ReadonlySet<SessionEventType> = new Set<SessionEventType>([
   'session/created',
   'session/resumed',
+  'session/closed',
   'input/accepted',
   'tool/started',
   'approval/resolved',

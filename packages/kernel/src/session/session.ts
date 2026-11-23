@@ -1,4 +1,4 @@
-import { HarnessError, type CallId, type ChildSession, type InputId, type InputSource, type SessionApprovalPolicy, type SubagentSpec, type SessionEvent, type SessionId, type SessionInfo, type TurnId, type Workspace } from '@unagent/contracts';
+import { HarnessError, type CallId, type InputId, type InputSource, type SessionApprovalPolicy, type SpawnHandle, type SessionEvent, type SessionId, type SessionInfo, type TurnId, type Workspace } from '@unagent/contracts';
 import { runEmit } from '../host/hooks.ts';
 import type { Scope } from '../host/scope.ts';
 import { newInputId } from '../ids.ts';
@@ -40,11 +40,14 @@ export interface SessionInit {
   depth?: number;
   /** Tools this session may use; undefined means every registered tool. */
   tools?: readonly string[];
+  /** Set for subagent sessions: the name the parent gave it. */
+  name?: string;
   subagentTools?: ReadonlySet<string>;
-  spawn?: (callId: CallId, spec: SubagentSpec, signal: AbortSignal) => Promise<ChildSession>;
+  /** The SpawnHandle for one call of a delegation tool. */
+  spawnHandle?: (callId: CallId, signal: AbortSignal) => SpawnHandle;
 }
 
-const NO_SPAWN = async (): Promise<ChildSession> => {
+const NO_SPAWN = (): SpawnHandle => {
   throw new HarnessError('contract_violation', 'subagents are not available in this session');
 };
 
@@ -82,7 +85,7 @@ export class Session {
       approvalTimeoutMs: init.config.approvalTimeoutMs, spillChars: init.config.spillChars, now: init.now ?? Date.now,
       sessionPolicy: () => this.approvalPolicyValue,
       subagentTools: init.subagentTools ?? new Set(),
-      spawn: init.spawn ?? NO_SPAWN,
+      spawnHandle: init.spawnHandle ?? NO_SPAWN,
     });
     init.log.subscribe((event) => {
       runEmit(init.scope, 'session/event', event, () => undefined);
@@ -110,6 +113,20 @@ export class Session {
       sessionApproval: this.approvalPolicyValue,
       contextLimit: this.init.config.maxContextTokens,
     };
+  }
+
+  /** The name its parent gave this subagent session; null for a top-level session. */
+  subagentName(): string | null {
+    return this.init.name ?? null;
+  }
+
+  /** Logs session/closed and closes the session; used when a parent closes its subagent. */
+  async closeAsSubagent(by: string, reason: string): Promise<void> {
+    if (this.stateValue === 'closed') return;
+    this.interrupt();
+    await this.loop;
+    await this.log.append({ type: 'session/closed', by, reason });
+    await this.close();
   }
 
   /** Names of the tools this session may use. */

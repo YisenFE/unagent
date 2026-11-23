@@ -1,4 +1,4 @@
-import type { CallId, ChildSession, ExecContext, Risk, SessionApprovalPolicy, SessionId, SubagentSpec, ToolCall, ToolDefinition, ToolResult, TurnId, Workspace } from '@unagent/contracts';
+import type { CallId, ExecContext, Risk, SessionApprovalPolicy, SessionId, SpawnHandle, ToolCall, ToolDefinition, ToolResult, TurnId, Workspace } from '@unagent/contracts';
 import { runWaterfall } from '../host/hooks.ts';
 import type { Scope } from '../host/scope.ts';
 import type { EventLog } from '../log/event-log.ts';
@@ -18,8 +18,8 @@ export interface PipelineOptions {
   sessionPolicy: () => SessionApprovalPolicy | null;
   /** Names of tools a subagent@1 plugin declared; only they get a SpawnHandle. */
   subagentTools: ReadonlySet<string>;
-  /** Starts a child session for one call; the parent's turn signal interrupts it. */
-  spawn: (callId: CallId, spec: SubagentSpec, signal: AbortSignal) => Promise<ChildSession>;
+  /** The SpawnHandle for one call; it reaches only this session's subagents, and `signal` interrupts their tasks. */
+  spawnHandle: (callId: CallId, signal: AbortSignal) => SpawnHandle;
 }
 
 const error = (code: Extract<ToolResult, { status: 'error' }>['code'], message: string): ToolResult => ({ status: 'error', code, message });
@@ -96,7 +96,7 @@ export class ToolPipeline {
   private async execute(call: ToolCall, tool: ToolDefinition, turnId: TurnId, signal: AbortSignal): Promise<ToolResult> {
     const { scope, log, sessionId, cwd, workspace } = this.options;
     const ctx: ExecContext = { sessionId, turnId, callId: call.id, cwd, signal, fs: workspace.fs, shell: workspace.shell };
-    if (this.options.subagentTools.has(tool.name)) ctx.spawn = { spawn: (spec) => this.options.spawn(call.id, spec, signal) };
+    if (this.options.subagentTools.has(tool.name)) ctx.spawn = this.options.spawnHandle(call.id, signal);
     let settled = false;
     const running = runWaterfall(scope, 'tool/execute', { tool, input: call.args, ctx }, (value) => value.tool.execute(value.input, value.ctx))
       .catch((cause: unknown) => error('failed', cause instanceof Error ? cause.message : String(cause)))

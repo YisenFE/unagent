@@ -163,6 +163,9 @@ importers:
       '@unagent/plugin-commands-core':
         specifier: workspace:*
         version: link:../../plugins/commands-core
+      '@unagent/plugin-subagent-default':
+        specifier: workspace:*
+        version: link:../../plugins/subagent-default
       '@unagent/testkit':
         specifier: workspace:*
         version: link:../../packages/testkit

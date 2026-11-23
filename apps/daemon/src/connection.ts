@@ -1,5 +1,5 @@
 import { isAbsolute } from 'node:path';
-import type { SessionId } from '@unagent/contracts';
+import type { SessionId, SubagentRef, SubagentStatus } from '@unagent/contracts';
 import { projectSnapshot, type Kernel, type Principal, type Session } from '@unagent/kernel';
 import {
   PROTOCOL_VERSION,
@@ -37,6 +37,9 @@ export class ClientConnection {
   private readonly peer: RpcPeer;
   private readonly principal: Principal;
   private readonly subscriptions = new Map<SessionId, () => void>();
+  /** Subagent sessions whose events are relayed, keyed by subagent id, with the attached session they belong to. */
+  private readonly relays = new Map<SessionId, { root: SessionId; unsubscribe: () => void }>();
+  private treeUnsubscribe: (() => void) | undefined;
   private readonly control: DaemonControl;
   private initialized = false;
 
@@ -51,6 +54,9 @@ export class ClientConnection {
   close(): void {
     for (const unsubscribe of this.subscriptions.values()) unsubscribe();
     this.subscriptions.clear();
+    for (const relay of this.relays.values()) relay.unsubscribe();
+    this.relays.clear();
+    this.treeUnsubscribe?.();
     this.peer.close();
   }
 
@@ -62,14 +68,53 @@ export class ClientConnection {
         else this.peer.notify('session.reasoning', { sessionId: session.id, turnId: update.turnId, text: update.text });
       });
       this.subscriptions.set(session.id, unsubscribe);
+      this.watchSubagents(session.id);
     }
     const state = session.state === 'running' ? 'running' : 'idle';
     const lastSeq = session.log.lastSeq;
     const info = session.info();
+    const subagents = this.subagentStatus(session.id);
     if (forceSnapshot || lastSeq - afterSeq > RESYNC_THRESHOLD) {
-      return { sessionId: session.id, state, lastSeq, events: [], snapshot: projectSnapshot(session.log.events, state), info };
+      return { sessionId: session.id, state, lastSeq, events: [], snapshot: projectSnapshot(session.log.events, state), info, subagents };
     }
-    return { sessionId: session.id, state, lastSeq, events: session.log.events.filter((event) => event.seq > afterSeq), snapshot: null, info };
+    return { sessionId: session.id, state, lastSeq, events: session.log.events.filter((event) => event.seq > afterSeq), snapshot: null, info, subagents };
+  }
+
+  /** Relays events of every subagent below `root`, now and as they open, so the user can follow and approve them. */
+  private watchSubagents(root: SessionId): void {
+    const { tree } = this.kernel.sessions;
+    for (const ref of tree.descendants(root)) this.relay(root, ref);
+    if (this.treeUnsubscribe !== undefined) return;
+    this.treeUnsubscribe = tree.onChange((change) => {
+      for (const attached of this.subscriptions.keys()) {
+        if (!tree.isUnder(change.ref.sessionId, attached)) continue;
+        if (change.type === 'opened') this.relay(attached, change.ref);
+        this.peer.notify('subagent.changed', { sessionId: attached, change: change.type, subagent: change.ref });
+        if (change.type === 'closed') this.unrelay(change.ref.sessionId);
+      }
+    });
+  }
+
+  private relay(root: SessionId, ref: SubagentRef): void {
+    const child = this.kernel.sessions.tree.session(ref.sessionId);
+    if (child === undefined || this.relays.has(ref.sessionId)) return;
+    const unsubscribe = child.log.subscribe((event) => this.peer.notify('subagent.event', { sessionId: root, subagent: ref, event }));
+    this.relays.set(ref.sessionId, { root, unsubscribe });
+  }
+
+  private unrelay(id: SessionId): void {
+    this.relays.get(id)?.unsubscribe();
+    this.relays.delete(id);
+  }
+
+  private subagentStatus(root: SessionId): SubagentStatus[] {
+    const { tree } = this.kernel.sessions;
+    return tree.descendants(root).flatMap((ref) => {
+      const child = tree.session(ref.sessionId);
+      if (child === undefined) return [];
+      const state = child.state === 'running' ? 'running' : 'idle';
+      return [{ subagent: ref, state, pendingApprovals: projectSnapshot(child.log.events, state).pendingApprovals }];
+    });
   }
 
   /** One entry per protocol method; `params` has already been checked to be an object. */

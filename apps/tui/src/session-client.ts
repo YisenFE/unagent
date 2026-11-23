@@ -1,5 +1,5 @@
 import { createConnection, type Socket } from 'node:net';
-import type { ApprovalScope, CommandInfo, CommandResult, RequestId, SessionEvent, SessionId, SessionInfo, SessionSnapshot, TurnId } from '@unagent/contracts';
+import type { ApprovalScope, CommandInfo, CommandResult, RequestId, SessionEvent, SessionId, SessionInfo, SessionSnapshot, SubagentRef, SubagentStatus, TurnId } from '@unagent/contracts';
 import { LineDecoder, PROTOCOL_VERSION, RpcPeer, typedClient, type AttachResult, type TypedClient } from '@unagent/protocol';
 
 export interface SessionClientOptions {
@@ -18,6 +18,11 @@ export interface SessionClientOptions {
   onInfo?(info: SessionInfo | undefined): void;
   /** Slash commands the session's plugins provide; [] when the daemon has none. */
   onCommands?(commands: CommandInfo[]): void;
+  /** An event of a subagent below the attached session. */
+  onSubagentEvent?(subagent: SubagentRef, event: SessionEvent): void;
+  onSubagentChanged?(change: 'opened' | 'closed', subagent: SubagentRef): void;
+  /** Open subagents and their pending approvals, sent on every (re)attach. */
+  onSubagents?(statuses: SubagentStatus[]): void;
 }
 
 /**
@@ -63,8 +68,9 @@ export class SessionClient {
     return this.require().call('command.run', { sessionId: this.requireSession(), name, args });
   }
 
-  respond(requestId: RequestId, decision: 'allow' | 'deny', scope: ApprovalScope): Promise<unknown> {
-    return this.require().call('approval.respond', { sessionId: this.requireSession(), requestId, decision, scope });
+  /** Answers an approval of the attached session, or of a subagent when `sessionId` is the subagent's. */
+  respond(requestId: RequestId, decision: 'allow' | 'deny', scope: ApprovalScope, sessionId?: SessionId): Promise<unknown> {
+    return this.require().call('approval.respond', { sessionId: sessionId ?? this.requireSession(), requestId, decision, scope });
   }
 
   private async connect(): Promise<void> {
@@ -123,12 +129,19 @@ export class SessionClient {
     client.on('session.reasoning', ({ sessionId, turnId, text }) => {
       if (sessionId === this.sessionId && buffered === null) this.options.onReasoning?.(turnId, text);
     });
+    client.on('subagent.event', ({ sessionId, subagent, event }) => {
+      if (sessionId === this.sessionId) this.options.onSubagentEvent?.(subagent, event);
+    });
+    client.on('subagent.changed', ({ sessionId, change, subagent }) => {
+      if (sessionId === this.sessionId) this.options.onSubagentChanged?.(change, subagent);
+    });
     await client.call('initialize', { protocolVersion: PROTOCOL_VERSION, client: { name: 'unagent-tui' }, capabilities: [] });
     const result: AttachResult = this.sessionId === undefined
       ? await client.call('session.create', { cwd: this.options.cwd })
       : await client.call('session.resume', { sessionId: this.sessionId, afterSeq: this.lastSeq });
     this.sessionId = result.sessionId;
     this.options.onInfo?.(result.info);
+    this.options.onSubagents?.(result.subagents ?? []);
     client.call('command.list', { sessionId: result.sessionId }).then(
       ({ commands }) => this.options.onCommands?.(commands),
       () => this.options.onCommands?.([]),

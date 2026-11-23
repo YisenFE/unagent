@@ -1,4 +1,4 @@
-import type { EventOf, JsonValue, SessionEvent, SessionSnapshot, ToolResult, TurnOutcome } from '@unagent/contracts';
+import type { EventOf, JsonValue, SessionEvent, SessionSnapshot, SubagentRef, ToolResult, TurnOutcome } from '@unagent/contracts';
 import type { Style } from './style.ts';
 import { sanitize, truncate } from './text.ts';
 
@@ -69,8 +69,40 @@ export const approvalChoices = (style: Style): string =>
   `${style.bold('y')} allow once   ${style.bold('a')} allow for this session   ${style.bold('n')} deny`;
 
 /** Single-line approval prompt for non-interactive output. */
-export const approvalPrompt = (name: string, args: JsonValue, style: Style): string =>
-  `${style.yellow('?')} Allow ${style.bold(sanitize(name))} ${preview(args, 200)}   ${approvalChoices(style)}`;
+/** Who is asking, e.g. "subagent writer (session 1a2b3c4d)"; nested subagents also say how deep they are. */
+export const describeSubagent = (subagent: SubagentRef): string =>
+  `subagent ${sanitize(subagent.name)} (session ${subagent.sessionId.slice(0, 8)}${subagent.depth > 1 ? `, nested ${subagent.depth} levels` : ''})`;
+
+/** Single-line approval prompt for non-interactive output. */
+export const approvalPrompt = (name: string, args: JsonValue, style: Style, subagent: SubagentRef | null = null): string =>
+  `${style.yellow('?')} ${subagent === null ? '' : `${style.magenta(describeSubagent(subagent))} asks: `}Allow ${style.bold(sanitize(name))} ${preview(args, 200)}   ${approvalChoices(style)}`;
+
+const subagentTag = (subagent: SubagentRef, style: Style): string => `  ${style.magenta(`[${sanitize(subagent.name)}]`)}`;
+
+/** Transcript lines for a subagent's event, tagged with its name; null for events not worth a line. */
+export const renderSubagentEvent = (subagent: SubagentRef, event: SessionEvent, style: Style): string | null => {
+  const tag = subagentTag(subagent, style);
+  switch (event.type) {
+    case 'input/accepted':
+      return `${tag} ${style.dim('task:')} ${preview(event.text, 200)}`;
+    case 'model/message':
+      return event.message.text === '' ? null : `${tag} ${preview(event.message.text, 200)}`;
+    case 'turn/completed':
+      return event.outcome.status === 'completed' ? `${tag} ${style.green('✓ answered')}` : `${tag} ${renderOutcome(event.outcome, style) ?? ''}`;
+    case 'tool/requested':
+    case 'tool/result':
+    case 'approval/resolved':
+    case 'model/attempt': {
+      const line = renderEvent(event, false, style);
+      return line === null ? null : `${tag} ${line.trimStart()}`;
+    }
+    default:
+      return null;
+  }
+};
+
+export const renderSubagentChange = (change: 'opened' | 'closed', subagent: SubagentRef, style: Style): string =>
+  `${subagentTag(subagent, style)} ${style.dim(change === 'opened' ? `${describeSubagent(subagent)} started` : 'closed')}`;
 
 /** Transcript lines for a snapshot sent instead of a long replay. */
 export const renderSnapshot = (snapshot: SessionSnapshot, style: Style): string[] => [

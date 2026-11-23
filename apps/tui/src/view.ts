@@ -1,6 +1,6 @@
-import type { CommandInfo, JsonValue } from '@unagent/contracts';
+import type { CommandInfo, JsonValue, SubagentRef } from '@unagent/contracts';
 import { layoutInput, wrap, type Layout } from './layout.ts';
-import { preview } from './render.ts';
+import { describeSubagent, preview } from './render.ts';
 import type { Style } from './style.ts';
 import { statusRows, type StatusState } from './status.ts';
 import { sanitize, truncate } from './text.ts';
@@ -17,7 +17,8 @@ export const SPINNER = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', 
 export interface ViewState {
   running: boolean;
   frame: number;
-  approval: { name: string; args: JsonValue; selected: number } | null;
+  /** `subagent` says who is asking when it is not the attached session; `waiting` counts approvals queued behind it. */
+  approval: { name: string; args: JsonValue; selected: number; subagent?: SubagentRef | null; waiting?: number } | null;
   text: string;
   cursor: number;
   status: StatusState;
@@ -58,7 +59,8 @@ const menuRows = (menu: NonNullable<ViewState['menu']>, style: Style, width: num
 export const buildView = (state: ViewState, style: Style, width: number): Layout => {
   const rows: string[] = [];
   if (state.approval !== null) {
-    const { name, args, selected } = state.approval;
+    const { name, args, selected, subagent, waiting } = state.approval;
+    if (subagent !== undefined && subagent !== null) rows.push(...wrap(`${style.magenta('⏺')} ${style.magenta(style.bold(describeSubagent(subagent)))} asks for permission`, width));
     rows.push(...wrap(`${style.yellow('?')} Allow ${style.bold(sanitize(name))} ${style.dim(preview(args, 300))}`, width));
     APPROVAL_OPTIONS.forEach((option, index) => {
       const active = index === selected;
@@ -66,6 +68,7 @@ export const buildView = (state: ViewState, style: Style, width: number): Layout
       rows.push(active ? style.cyan(style.bold(truncate(label, width))) : truncate(label, width));
     });
     rows.push(style.dim(truncate('  ↑/↓ to choose · Enter to confirm · y/a/n or 1-3 to answer directly', width)));
+    if ((waiting ?? 0) > 0) rows.push(style.yellow(truncate(`  ${waiting} more approval request(s) waiting`, width)));
   } else if (state.notice !== '') {
     rows.push(style.yellow(truncate(`! ${state.notice}`, width)));
   } else if (state.running) {
