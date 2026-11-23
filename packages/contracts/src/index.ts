@@ -9,6 +9,7 @@ export * from './model.ts';
 export * from './plugin-events.ts';
 export * from './plugin.ts';
 export * from './store.ts';
+export * from './subagent.ts';
 export * from './tool.ts';
 export * from './config.ts';
 export * from './context.ts';

@@ -5,14 +5,15 @@ import type { TokenUsage } from './model.ts';
 
 export const SESSION_FORMAT_VERSION = 1;
 
-export type InputSource = 'local' | 'remote' | 'test';
+export type InputSource = 'local' | 'remote' | 'test' | 'parent';
 export type ApprovalDecision = 'allow' | 'deny' | 'expired';
 export type ApprovalScope = 'once' | 'session';
 export type Risk = 'low' | 'high';
 
 /** Every model-visible fact has an event here ("model-visible means logged"). */
 export interface SessionEventMap {
-  'session/created': { profile: string; cwd: string };
+  /** `parent`, `depth` and `tools` are set for subagent child sessions only. */
+  'session/created': { profile: string; cwd: string; parent?: { sessionId: SessionId; callId: CallId }; depth?: number; tools?: string[] };
   'session/resumed': { interruptedCalls: CallId[]; expiredApprovals: RequestId[] };
   'input/accepted': { inputId: InputId; text: string; source: InputSource };
   'turn/started': { turnId: TurnId; inputIds: InputId[] };

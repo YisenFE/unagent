@@ -13,6 +13,7 @@
     "@unagent/plugin-approval-client": "workspace:*",
     "@unagent/plugin-commands-core": "workspace:*",
     "@unagent/plugin-context-default": "workspace:*",
+    "@unagent/plugin-subagent-default": "workspace:*",
     "@unagent/testkit": "workspace:*"
   }
 }

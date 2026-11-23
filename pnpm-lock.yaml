@@ -47,6 +47,9 @@ importers:
       '@unagent/plugin-store-jsonl':
         specifier: workspace:*
         version: link:plugins/store-jsonl
+      '@unagent/plugin-subagent-default':
+        specifier: workspace:*
+        version: link:plugins/subagent-default
       '@unagent/plugin-tools-fs':
         specifier: workspace:*
         version: link:plugins/tools-fs
@@ -110,6 +113,9 @@ importers:
       '@unagent/plugin-store-jsonl':
         specifier: workspace:*
         version: link:../../plugins/store-jsonl
+      '@unagent/plugin-subagent-default':
+        specifier: workspace:*
+        version: link:../../plugins/subagent-default
       '@unagent/plugin-tools-fs':
         specifier: workspace:*
         version: link:../../plugins/tools-fs
@@ -175,6 +181,9 @@ importers:
       '@unagent/plugin-context-default':
         specifier: workspace:*
         version: link:../../plugins/context-default
+      '@unagent/plugin-subagent-default':
+        specifier: workspace:*
+        version: link:../../plugins/subagent-default
       '@unagent/testkit':
         specifier: workspace:*
         version: link:../testkit
@@ -265,6 +274,12 @@ importers:
       '@unagent/testkit':
         specifier: workspace:*
         version: link:../../packages/testkit
+
+  plugins/subagent-default:
+    dependencies:
+      '@unagent/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
 
   plugins/tools-fs:
     dependencies:

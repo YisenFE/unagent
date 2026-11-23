@@ -1,4 +1,4 @@
-import { HarnessError, type InputId, type InputSource, type SessionApprovalPolicy, type SessionEvent, type SessionId, type SessionInfo, type TurnId, type Workspace } from '@unagent/contracts';
+import { HarnessError, type CallId, type ChildSession, type InputId, type InputSource, type SessionApprovalPolicy, type SubagentSpec, type SessionEvent, type SessionId, type SessionInfo, type TurnId, type Workspace } from '@unagent/contracts';
 import { runEmit } from '../host/hooks.ts';
 import type { Scope } from '../host/scope.ts';
 import { newInputId } from '../ids.ts';
@@ -36,7 +36,17 @@ export interface SessionInit {
   workspace: Workspace;
   config: SessionConfig;
   now?: () => number;
+  /** 0 for a top-level session; a subagent's child is its parent's depth + 1. */
+  depth?: number;
+  /** Tools this session may use; undefined means every registered tool. */
+  tools?: readonly string[];
+  subagentTools?: ReadonlySet<string>;
+  spawn?: (callId: CallId, spec: SubagentSpec, signal: AbortSignal) => Promise<ChildSession>;
 }
+
+const NO_SPAWN = async (): Promise<ChildSession> => {
+  throw new HarnessError('contract_violation', 'subagents are not available in this session');
+};
 
 /**
  * Session actor. Inputs queue in the inbox; while idle the next turn takes all
@@ -46,6 +56,9 @@ export class Session {
   readonly id: SessionId;
   readonly cwd: string;
   readonly log: EventLog;
+  readonly depth: number;
+  /** Tools this session may use, or null for every registered tool. */
+  readonly allowedTools: readonly string[] | null;
   private readonly init: SessionInit;
   private readonly pipeline: ToolPipeline;
   private readonly inbox: InputId[] = [];
@@ -61,11 +74,15 @@ export class Session {
     this.id = init.id;
     this.cwd = init.cwd;
     this.log = init.log;
+    this.depth = init.depth ?? 0;
+    this.allowedTools = init.tools ?? null;
     this.approvalPolicyValue = latestPolicy(init.log.events);
     this.pipeline = new ToolPipeline({
       scope: init.scope, log: init.log, sessionId: init.id, cwd: init.cwd, workspace: init.workspace,
       approvalTimeoutMs: init.config.approvalTimeoutMs, spillChars: init.config.spillChars, now: init.now ?? Date.now,
       sessionPolicy: () => this.approvalPolicyValue,
+      subagentTools: init.subagentTools ?? new Set(),
+      spawn: init.spawn ?? NO_SPAWN,
     });
     init.log.subscribe((event) => {
       runEmit(init.scope, 'session/event', event, () => undefined);
@@ -95,6 +112,23 @@ export class Session {
     };
   }
 
+  /** Names of the tools this session may use. */
+  toolNames(): string[] {
+    return this.init.scope.get('tools').list().map((tool) => tool.name);
+  }
+
+  /** Resolves a path inside this session's workspace; rejects paths outside it. */
+  resolvePath(path: string): Promise<string> {
+    return this.init.workspace.fs.resolve(path);
+  }
+
+  /** Starts a child session with the parent's approval override; used by the kernel when a subagent is spawned. */
+  async inheritApprovalPolicy(policy: SessionApprovalPolicy | null): Promise<void> {
+    if (policy === null) return;
+    await this.log.append({ type: 'approval/policy-changed', policy, by: 'kernel:parent' });
+    this.approvalPolicyValue = policy;
+  }
+
   /** The user's approval override for this session, or null when the profile policy applies unchanged. */
   approvalPolicy(): SessionApprovalPolicy | null {
     return this.approvalPolicyValue;
@@ -106,6 +140,8 @@ export class Session {
    */
   async setApprovalPolicy(policy: SessionApprovalPolicy | null, by: string): Promise<void> {
     this.assertOpen();
+    // A child may never be looser than its parent, so its approval is fixed at spawn.
+    if (this.depth > 0) throw new HarnessError('contract_violation', 'approval of a subagent session follows its parent and cannot be changed');
     const next = policy === null ? null : normalizePolicy(policy);
     await this.log.append({ type: 'approval/policy-changed', policy: next, by });
     this.approvalPolicyValue = next;

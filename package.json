@@ -30,6 +30,7 @@
     "@unagent/plugin-model-openai-compat": "workspace:*",
     "@unagent/plugin-prompt-default": "workspace:*",
     "@unagent/plugin-store-jsonl": "workspace:*",
+    "@unagent/plugin-subagent-default": "workspace:*",
     "@unagent/plugin-tools-fs": "workspace:*",
     "@unagent/plugin-tools-shell": "workspace:*",
     "@unagent/plugin-validator-ajv": "workspace:*",

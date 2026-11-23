@@ -1,4 +1,5 @@
-import type { PluginEntry } from '@unagent/contracts';
+import { SUBAGENT_CONTRACTS, type PluginEntry } from '@unagent/contracts';
+import { requireContract } from './host/contracts.ts';
 import { CommandBus } from './bus/command-bus.ts';
 import { createCommandRegistry } from './commands/registry.ts';
 import { loadPlugins } from './host/plugin-host.ts';
@@ -33,14 +34,23 @@ export const createKernel = async (options: KernelOptions): Promise<Kernel> => {
   root.defer(root.provide('commands', createCommandRegistry()));
   const profile = root.fork('profile');
   let events: PluginEventRegistry;
+  const subagentTools = new Set<string>();
   try {
     await loadPlugins(profile, options.plugins);
     events = checkProfile(profile, options.plugins);
+    const subagent = profile.tryGet('subagent');
+    if (subagent !== undefined) {
+      // The kernel registers delegation tools itself and only these receive a SpawnHandle.
+      for (const tool of requireContract('subagent', subagent, SUBAGENT_CONTRACTS, ['tools'], '').tools()) {
+        root.defer(root.get('tools').register(tool));
+        subagentTools.add(tool.name);
+      }
+    }
   } catch (error) {
     await root.dispose();
     throw error;
   }
-  const sessions = new SessionManager(profile, { ...DEFAULT_SESSION_CONFIG, ...options.session }, events, options.now);
+  const sessions = new SessionManager(profile, { ...DEFAULT_SESSION_CONFIG, ...options.session }, events, subagentTools, options.now);
   return {
     root,
     profile,

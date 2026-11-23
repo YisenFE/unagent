@@ -17,3 +17,15 @@ export const createToolRegistry = (): ToolRegistry => {
     list: () => [...tools.values()],
   };
 };
+
+/** A session's view of the registry restricted to `allowed`; subagent child sessions run with one. */
+export const filteredToolRegistry = (registry: ToolRegistry, allowed: readonly string[]): ToolRegistry => {
+  const names = new Set(allowed);
+  return {
+    register: () => {
+      throw new HarnessError('contract_violation', 'tools cannot be registered on a restricted session registry');
+    },
+    get: (name) => (names.has(name) ? registry.get(name) : undefined),
+    list: () => registry.list().filter((tool) => names.has(tool.name)),
+  };
+};

@@ -10,6 +10,7 @@ import { loopDefault } from '@unagent/plugin-loop-default';
 import { promptDefault } from '@unagent/plugin-prompt-default';
 import { modelOpenAiCompat } from '@unagent/plugin-model-openai-compat';
 import { storeJsonl } from '@unagent/plugin-store-jsonl';
+import { subagentDefault } from '@unagent/plugin-subagent-default';
 import { toolsFs } from '@unagent/plugin-tools-fs';
 import { toolsShell } from '@unagent/plugin-tools-shell';
 import { validatorAjv } from '@unagent/plugin-validator-ajv';
@@ -26,6 +27,7 @@ export const BUILTIN_PLUGINS: Record<string, PluginDefinition<unknown>> = {
   'prompt-default': promptDefault,
   'model-openai-compat': modelOpenAiCompat,
   'store-jsonl': storeJsonl,
+  'subagent-default': subagentDefault,
   'tools-fs': toolsFs,
   'tools-shell': toolsShell,
   'validator-ajv': validatorAjv,
@@ -56,6 +58,7 @@ export const defaultProfile = (dataDir: string, settings: Settings): PluginEntry
   { plugin: contextDefault },
   { plugin: workspaceLocal },
   { plugin: promptDefault },
+  { plugin: subagentDefault },
 ];
 
 const isPluginDefinition = (value: unknown): value is PluginDefinition<unknown> =>

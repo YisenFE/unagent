@@ -8,6 +8,7 @@ import type { ToolResult } from './messages.ts';
 import type { ModelProvider } from './model.ts';
 import type { PluginEventSpec, PluginRecoveryHook } from './plugin-events.ts';
 import type { SessionStore } from './store.ts';
+import type { SubagentProvider } from './subagent.ts';
 import type { ExecContext, SchemaValidator, ToolAnnotations, ToolDefinition, WorkspaceProvider } from './tool.ts';
 
 export interface ToolRegistry {
@@ -30,6 +31,7 @@ export interface Services {
   context: ContextProvider;
   model: ModelProvider;
   store: SessionStore;
+  subagent: SubagentProvider;
   approver: Approver;
   approvalInbox: ApprovalInbox;
   validator: SchemaValidator;
