@@ -104,7 +104,8 @@ export const subagentRows = (entries: readonly SubagentEntry[], now: number, sty
   for (const { ref, progress } of entries.slice(0, SUBAGENT_ROW_LIMIT)) {
     const indent = '  '.repeat(ref.depth);
     const dot = progress.running ? style.cyan('●') : style.dim('○');
-    const head = [`${indent}${dot} ${style.bold(style.magenta(sanitize(ref.name)))}`, stateText(progress, now, style), counts(progress, style), activityText(progress, style)];
+    const name = `${indent}${dot} ${style.bold(style.magenta(sanitize(ref.name)))}${ref.label === undefined ? '' : ` ${style.cyan(sanitize(ref.label))}`}`;
+    const head = [name, stateText(progress, now, style), counts(progress, style), activityText(progress, style)];
     rows.push(truncate(head.filter((part) => part !== '').join('  '), width));
     rows.push(truncate(`${indent}  ${style.dim(`task: ${preview(progress.task === '' ? '…' : progress.task, 200)}`)}`, width));
   }

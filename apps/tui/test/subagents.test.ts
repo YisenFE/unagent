@@ -49,5 +49,8 @@ describe('subagent progress', () => {
     tracker.changed('closed', ref);
     expect(subagentRows(tracker.list(), 6_000, style, 200)).toEqual([]);
     expect(formatElapsed(75_000)).toBe('1m15s');
+    const labelled = new SubagentTracker();
+    labelled.changed('opened', { ...ref, label: 'claude-opus-5-5 +web' });
+    expect(subagentRows(labelled.list(), 0, style, 200)[1]).toContain('○ writer claude-opus-5-5 +web  starting');
   });
 });

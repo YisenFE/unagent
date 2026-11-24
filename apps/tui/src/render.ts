@@ -71,7 +71,7 @@ export const approvalChoices = (style: Style): string =>
 /** Single-line approval prompt for non-interactive output. */
 /** Who is asking, e.g. "subagent writer (session 1a2b3c4d)"; nested subagents also say how deep they are. */
 export const describeSubagent = (subagent: SubagentRef): string =>
-  `subagent ${sanitize(subagent.name)} (session ${subagent.sessionId.slice(0, 8)}${subagent.depth > 1 ? `, nested ${subagent.depth} levels` : ''})`;
+  `subagent ${sanitize(subagent.name)} (${subagent.label === undefined ? '' : `${sanitize(subagent.label)}, `}session ${subagent.sessionId.slice(0, 8)}${subagent.depth > 1 ? `, nested ${subagent.depth} levels` : ''})`;
 
 /** Single-line approval prompt for non-interactive output. */
 export const approvalPrompt = (name: string, args: JsonValue, style: Style, subagent: SubagentRef | null = null): string =>
