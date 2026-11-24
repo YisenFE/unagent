@@ -41,12 +41,15 @@ export interface ChildPlan {
  */
 export const planChild = async (
   parent: Session, spec: SubagentSpec, taken: ReadonlySet<string>, composition: Composition | null = null, available?: readonly string[], kind: AgentKind = 'subagent',
+  reserve: (name: string) => void = () => undefined,
 ): Promise<ChildPlan> => {
   const depth = parent.depth + 1;
   if (depth > MAX_AGENT_DEPTH) throw violation(`agents may nest at most ${MAX_AGENT_DEPTH} levels deep`);
   if (typeof spec.task !== 'string' || spec.task.trim() === '') throw violation('an agent needs a non-empty task');
-  const name = childName(spec.name, taken);
   const tools = childTools(spec.tools, available ?? parent.toolNames(), kind);
+  const name = childName(spec.name, taken);
+  // Reserved before the first await, so agents started in parallel never pick the same name.
+  reserve(name);
   // The parent's workspace rejects paths outside it, so a child can never leave the parent's directory.
   const cwd = await parent.resolvePath(spec.cwd ?? '.');
   return { task: spec.task, name, tools, cwd, depth, kind, composition };
@@ -105,6 +108,8 @@ export class AgentTree {
   /** Names ever used per team; never reused, so the team board and channels stay unambiguous. */
   private readonly used = new Map<SessionId, Set<string>>();
   private readonly teams = new Map<SessionId, Team>();
+  /** Agents being started per team: counted against the team size before they are registered. */
+  private readonly starting = new Map<SessionId, number>();
   private readonly deps: TreeDeps;
 
   constructor(deps: TreeDeps) {
@@ -236,33 +241,56 @@ export class AgentTree {
     ];
   }
 
-  private checkTeamSize(parent: Session): Set<string> {
+  /** Holds a team slot until the agent is registered (or fails to start); slots and names are taken before any await. */
+  private reserveSlot(parent: Session): { root: SessionId; release: () => void } {
     const root = this.rootOf(parent.id);
-    if (this.descendants(root).length >= MAX_TEAM_AGENTS) throw violation(`a team may have at most ${MAX_TEAM_AGENTS} agents open; close one with agent_close first`);
-    return this.usedNames(root);
+    const starting = this.starting.get(root) ?? 0;
+    if (this.descendants(root).length + starting >= MAX_TEAM_AGENTS) throw violation(`a team may have at most ${MAX_TEAM_AGENTS} agents open; close one with agent_close first`);
+    this.starting.set(root, starting + 1);
+    let released = false;
+    return {
+      root,
+      release: () => {
+        if (released) return;
+        released = true;
+        this.starting.set(root, Math.max(0, (this.starting.get(root) ?? 1) - 1));
+      },
+    };
   }
 
   /** A subagent: the launcher's model, capabilities and role, and a subset of its tools. */
   private async spawn(parent: Session, callId: CallId, spec: SubagentSpec, signal: AbortSignal): Promise<ChildSession> {
     if ((spec as { profile?: unknown }).profile !== undefined) throw violation('a subagent inherits its launcher; use start_agent to run another composition');
-    const taken = this.checkTeamSize(parent);
-    const plan = await planChild(parent, spec, taken, this.deps.compositionOf(parent.id), parent.toolNames(), 'subagent');
-    return this.launch(parent, callId, plan, signal);
+    const slot = this.reserveSlot(parent);
+    try {
+      const names = this.usedNames(slot.root);
+      const plan = await planChild(parent, spec, names, this.deps.compositionOf(parent.id), parent.toolNames(), 'subagent', (name) => names.add(name));
+      return await this.launch(parent, callId, plan, signal, slot.release);
+    } finally {
+      slot.release();
+    }
   }
 
   /** An agent composed from the catalog; widening was approved for this call's input, so the spec must match it. */
   private async start(parent: Session, callId: CallId, spec: AgentSpec, signal: AbortSignal, args: JsonValue): Promise<ChildSession> {
     const approved = (args as { profile?: unknown } | null)?.profile;
     if (spec.profile === undefined || !same(spec.profile, approved)) throw violation('start_agent must run the profile its call was approved for');
-    const taken = this.checkTeamSize(parent);
     const { catalog } = this.deps;
     const composition = catalog.resolve(spec.profile);
-    const plan = await planChild(parent, spec, taken, composition, [...this.deps.baseTools(), ...catalog.toolsOf(composition)], 'agent');
-    return this.launch(parent, callId, plan, signal);
+    const slot = this.reserveSlot(parent);
+    try {
+      const names = this.usedNames(slot.root);
+      const plan = await planChild(parent, spec, names, composition, [...this.deps.baseTools(), ...catalog.toolsOf(composition)], 'agent', (name) => names.add(name));
+      return await this.launch(parent, callId, plan, signal, slot.release);
+    } finally {
+      slot.release();
+    }
   }
 
-  private async launch(parent: Session, callId: CallId, plan: ChildPlan, signal: AbortSignal): Promise<ChildSession> {
+  private async launch(parent: Session, callId: CallId, plan: ChildPlan, signal: AbortSignal, registered: () => void): Promise<ChildSession> {
     const child = await this.deps.openChild(parent, callId, plan);
+    // Registered now: it counts as open, so its slot is no longer a reservation.
+    registered();
     const handle = this.wrap(child, signal);
     const first = runTask(child, plan.task, signal);
     first.catch(() => undefined);

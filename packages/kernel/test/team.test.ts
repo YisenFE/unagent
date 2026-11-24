@@ -141,4 +141,29 @@ describe('multi-agent teams', () => {
     await settle();
     expect(peerInputs(session.log.events).at(-1)).toContain('#chat paused');
   });
+
+  it('runs the agents one model message starts at the same time, with distinct names', async () => {
+    const model = new FakeModel([
+      { events: [
+        { type: 'tool.call', id: 'c1', name: 'subagent', args: { task: 'one' } },
+        { type: 'tool.call', id: 'c2', name: 'subagent', args: { task: 'two' } },
+        { type: 'tool.call', id: 'c3', name: 'subagent', args: { task: 'three' } },
+        { type: 'finish', reason: 'tool_use' },
+      ] },
+      say('A'), say('B'), say('C'),
+      say('all done'),
+    ]);
+    const { kernel: k } = await boot(model, undefined, allow);
+    const session = await k.sessions.create({ cwd: '/w' });
+    await session.submit('go', 'test');
+    await session.whenIdle();
+    const refs = k.sessions.tree.descendants(session.id);
+    expect(refs.map((ref) => ref.name).sort()).toEqual(['agent-1', 'agent-2', 'agent-3']);
+    // All three children took their first turn before any of them answered: they ran in parallel.
+    const starts = refs.map((ref) => k.sessions.tree.session(ref.sessionId)?.log.events.find((event) => event.type === 'turn/started')?.seq ?? 0);
+    expect(starts.every((seq) => seq > 0)).toBe(true);
+    const results = session.log.events.filter((event) => event.type === 'tool/result');
+    expect(results.map((event) => (event.type === 'tool/result' ? event.callId : ''))).toEqual(['c1', 'c2', 'c3']);
+    expect(results.every((event) => event.type === 'tool/result' && event.result.status === 'ok')).toBe(true);
+  });
 });

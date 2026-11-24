@@ -1,14 +1,17 @@
-import { configNumber, configObject, definePlugin, type AgentLoop, type TurnHandle, type TurnOutcome } from '@unagent/contracts';
+import { HarnessError, configNumber, configObject, definePlugin, type AgentLoop, type TurnHandle, type TurnOutcome } from '@unagent/contracts';
 
 export interface LoopDefaultConfig {
   /** Model requests per turn before the turn fails. */
   maxSteps: number;
+  /** Run the tool calls of one model message at the same time (the kernel still logs results in issue order). */
+  parallelTools: boolean;
 }
 
 /**
  * Model, then every tool call of the message, then model again, until the
- * model answers without tool calls. Tool calls of one message run one after
- * another; the kernel would also accept them in parallel.
+ * model answers without tool calls. The calls of one message run at the same
+ * time, so agents started in one message work in parallel; with
+ * `parallelTools: false` they run one after another.
  */
 export const createDefaultLoop = (config: LoopDefaultConfig): AgentLoop => ({
   contract: 'agent-loop@1',
@@ -18,7 +21,8 @@ export const createDefaultLoop = (config: LoopDefaultConfig): AgentLoop => ({
       if (result.kind === 'interrupted') return { status: 'interrupted', reason: 'user' };
       if (result.kind === 'failed') return { status: 'failed', error: result.error };
       if (result.message.toolCalls.length === 0) return { status: 'completed' };
-      for (const call of result.message.toolCalls) await turn.runTool(call.id);
+      if (config.parallelTools) await Promise.all(result.message.toolCalls.map((call) => turn.runTool(call.id)));
+      else for (const call of result.message.toolCalls) await turn.runTool(call.id);
       if (turn.signal.aborted) return { status: 'interrupted', reason: 'user' };
     }
     return { status: 'failed', error: `step limit of ${config.maxSteps} reached` };
@@ -30,7 +34,10 @@ export const loopDefault = definePlugin<LoopDefaultConfig>({
   provides: ['agentLoop'],
   resolveConfig(raw) {
     const config = configObject('loop-default', raw);
-    return { maxSteps: configNumber('loop-default', config, 'maxSteps', 50) };
+    if (config.parallelTools !== undefined && typeof config.parallelTools !== 'boolean') {
+      throw new HarnessError('config_invalid', 'loop-default: "parallelTools" must be a boolean');
+    }
+    return { maxSteps: configNumber('loop-default', config, 'maxSteps', 50), parallelTools: config.parallelTools !== false };
   },
   apply(ctx, config) {
     ctx.provide('agentLoop', createDefaultLoop(config));
