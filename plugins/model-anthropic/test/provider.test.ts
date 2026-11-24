@@ -33,7 +33,7 @@ const collect = async (provider: AnthropicProvider, messages: ChatMessage[]): Pr
 };
 
 const provider = (client: Anthropic, effort: 'high' | null = 'high') =>
-  new AnthropicProvider({ model: 'claude-opus-5-5', apiKey: 'k', baseUrl: undefined, maxTokens: 64_000, effort, fallbacks: true, client });
+  new AnthropicProvider({ model: 'claude-opus-5-5', apiKey: 'k', baseUrl: undefined, maxTokens: 64_000, effort, fallbacks: true, webSearchMaxUses: 5, client });
 
 const thinking = { type: 'thinking', thinking: 'plan', signature: 'sig-1' };
 const toolUse = { type: 'tool_use', id: 'toolu_1', name: 'echo', input: { text: 'hi' } };
@@ -89,6 +89,19 @@ describe('model-anthropic', () => {
     const events = await collect(provider(refused.client, null), [{ role: 'user', content: 'go' }]);
     expect(events.map((event) => event.type)).toEqual(['usage', 'finish']);
     expect(refused.calls[0]).not.toHaveProperty('output_config');
+  });
+
+  it('offers server web search only when the request lists it, with its use cap', async () => {
+    const { client, calls } = fakeClient([], { content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn' });
+    const claude = provider(client);
+    expect(claude.serverTools).toEqual(['web_search']);
+    const run = async (serverTools?: string[]) => {
+      for await (const _event of claude.stream({ system: '', messages: [{ role: 'user', content: 'hi' }], tools: [], ...(serverTools === undefined ? {} : { serverTools }) }, new AbortController().signal)) void _event;
+      return calls.at(-1)?.tools;
+    };
+    expect(await run()).toBeUndefined();
+    expect(await run(['web_search'])).toEqual([{ type: 'web_search_20250305', name: 'web_search', max_uses: 5 }]);
+    expect(new AnthropicProvider({ model: 'm', apiKey: 'k', baseUrl: undefined, maxTokens: 1, effort: null, fallbacks: false, webSearchMaxUses: 0, client }).serverTools).toEqual([]);
   });
 
   it('validates its config without echoing secrets', () => {

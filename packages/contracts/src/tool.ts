@@ -54,6 +54,11 @@ export interface ToolDefinition {
   annotations: ToolAnnotations;
   /** `input` has already passed schema validation when this runs. */
   execute(input: JsonValue, ctx: ExecContext): Promise<ToolResult>;
+  /**
+   * What "allow for this session" remembers for a call, e.g. `web_fetch example.com` so
+   * one approved domain does not allow every domain. Default: the tool name.
+   */
+  sessionAllowKey?(input: JsonValue): string;
 }
 
 export interface Workspace {

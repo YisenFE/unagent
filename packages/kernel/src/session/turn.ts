@@ -1,4 +1,4 @@
-import { AGENT_LOOP_CONTRACTS, HarnessError, type AgentLoop, type InputId, type TurnId, type TurnOutcome } from '@unagent/contracts';
+import { AGENT_LOOP_CONTRACTS, HarnessError, type AgentLoop, type InputId, type SessionApprovalPolicy, type TurnId, type TurnOutcome } from '@unagent/contracts';
 import { requireContract } from '../host/contracts.ts';
 import type { Scope } from '../host/scope.ts';
 import { newTurnId } from '../ids.ts';
@@ -18,6 +18,7 @@ export interface TurnEnv {
   signal: AbortSignal;
   onDelta: (turnId: TurnId, text: string) => void;
   onReasoning: (turnId: TurnId, text: string) => void;
+  sessionPolicy?: () => SessionApprovalPolicy | null;
 }
 
 const INTERRUPTED: TurnOutcome = { status: 'interrupted', reason: 'user' };

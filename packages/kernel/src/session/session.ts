@@ -265,6 +265,7 @@ export class Session {
         maxContextTokens: this.init.config.maxContextTokens,
         signal: this.turnAbort.signal, onDelta: (turnId, text) => this.publish({ kind: 'delta', turnId, text }),
         onReasoning: (turnId, text) => this.publish({ kind: 'reasoning', turnId, text }),
+        sessionPolicy: () => this.approvalPolicyValue,
       }, inputIds);
       this.turnAbort = undefined;
     }

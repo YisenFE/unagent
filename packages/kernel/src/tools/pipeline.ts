@@ -133,7 +133,8 @@ export class ToolPipeline {
   private async approve(call: ToolCall, tool: ToolDefinition, risk: Risk, signal: AbortSignal, widens = false): Promise<ToolResult | null> {
     // A gate that raised the risk makes the approver ask, even for a tool allowed for the session.
     const raised = (risk === 'high' && tool.annotations.readOnly === true) || widens;
-    if (this.allowedForSession.has(tool.name) && !raised) return null;
+    const allowKey = this.allowKeyOf(tool, call);
+    if (this.allowedForSession.has(allowKey) && !raised) return null;
     const { scope, log, sessionId, approvalTimeoutMs, now } = this.options;
     const outcome = await requestApproval({
       log, sessionId, call, tool, signal, now, risk, approver: scope.tryGet('approver'), timeoutMs: approvalTimeoutMs,
@@ -141,12 +142,22 @@ export class ToolPipeline {
     });
     if (outcome.decision === 'allow') {
       // "For this session" never extends to later spawns that widen capabilities.
-      if (outcome.scope === 'session' && !widens) this.allowedForSession.add(tool.name);
+      if (outcome.scope === 'session' && !widens) this.allowedForSession.add(allowKey);
       return null;
     }
     if (signal.aborted) return NOT_EXECUTED;
     const reason = outcome.decision === 'expired' ? 'approval expired' : `denied by ${outcome.by}`;
     return error('denied', `${reason}; the call was not executed`);
+  }
+
+  /** What "allow for this session" remembers: the tool's own key (e.g. a domain), else its name. A failing key never allows. */
+  private allowKeyOf(tool: ToolDefinition, call: ToolCall): string {
+    if (tool.sessionAllowKey === undefined) return tool.name;
+    try {
+      return `${tool.name} ${tool.sessionAllowKey(call.args)}`;
+    } catch {
+      return `${tool.name} ${call.id}`;
+    }
   }
 
   private async execute(call: ToolCall, tool: ToolDefinition, turnId: TurnId, signal: AbortSignal): Promise<ToolResult> {
