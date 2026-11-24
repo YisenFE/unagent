@@ -15,6 +15,7 @@
     "@unagent/plugin-context-default": "workspace:*",
     "@unagent/plugin-multiagent-default": "workspace:*",
     "@unagent/testkit": "workspace:*",
-    "@unagent/plugin-plugin-store-local": "workspace:*"
+    "@unagent/plugin-plugin-store-local": "workspace:*",
+    "@unagent/plugin-plugin-runner-node": "workspace:*"
   }
 }

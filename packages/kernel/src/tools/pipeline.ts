@@ -3,7 +3,7 @@ import { runWaterfall } from '../host/hooks.ts';
 import type { Scope } from '../host/scope.ts';
 import type { EventLog } from '../log/event-log.ts';
 import type { MountTable } from '../mounts/table.ts';
-import { PLUGIN_CALL } from '../mounts/tools.ts';
+import { PLUGIN_CALL, PLUGIN_LOAD } from '../mounts/tools.ts';
 import { requestApproval } from './approval.ts';
 import { runAfterExecute, runBeforeApproval } from './stages.ts';
 
@@ -71,7 +71,31 @@ export class ToolPipeline {
     if (invalid !== null) return error('invalid_input', invalid);
     const resolved = this.resolvePluginCall(found, call);
     if ('status' in resolved) return resolved;
-    return this.decideResolved(resolved.call, resolved.tool, turnId, signal);
+    const pinned = await this.pinSavedLoad(resolved.tool, resolved.call);
+    if ('status' in pinned) return pinned;
+    return this.decideResolved(pinned.call, resolved.tool, turnId, signal, pinned.widens);
+  }
+
+  /**
+   * plugin_load of a saved (model-written) plugin: the approval request
+   * carries its version, hash and full source, and the tool loads exactly
+   * that version and hash. It always asks, like any widening.
+   */
+  private async pinSavedLoad(tool: ToolDefinition, call: ToolCall): Promise<{ call: ToolCall; widens: boolean } | ToolResult> {
+    if (tool.name !== PLUGIN_LOAD || !this.options.mountTools.has(PLUGIN_LOAD)) return { call, widens: false };
+    const args = call.args as { name: string; version?: number };
+    let saved: Awaited<ReturnType<MountTable['resolveSaved']>>;
+    try {
+      saved = await this.options.mounts.resolveSaved(args.name, args.version);
+    } catch (cause) {
+      return error('failed', cause instanceof Error ? cause.message : String(cause));
+    }
+    if (saved === undefined) return { call, widens: false };
+    const { info, source } = saved;
+    return {
+      call: { ...call, args: { name: info.name, version: info.version, sha256: info.sha256, kind: info.kind, description: info.description, source } },
+      widens: true,
+    };
   }
 
   /**
@@ -89,7 +113,7 @@ export class ToolPipeline {
     return invalid === null ? { tool: resolved, call: { ...call, name: resolved.name, args: args.input } } : error('invalid_input', invalid);
   }
 
-  private async decideResolved(call: ToolCall, tool: ToolDefinition, turnId: TurnId, signal: AbortSignal): Promise<ToolResult> {
+  private async decideResolved(call: ToolCall, tool: ToolDefinition, turnId: TurnId, signal: AbortSignal, loadsSaved = false): Promise<ToolResult> {
     const { scope } = this.options;
     // A tool the user denied for this session is refused by the kernel itself, whatever the approver does.
     if (this.options.sessionPolicy()?.denyTools.includes(tool.name) === true) {
@@ -98,7 +122,7 @@ export class ToolPipeline {
     const gate = await runBeforeApproval(scope, { sessionId: this.options.sessionId, call, tool });
     if (gate.deny !== null) return error('denied', `${gate.deny}; the call was not executed`);
     // Delegating to a child with another model or more tools always asks, even when `agent` is allowed for the session.
-    const widens = this.options.teamTools.has(tool.name) && this.options.spawnRisk(call.args) === 'high';
+    const widens = loadsSaved || (this.options.teamTools.has(tool.name) && this.options.spawnRisk(call.args) === 'high');
     const denied = await this.approve(call, tool, widens ? 'high' : gate.risk, signal, widens);
     if (denied !== null) return denied;
     if (signal.aborted) return NOT_EXECUTED;

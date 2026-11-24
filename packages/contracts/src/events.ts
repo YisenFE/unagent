@@ -56,9 +56,10 @@ export interface SessionEventMap {
   'team/channel-closed': { channel: string; by: string; resolution: string };
   /**
    * A registered plugin was loaded into this agent at runtime; `by` is "model", or "kernel:launcher" when copied
-   * from the agent that started it. Resume reloads what these events leave loaded.
+   * from the agent that started it. A model-written plugin from the store also has its `version` and `sha256`, which
+   * the user approved; resume reloads exactly that file.
    */
-  'mount/loaded': { name: string; slot: MountSlot; by: string };
+  'mount/loaded': { name: string; slot: MountSlot; by: string; version?: number; sha256?: string };
   'mount/unloaded': { name: string; slot: MountSlot; by: string; reason: string };
   /** An event a plugin defined (see plugin-events.ts); `name` is `<plugin>/<event>`. */
   'plugin/event': { plugin: string; name: string; payload: JsonValue; modelVisible: boolean; ignorable: boolean };

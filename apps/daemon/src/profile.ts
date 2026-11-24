@@ -7,6 +7,7 @@ import { approvalClient } from '@unagent/plugin-approval-client';
 import { commandsCore } from '@unagent/plugin-commands-core';
 import { contextDefault } from '@unagent/plugin-context-default';
 import { loopDefault } from '@unagent/plugin-loop-default';
+import { pluginRunnerNode } from '@unagent/plugin-plugin-runner-node';
 import { pluginStoreLocal } from '@unagent/plugin-plugin-store-local';
 import { promptDefault } from '@unagent/plugin-prompt-default';
 import { modelAnthropic } from '@unagent/plugin-model-anthropic';
@@ -27,6 +28,7 @@ export const BUILTIN_PLUGINS: Record<string, PluginDefinition<unknown>> = {
   'commands-core': commandsCore,
   'context-default': contextDefault,
   'loop-default': loopDefault,
+  'plugin-runner-node': pluginRunnerNode,
   'plugin-store-local': pluginStoreLocal,
   'prompt-default': promptDefault,
   'model-anthropic': modelAnthropic,
@@ -49,6 +51,7 @@ const mainModel = (settings: Settings): PluginEntry => {
 export const defaultProfile = (dataDir: string, settings: Settings): PluginEntry[] => [
   { plugin: storeJsonl, config: { dir: join(dataDir, 'sessions') } },
   { plugin: pluginStoreLocal, config: { dir: join(dataDir, 'plugins') } },
+  { plugin: pluginRunnerNode },
   mainModel(settings),
   { plugin: approvalClient, config: settings.approval },
   { plugin: validatorAjv },

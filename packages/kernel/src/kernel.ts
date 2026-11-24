@@ -11,7 +11,7 @@ import { DEFAULT_SESSION_CONFIG, type SessionConfig } from './session/session.ts
 import { createToolRegistry } from './tools/registry.ts';
 import { EMPTY_MOUNTS, prepareMounts, type MountRegistry } from './mounts/registry.ts';
 import { MOUNT_TOOLS, STORE_TOOLS } from './mounts/tools.ts';
-import { PLUGIN_STORE_CONTRACTS } from '@unagent/contracts';
+import { PLUGIN_RUNNER_CONTRACTS, PLUGIN_STORE_CONTRACTS } from '@unagent/contracts';
 
 export type { CatalogCapability, CatalogModel, CatalogPreset, AgentCatalog } from './session/catalog.ts';
 
@@ -62,16 +62,17 @@ export const createKernel = async (options: KernelOptions): Promise<Kernel> => {
       }
     }
     const kernelTools = [];
+    const store = profile.tryGet('pluginStore');
+    if (store !== undefined) requireContract('pluginStore', store, PLUGIN_STORE_CONTRACTS, ['list', 'get', 'save', 'read'], '');
     if ((options.mountable ?? []).length > 0) {
       const modelVisible = options.plugins.flatMap(({ plugin }) => (plugin.events ?? []).filter((spec) => spec.modelVisible).map((spec) => spec.name));
       mounts = await prepareMounts(profile, options.mountable ?? [], modelVisible);
-      kernelTools.push(...MOUNT_TOOLS);
     }
-    const store = profile.tryGet('pluginStore');
-    if (store !== undefined) {
-      requireContract('pluginStore', store, PLUGIN_STORE_CONTRACTS, ['list', 'get', 'save', 'read'], '');
-      kernelTools.push(...STORE_TOOLS);
-    }
+    // Saved plugins can be loaded only through a runner; without one the store is search and save only.
+    const runner = profile.tryGet('pluginRunner');
+    if (runner !== undefined) requireContract('pluginRunner', runner, PLUGIN_RUNNER_CONTRACTS, ['start'], '');
+    if ((options.mountable ?? []).length > 0 || (store !== undefined && runner !== undefined)) kernelTools.push(...MOUNT_TOOLS);
+    if (store !== undefined) kernelTools.push(...STORE_TOOLS);
     // Registered by the kernel, and only these receive a MountHandle.
     for (const tool of kernelTools) {
       profile.defer(profile.get('tools').register(tool));

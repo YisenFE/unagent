@@ -4,7 +4,7 @@ import type { Scope } from '../host/scope.ts';
 import { newInputId } from '../ids.ts';
 import type { EventLog } from '../log/event-log.ts';
 import { EMPTY_MOUNTS, type MountRegistry } from '../mounts/registry.ts';
-import { MountTable } from '../mounts/table.ts';
+import { MountTable, type MountRef } from '../mounts/table.ts';
 import { ToolPipeline } from '../tools/pipeline.ts';
 import { latestPolicy, normalizePolicy } from '../tools/session-policy.ts';
 import { runTurn } from './turn.ts';
@@ -153,9 +153,19 @@ export class Session {
     return this.mounts.names();
   }
 
+  /** What this agent loaded, with the approved version of saved plugins. */
+  mountRefs(): MountRef[] {
+    return this.mounts.refs();
+  }
+
   /** Loads plugins into a new child agent before its first turn; logged as done by the kernel. */
-  async inheritMounts(names: readonly string[]): Promise<void> {
-    for (const name of names) await this.mounts.load(name, 'kernel:launcher');
+  async inheritMounts(refs: readonly MountRef[]): Promise<void> {
+    for (const ref of refs) await this.mounts.load(ref.name, 'kernel:launcher', ref.stored);
+  }
+
+  /** The table the kernel's plugin_* tools act on. */
+  get mountTable(): MountTable {
+    return this.mounts;
   }
 
   /** Reloads what the log leaves loaded; used on resume, before any turn runs. */

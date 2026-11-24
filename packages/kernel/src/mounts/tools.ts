@@ -2,6 +2,8 @@ import { HarnessError, STORED_PLUGIN_KINDS, type ExecContext, type JsonValue, ty
 
 /** The tool through which the model calls a tool of a loaded plugin; the pipeline resolves it to that tool before validation and approval. */
 export const PLUGIN_CALL = 'plugin_call';
+/** Rewritten by the pipeline for a saved plugin, so approval sees and pins its source. */
+export const PLUGIN_LOAD = 'plugin_load';
 
 const handleOf = (ctx: ExecContext): MountHandle => {
   if (ctx.mounts === undefined) throw new HarnessError('contract_violation', 'runtime plugins are not available in this session');
@@ -24,15 +26,26 @@ const pluginList: ToolDefinition = {
 };
 
 const pluginLoad: ToolDefinition = {
-  name: 'plugin_load',
+  name: PLUGIN_LOAD,
   description: [
-    'Loads a plugin from plugin_list into you. A "tools" plugin works at once: call its tools with plugin_call.',
+    'Loads a plugin from plugin_list, or a saved one from plugin_search (its latest version unless you give `version`), into you.',
+    'A saved plugin runs in a separate process without files, shell or network, and the user approves its source first.',
+    'A "tools" plugin works at once: call its tools with plugin_call.',
     'An "agentLoop" or "context" plugin replaces your current one when this turn ends.',
     'Agents you start afterwards get the plugins you have loaded. Load only what the task needs.',
   ].join(' '),
-  input: nameInput,
+  input: {
+    type: 'object',
+    properties: { name: { type: 'string', description: 'Name from plugin_list or plugin_search.' }, version: { type: 'integer', minimum: 1, description: 'A saved plugin\'s version.' } },
+    required: ['name'],
+  },
   annotations: {},
-  execute: async (input, ctx) => ok((await handleOf(ctx).load((input as { name: string }).name)) as unknown as JsonValue),
+  execute: async (input, ctx) => {
+    // For a saved plugin the pipeline pinned version and sha256 to what the user approved.
+    const { name, version, sha256 } = input as { name: string; version?: number; sha256?: string };
+    const pin = version !== undefined && sha256 !== undefined ? { version, sha256 } : undefined;
+    return ok((await handleOf(ctx).load(name, pin)) as unknown as JsonValue);
+  },
 };
 
 const pluginUnload: ToolDefinition = {

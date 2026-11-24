@@ -19,6 +19,7 @@ import type { Scope } from '../host/scope.ts';
 import type { EventLog } from '../log/event-log.ts';
 import { createToolRegistry } from '../tools/registry.ts';
 import type { MountRegistry, PreparedMount } from './registry.ts';
+import { findStored, preparedStored, type StoredPin } from './stored.ts';
 
 type ServiceSlot = Exclude<MountSlot, 'tools'>;
 
@@ -41,25 +42,36 @@ export const NO_COMMANDS: CommandRegistry = {
   list: () => [],
 };
 
+/** A loaded plugin by name; a saved one also by the version and hash that were approved. */
+export interface MountRef {
+  name: string;
+  stored?: StoredPin;
+}
+
+const refOf = (event: Extract<SessionEvent, { type: 'mount/loaded' }>): MountRef =>
+  event.version === undefined || event.sha256 === undefined ? { name: event.name } : { name: event.name, stored: { version: event.version, sha256: event.sha256 } };
+
 /**
- * The names a log leaves loaded, per slot, in load order. A later load in a
- * loop or context slot replaces the earlier one; an unload clears it.
+ * What a log leaves loaded, per slot, in load order. A later load in a loop
+ * or context slot replaces the earlier one; an unload clears it.
  */
-export const mountedNames = (events: readonly SessionEvent[]): string[] => {
-  const tools: string[] = [];
-  const slots = new Map<ServiceSlot, string>();
+export const mountedRefs = (events: readonly SessionEvent[]): MountRef[] => {
+  const tools: MountRef[] = [];
+  const slots = new Map<ServiceSlot, MountRef>();
   for (const event of events) {
     if (event.type === 'mount/loaded') {
-      if (event.slot === 'tools') tools.push(event.name);
-      else slots.set(event.slot, event.name);
+      if (event.slot === 'tools') tools.push(refOf(event));
+      else slots.set(event.slot, refOf(event));
     } else if (event.type === 'mount/unloaded') {
-      const index = tools.indexOf(event.name);
+      const index = tools.findIndex((ref) => ref.name === event.name);
       if (index >= 0) tools.splice(index, 1);
-      if (event.slot !== 'tools' && slots.get(event.slot) === event.name) slots.delete(event.slot);
+      if (event.slot !== 'tools' && slots.get(event.slot)?.name === event.name) slots.delete(event.slot);
     }
   }
   return [...tools, ...slots.values()];
 };
+
+export const mountedNames = (events: readonly SessionEvent[]): string[] => mountedRefs(events).map((ref) => ref.name);
 
 /**
  * One agent's runtime plugins. Tools plugins take effect at once and are
@@ -96,7 +108,18 @@ export class MountTable {
 
   save(spec: PluginSourceSpec): Promise<StoredPluginInfo> {
     const { store, createdBy } = this.requireStore();
+    if (this.registry.get(spec.name) !== undefined) throw violation(`"${spec.name}" is the name of a registered plugin; pick another name`);
     return store.save(spec, createdBy);
+  }
+
+  /**
+   * The saved version plugin_load would load, for the approval request: a
+   * registered name wins, so it returns undefined then (or without a store).
+   */
+  async resolveSaved(name: string, version?: number): Promise<{ info: StoredPluginInfo; source: string } | undefined> {
+    if (this.registry.get(name) !== undefined || this.store === undefined) return undefined;
+    const info = await findStored(this.store.store, name, version === undefined ? undefined : { version });
+    return { info, source: await this.store.store.read(info) };
   }
 
   private requireStore(): NonNullable<MountTable['store']> {
@@ -130,10 +153,12 @@ export class MountTable {
     return this.tools.get(plugin)?.tools.get(name);
   }
 
-  async load(name: string, by: string): Promise<MountView> {
-    const prepared = this.registry.get(name);
-    if (prepared === undefined) throw violation(`no loadable plugin named "${name}"; see plugin_list`);
+  /** Loads a registered plugin, or a saved one: exactly `pin` when given (what was approved), else its latest version. */
+  async load(name: string, by: string, pin?: StoredPin): Promise<MountView> {
     if (this.names().includes(name)) throw violation(`plugin "${name}" is already loaded`);
+    // A registered name always means the registered plugin, so a pin can never load unshown saved code under its name.
+    const registered = this.registry.get(name);
+    const prepared = registered ?? await this.prepare({ name, ...(pin === undefined ? {} : { stored: pin }) });
     const mount = await this.instantiate(prepared);
     try {
       return await this.activate(mount, by);
@@ -173,18 +198,37 @@ export class MountTable {
     }
   }
 
+  /** What is loaded now or after the turn, with the pinned version of saved plugins; a child agent starts with the same. */
+  refs(): MountRef[] {
+    const mounts = [...this.tools.values(), ...(['agentLoop', 'context'] as const).flatMap((slot) => this.slotTarget(slot) ?? [])];
+    return mounts.map(({ prepared }) => (prepared.stored === undefined ? { name: prepared.name } : { name: prepared.name, stored: prepared.stored }));
+  }
+
   /** Loads, without logging again, what the log leaves loaded; used on resume and nothing is running yet. */
   async restore(events: readonly SessionEvent[]): Promise<void> {
-    for (const name of mountedNames(events)) {
-      const prepared = this.registry.get(name);
-      if (prepared === undefined) throw new HarnessError('config_invalid', `the session loaded plugin "${name}", which is no longer registered`);
+    for (const ref of mountedRefs(events)) {
+      let prepared: PreparedMount;
+      try {
+        prepared = await this.prepare(ref);
+      } catch (error) {
+        throw new HarnessError('config_invalid', `the session loaded plugin "${ref.name}", which can no longer be loaded: ${error instanceof Error ? error.message : String(error)}`);
+      }
       const mount = await this.instantiate(prepared);
       if (prepared.slot === 'tools') {
         mount.release.push(this.session.attachHooks(mount.scope));
-        this.tools.set(name, mount);
+        this.tools.set(ref.name, mount);
       } else this.target.set(prepared.slot, mount);
     }
     await this.applyPending();
+  }
+
+  /** A registered plugin by name, or a saved one by its pinned (or latest) version. */
+  private async prepare(ref: MountRef): Promise<PreparedMount> {
+    const registered = ref.stored === undefined ? this.registry.get(ref.name) : undefined;
+    if (registered !== undefined) return registered;
+    if (this.store === undefined) throw violation(`no loadable plugin named "${ref.name}"; see plugin_list`);
+    const info = await findStored(this.store.store, ref.name, ref.stored);
+    return preparedStored({ store: this.store.store, runner: this.session.tryGet('pluginRunner'), events: () => this.log.events }, info);
   }
 
   /** The handle the kernel's plugin_* tools get; changes are logged as made by the model. */
@@ -192,7 +236,7 @@ export class MountTable {
     return Object.freeze({
       registered: () => this.registered(),
       mounted: () => this.mounted(),
-      load: (name: string) => this.load(name, 'model'),
+      load: (name: string, pin?: StoredPin) => this.load(name, 'model', pin),
       unload: (name: string) => this.unload(name, 'model', 'unloaded by the agent'),
       search: (query?: string, kind?: StoredPluginKind) => this.search(query, kind),
       save: (spec: PluginSourceSpec) => this.save(spec),
@@ -201,16 +245,17 @@ export class MountTable {
 
   /** Logs the load, then makes it take effect: tools at once, a loop or context when the turn ends. */
   private async activate(mount: Mounted, by: string): Promise<MountView> {
-    const { name, slot } = mount.prepared;
+    const { name, slot, stored } = mount.prepared;
+    const pinned = stored === undefined ? {} : { version: stored.version, sha256: stored.sha256 };
     if (slot === 'tools') {
-      await this.log.append({ type: 'mount/loaded', name, slot, by });
+      await this.log.append({ type: 'mount/loaded', name, slot, by, ...pinned });
       mount.release.push(this.session.attachHooks(mount.scope));
       this.tools.set(name, mount);
       return this.view(mount, false);
     }
     const replaced = this.slotTarget(slot);
     if (replaced !== null) await this.log.append({ type: 'mount/unloaded', name: replaced.prepared.name, slot, by, reason: `replaced by ${name}` });
-    await this.log.append({ type: 'mount/loaded', name, slot, by });
+    await this.log.append({ type: 'mount/loaded', name, slot, by, ...pinned });
     await this.retarget(slot, mount);
     return this.view(mount, true);
   }
@@ -249,6 +294,7 @@ export class MountTable {
 
   private view(mount: Mounted, pending: boolean): MountView {
     const tools = mount.tools.list().map(({ name, description, input }) => ({ name, description, input }));
-    return { name: mount.prepared.name, slot: mount.prepared.slot, tools, pending };
+    const { name, slot, stored } = mount.prepared;
+    return { name, slot, tools, pending, ...(stored === undefined ? {} : { version: stored.version }) };
   }
 }

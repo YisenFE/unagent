@@ -14,6 +14,8 @@ export interface PreparedMount {
   /** Tool names a `tools` plugin registers. */
   tools: string[];
   entry: PluginEntry;
+  /** Set for a model-written plugin from the store: the exact version loaded. */
+  stored?: { version: number; sha256: string };
 }
 
 /** The plugins agents may load at runtime, by name. */

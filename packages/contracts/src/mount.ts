@@ -45,6 +45,8 @@ export interface MountView {
   tools: MountedTool[];
   /** True while a loop or context change waits for the running turn to end. */
   pending: boolean;
+  /** Set for a saved (model-written) plugin. */
+  version?: number;
 }
 
 /** Given only to the kernel's plugin_* tools; acts on the calling agent. Every change is logged. */
@@ -52,7 +54,7 @@ export interface MountHandle {
   registered(): MountableInfo[];
   mounted(): MountView[];
   /** Loads a registered plugin; a loop or context replaces the current one when the turn ends. */
-  load(name: string): Promise<MountView>;
+  load(name: string, pin?: { version: number; sha256: string }): Promise<MountView>;
   /** Unloads a plugin this agent loaded; the profile's plugins cannot be unloaded. */
   unload(name: string): Promise<void>;
   /** Saved model-written plugins whose name, description or whenToUse contain every word of `query`. */

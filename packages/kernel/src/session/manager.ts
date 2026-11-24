@@ -83,7 +83,7 @@ export class SessionManager {
     });
     await child.inheritApprovalPolicy(parent.approvalPolicy());
     // A child starts with what its launcher loaded; later changes on either side stay their own.
-    await child.inheritMounts(parent.mountedPlugins());
+    await child.inheritMounts(parent.mountRefs());
     return child;
   }
 
