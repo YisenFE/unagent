@@ -18,14 +18,35 @@ export const createToolRegistry = (): ToolRegistry => {
   };
 };
 
-/** A session's view of the registry restricted to `allowed`; subagent child sessions run with one. */
-export const filteredToolRegistry = (registry: ToolRegistry, allowed: readonly string[]): ToolRegistry => {
+/**
+ * A session's view of the registry restricted to `allowed`; subagent child
+ * sessions run with one. With `passRegister`, plugins loaded for that session
+ * register into `registry` (their tools are visible only if allowed).
+ */
+export const filteredToolRegistry = (registry: ToolRegistry, allowed: readonly string[], passRegister = false): ToolRegistry => {
   const names = new Set(allowed);
   return {
-    register: () => {
+    register: (tool) => {
+      if (passRegister) return registry.register(tool);
       throw new HarnessError('contract_violation', 'tools cannot be registered on a restricted session registry');
     },
     get: (name) => (names.has(name) ? registry.get(name) : undefined),
     list: () => registry.list().filter((tool) => names.has(tool.name)),
+  };
+};
+
+/**
+ * A subagent's own tool table on top of its parent profile's: tools registered
+ * here are seen only by this session; a name may not shadow an inherited tool.
+ */
+export const layeredToolRegistry = (parent: ToolRegistry): ToolRegistry => {
+  const own = createToolRegistry();
+  return {
+    register(tool) {
+      if (parent.get(tool.name) !== undefined) throw new HarnessError('plugin_duplicate_service', `tool "${tool.name}" is already registered`);
+      return own.register(tool);
+    },
+    get: (name) => own.get(name) ?? parent.get(name),
+    list: () => [...parent.list(), ...own.list()],
   };
 };

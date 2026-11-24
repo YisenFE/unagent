@@ -9,6 +9,7 @@ import {
   type SubagentRef,
   type SubagentSpec,
 } from '@unagent/contracts';
+import type { Composition, PreparedCatalog } from './catalog.ts';
 import type { Session } from './session.ts';
 
 const violation = (message: string): HarnessError => new HarnessError('contract_violation', message);
@@ -20,25 +21,42 @@ export interface ChildPlan {
   tools: string[];
   cwd: string;
   depth: number;
+  /** Catalog entries the child runs with; null runs it on its parent's profile. */
+  composition: Composition | null;
 }
 
-/** Checks a spawn request against the parent; capabilities may only narrow. `taken` are names of open siblings. */
-export const planChild = async (parent: Session, spec: SubagentSpec, taken: ReadonlySet<string>): Promise<ChildPlan> => {
+/**
+ * Checks a spawn request against the parent. Tools may only narrow, except
+ * those a catalog composition adds (`composition`, `added`). `taken` are names of open siblings.
+ */
+export const planChild = async (
+  parent: Session, spec: SubagentSpec, taken: ReadonlySet<string>, composition: Composition | null = null, added: readonly string[] = [],
+): Promise<ChildPlan> => {
   const depth = parent.depth + 1;
   if (depth > MAX_SUBAGENT_DEPTH) throw violation(`subagents may nest at most ${MAX_SUBAGENT_DEPTH} levels deep`);
   if (typeof spec.task !== 'string' || spec.task.trim() === '') throw violation('a subagent needs a non-empty task');
-  let name = spec.name;
+  const name = childName(spec.name, taken);
+  const tools = childTools(spec.tools, [...parent.toolNames(), ...added]);
+  // The parent's workspace rejects paths outside it, so a child can never leave the parent's directory.
+  const cwd = await parent.resolvePath(spec.cwd ?? '.');
+  return { task: spec.task, name, tools, cwd, depth, composition };
+};
+
+const childName = (requested: string | undefined, taken: ReadonlySet<string>): string => {
+  let name = requested;
   if (name === undefined) for (let n = 1; name === undefined || taken.has(name); n += 1) name = `agent-${n}`;
   if (!NAME.test(name)) throw violation(`subagent name "${name}" must be lowercase letters, digits and dashes`);
   if (taken.has(name)) throw violation(`a subagent named "${name}" is already open; close it or pick another name`);
-  const parentTools = parent.toolNames();
-  const tools = spec.tools ?? parentTools;
+  return name;
+};
+
+/** Requested tools, or all available ones; each must be the parent's or one the composition adds. */
+const childTools = (requested: unknown, available: readonly string[]): string[] => {
+  const tools = requested ?? available;
   if (!Array.isArray(tools) || tools.some((tool) => typeof tool !== 'string')) throw violation('subagent tools must be a list of tool names');
-  const extra = tools.filter((tool) => !parentTools.includes(tool));
-  if (extra.length > 0) throw violation(`a subagent cannot use tools its parent cannot: ${extra.join(', ')}`);
-  // The parent's workspace rejects paths outside it, so a child can never leave the parent's directory.
-  const cwd = await parent.resolvePath(spec.cwd ?? '.');
-  return { task: spec.task, name, tools: [...new Set(tools)], cwd, depth };
+  const extra = (tools as string[]).filter((tool) => !available.includes(tool));
+  if (extra.length > 0) throw violation(`a subagent cannot use tools that neither its parent nor its profile has: ${extra.join(', ')}`);
+  return [...new Set(tools as string[])];
 };
 
 /** The answer of one turn: the text of its last complete model message. */
@@ -105,6 +123,8 @@ interface Node {
 export interface TreeDeps {
   /** Creates and starts a child session; the tree registers it through `register`. */
   openChild(parent: Session, callId: CallId, plan: ChildPlan): Promise<Session>;
+  /** The operator's catalog a child may be composed from. */
+  catalog: PreparedCatalog;
 }
 
 /**
@@ -161,6 +181,7 @@ export class SubagentTree {
       spawn: (spec) => this.spawn(parent, callId, spec, signal),
       list: () => this.list(parent.id),
       get: (nameOrId) => this.child(parent.id, nameOrId, signal),
+      catalog: () => this.deps.catalog.view,
     };
   }
 
@@ -178,7 +199,9 @@ export class SubagentTree {
 
   private async spawn(parent: Session, callId: CallId, spec: SubagentSpec, signal: AbortSignal): Promise<ChildSession> {
     const taken = new Set(this.nodes.get(parent.id)?.children.keys() ?? []);
-    const plan = await planChild(parent, spec, taken);
+    const { catalog } = this.deps;
+    const composition = spec.profile === undefined ? null : catalog.resolve(spec.profile);
+    const plan = await planChild(parent, spec, taken, composition, composition === null ? [] : catalog.toolsOf(composition));
     const child = await this.deps.openChild(parent, callId, plan);
     const handle = this.wrap(child, signal);
     const first = runTask(child, plan.task, signal);

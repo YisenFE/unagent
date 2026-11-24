@@ -1,5 +1,6 @@
-import { HarnessError, SESSION_FORMAT_VERSION, WORKSPACE_CONTRACTS, type CallId, type SessionId } from '@unagent/contracts';
+import { HarnessError, PROMPT_CONTRACTS, SESSION_FORMAT_VERSION, WORKSPACE_CONTRACTS, type CallId, type PromptBuilder, type SessionId, type SubagentProfileSpec } from '@unagent/contracts';
 import { requireContract } from '../host/contracts.ts';
+import { loadPlugins } from '../host/plugin-host.ts';
 import { checkLoggedPluginEvents, runPluginRecovery } from '../host/plugin-events.ts';
 import type { PluginEventRegistry } from '../host/profile-check.ts';
 import type { Scope } from '../host/scope.ts';
@@ -8,7 +9,8 @@ import { EventLog } from '../log/event-log.ts';
 import { upgradeLog } from '../log/format.ts';
 import { recoverLog, type RecoveryResult } from './recovery.ts';
 import { Session, type SessionConfig } from './session.ts';
-import { filteredToolRegistry } from '../tools/registry.ts';
+import { filteredToolRegistry, layeredToolRegistry } from '../tools/registry.ts';
+import type { Composition, PreparedCatalog } from './catalog.ts';
 import { SubagentTree, type ChildPlan } from './subagents.ts';
 
 export interface CreateSessionOptions {
@@ -22,7 +24,18 @@ interface Lineage {
   name?: string;
   depth: number;
   tools?: string[];
+  /** Catalog entries a subagent runs with, resolved; null or absent runs it on its parent's profile. */
+  composition?: Composition | null;
 }
+
+/** Appends a subagent's role instructions to the system prompt it would otherwise get. */
+const withRole = (base: PromptBuilder | undefined, role: string): PromptBuilder => ({
+  contract: 'prompt@1',
+  build: async (cwd) => {
+    const prompt = base === undefined ? '' : await requireContract('prompt', base, PROMPT_CONTRACTS, ['build'], '').build(cwd);
+    return prompt === '' ? role : `${prompt}\n\n# Your role\n\n${role}`;
+  },
+});
 
 export class SessionManager {
   private readonly profile: Scope;
@@ -30,17 +43,21 @@ export class SessionManager {
   private readonly now: () => number;
   private readonly events: PluginEventRegistry;
   private readonly subagentTools: ReadonlySet<string>;
+  private readonly catalog: PreparedCatalog;
   /** Open subagents of live sessions. */
   readonly tree: SubagentTree;
   protected readonly live = new Map<SessionId, Session>();
 
-  constructor(profile: Scope, config: SessionConfig, events: PluginEventRegistry, subagentTools: ReadonlySet<string>, now: () => number = Date.now) {
+  constructor(
+    profile: Scope, config: SessionConfig, events: PluginEventRegistry, subagentTools: ReadonlySet<string>, catalog: PreparedCatalog, now: () => number = Date.now,
+  ) {
     this.profile = profile;
     this.config = config;
     this.events = events;
     this.subagentTools = subagentTools;
+    this.catalog = catalog;
     this.now = now;
-    this.tree = new SubagentTree({ openChild: (parent, callId, plan) => this.openChild(parent, callId, plan) });
+    this.tree = new SubagentTree({ openChild: (parent, callId, plan) => this.openChild(parent, callId, plan), catalog });
   }
 
   async create(options: CreateSessionOptions): Promise<Session> {
@@ -49,7 +66,9 @@ export class SessionManager {
 
   /** Creates and starts a child session for a subagent call. See docs/plugin-architecture.md, "subagent@1". */
   private async openChild(parent: Session, callId: CallId, plan: ChildPlan): Promise<Session> {
-    const child = await this.open(plan.cwd, 'subagent', { parent: { sessionId: parent.id, callId }, name: plan.name, depth: plan.depth, tools: plan.tools });
+    const child = await this.open(plan.cwd, 'subagent', {
+      parent: { sessionId: parent.id, callId }, name: plan.name, depth: plan.depth, tools: plan.tools, composition: plan.composition,
+    });
     await child.inheritApprovalPolicy(parent.approvalPolicy());
     return child;
   }
@@ -63,9 +82,11 @@ export class SessionManager {
     await log.append({
       type: 'session/created', profile, cwd,
       ...(lineage.parent === undefined ? {} : { parent: lineage.parent, name: lineage.name, depth: lineage.depth, tools: lineage.tools }),
+      ...(lineage.composition == null ? {} : { composition: lineage.composition.spec }),
     });
     if (lineage.parent !== undefined && lineage.name !== undefined) {
-      this.tree.register(session, { sessionId: id, name: lineage.name, depth: lineage.depth, parentId: lineage.parent.sessionId });
+      const label = lineage.composition?.label ?? '';
+      this.tree.register(session, { sessionId: id, name: lineage.name, depth: lineage.depth, parentId: lineage.parent.sessionId, ...(label === '' ? {} : { label }) });
     }
     return session;
   }
@@ -100,11 +121,22 @@ export class SessionManager {
       depth: created.depth ?? 0,
       ...(created.tools === undefined ? {} : { tools: created.tools }),
       ...(created.name === undefined ? {} : { name: created.name }),
+      composition: this.recompose(id, created.composition),
     });
     const recovery = await recoverLog(log, stored.droppedBytes);
     await runPluginRecovery(log, session.scope, this.events, id);
     if (recovery.requeued.length > 0) session.enqueue(recovery.requeued);
     return { session, recovery };
+  }
+
+  /** Rebuilds a subagent's composition from its log; refuses when the catalog no longer has its entries, instead of silently running it on another model. */
+  private recompose(id: SessionId, spec: SubagentProfileSpec | undefined): Composition | null {
+    if (spec === undefined) return null;
+    try {
+      return this.catalog.resolve(spec);
+    } catch (error) {
+      throw new HarnessError('config_invalid', `session ${id} was composed from catalog entries that are gone: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   counts(): { activeTurns: number; sessions: number } {
@@ -124,10 +156,30 @@ export class SessionManager {
     this.live.clear();
   }
 
+  /**
+   * Builds a subagent's own services in its scope: its tool table (layered on
+   * the parent profile's when it adds capabilities, restricted to its allowed
+   * tools), its model, its capability plugins and its role prompt. Plugins
+   * loaded here are unloaded with the session.
+   */
+  private async compose(scope: Scope, lineage: Lineage): Promise<void> {
+    const composition = lineage.composition ?? null;
+    const extra = composition === null ? [] : [...(composition.model === null ? [] : [composition.model.plugin]), ...composition.add.flatMap((entry) => entry.plugins)];
+    const base = extra.length === 0 ? scope.get('tools') : layeredToolRegistry(scope.get('tools'));
+    if (lineage.tools !== undefined) scope.provide('tools', filteredToolRegistry(base, lineage.tools, true));
+    else if (base !== scope.get('tools')) scope.provide('tools', base);
+    if (extra.length > 0) await loadPlugins(scope, extra);
+    if (composition?.prompt != null) scope.provide('prompt', withRole(scope.tryGet('prompt'), composition.prompt));
+  }
+
   protected async start(id: SessionId, log: EventLog, cwd: string, lineage: Lineage): Promise<Session> {
     const scope = this.profile.fork(id);
-    // A child sees only its allowed tools; the restricted registry shadows the shared one in its scope.
-    if (lineage.tools !== undefined) scope.provide('tools', filteredToolRegistry(scope.get('tools'), lineage.tools));
+    try {
+      await this.compose(scope, lineage);
+    } catch (error) {
+      await scope.dispose();
+      throw error;
+    }
     const provider = requireContract('workspace', scope.tryGet('workspace'), WORKSPACE_CONTRACTS, ['open'], 'add workspace-local to the profile');
     const workspace = await provider.open(cwd);
     // `spawn` runs only after construction, so the closure never sees an unassigned binding.
@@ -136,6 +188,7 @@ export class SessionManager {
       depth: lineage.depth, ...(lineage.tools === undefined ? {} : { tools: lineage.tools }),
       ...(lineage.name === undefined ? {} : { name: lineage.name }),
       subagentTools: this.subagentTools,
+      spawnRisk: (args) => this.catalog.spawnRisk(args),
       spawnHandle: (callId, signal) => this.tree.handle(session, callId, signal),
     });
     this.live.set(id, session);

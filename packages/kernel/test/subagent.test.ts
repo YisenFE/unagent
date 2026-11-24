@@ -71,7 +71,7 @@ describe('subagent@1', () => {
     await parent.submit('go', 'test');
     await parent.whenIdle();
     const results = eventsOfType(parent.log.events, 'tool/result').map((event) => event.result);
-    expect(results[0]).toMatchObject({ status: 'error', message: expect.stringContaining('cannot use tools its parent cannot: shell') });
+    expect(results[0]).toMatchObject({ status: 'error', message: expect.stringContaining('cannot use tools that neither its parent nor its profile has: shell') });
     expect(results[1]).toMatchObject({ status: 'error', message: expect.stringContaining('outside the workspace') });
     expect(await children(store, parent.id)).toEqual([]);
   });
@@ -80,7 +80,7 @@ describe('subagent@1', () => {
     const deep = { depth: MAX_SUBAGENT_DEPTH, toolNames: () => ['echo'], resolvePath: async (path: string) => path } as never;
     await expect(planChild(deep, { task: 't' }, new Set())).rejects.toThrow(`at most ${MAX_SUBAGENT_DEPTH} levels`);
     const shallow = { depth: 0, toolNames: () => ['echo', 'agent'], resolvePath: async () => ROOT } as never;
-    await expect(planChild(shallow, { task: 't' }, new Set(['agent-1']))).resolves.toEqual({ task: 't', name: 'agent-2', tools: ['echo', 'agent'], cwd: ROOT, depth: 1 });
+    await expect(planChild(shallow, { task: 't' }, new Set(['agent-1']))).resolves.toEqual({ task: 't', name: 'agent-2', tools: ['echo', 'agent'], cwd: ROOT, depth: 1, composition: null });
     await expect(planChild(shallow, { task: 't', name: 'agent-1' }, new Set(['agent-1']))).rejects.toThrow(/already open/);
   });
 

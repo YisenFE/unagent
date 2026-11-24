@@ -67,6 +67,8 @@ export interface SubagentRef {
   depth: number;
   /** The session that opened it. */
   parentId: SessionId;
+  /** Model and added capabilities when it runs with its own profile, e.g. "claude-opus-5-5 +web". */
+  label?: string;
 }
 
 /** A live subagent below an attached session, sent on attach so a client can show pending approvals. */

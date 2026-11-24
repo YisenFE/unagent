@@ -2,6 +2,7 @@ import type { CallId, InputId, JsonValue, RequestId, SessionId, TurnId } from '.
 import type { SessionApprovalPolicy } from './approval.ts';
 import type { AssistantMessage, ToolResult, TurnOutcome } from './messages.ts';
 import type { TokenUsage } from './model.ts';
+import type { SubagentProfileSpec } from './subagent.ts';
 
 export const SESSION_FORMAT_VERSION = 1;
 
@@ -20,6 +21,8 @@ export interface SessionEventMap {
     name?: string;
     depth?: number;
     tools?: string[];
+    /** Catalog entries the child was composed from; resume rebuilds its scope from them. */
+    composition?: SubagentProfileSpec;
   };
   /** The session was closed on purpose (a subagent closed by its parent); it accepts no more input. */
   'session/closed': { by: string; reason: string };

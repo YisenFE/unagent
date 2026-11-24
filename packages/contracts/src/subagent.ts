@@ -20,7 +20,39 @@ export interface SubagentSpec {
   tools?: string[];
   /** The parent's directory or a directory inside it. Omitted: the parent's directory. */
   cwd?: string;
+  /** Runs the child with its own model and extra capabilities from the operator's catalog. Omitted: the parent's. */
+  profile?: SubagentProfileSpec;
 }
+
+/**
+ * What the model may choose for one subagent. Every name refers to an entry
+ * the operator configured; the model never supplies code, keys or endpoints.
+ */
+export interface SubagentProfileSpec {
+  /** A preset: a named model, capabilities and role prompt. Fields below override or extend it. */
+  preset?: string;
+  /** A model entry; replaces the parent's model. */
+  model?: string;
+  /** Capability entries loaded on top of the parent's tools. */
+  add?: string[];
+  /** Role instructions appended to the child's system prompt. */
+  prompt?: string;
+}
+
+export interface CatalogItem {
+  name: string;
+  description: string;
+}
+
+/** The operator's catalog as the model sees it: names, descriptions and what each entry brings. */
+export interface SubagentCatalogView {
+  models: (CatalogItem & { model: string })[];
+  capabilities: (CatalogItem & { tools: string[] })[];
+  /** `trusted`: the operator allows spawning exactly this preset without asking. */
+  presets: (CatalogItem & { model: string | null; add: string[]; trusted: boolean })[];
+}
+
+export const EMPTY_CATALOG: SubagentCatalogView = { models: [], capabilities: [], presets: [] };
 
 /**
  * A subagent run as a child session with its own log, history and turns.
@@ -54,10 +86,16 @@ export interface SpawnHandle {
   list(): ChildInfo[];
   /** An open child of this session by name or session id; throws when there is none. */
   get(nameOrId: string): ChildSession;
+  /** Models, capabilities and presets a child may be composed from. */
+  catalog(): SubagentCatalogView;
 }
 
-/** Declares the tools the model uses to delegate; the kernel registers them and hands them a SpawnHandle. */
+/**
+ * Declares the tools the model uses to delegate; the kernel registers them and
+ * hands them a SpawnHandle. `catalog` lets a provider name the configured
+ * entries in its tool schemas.
+ */
 export interface SubagentProvider {
   readonly contract: (typeof SUBAGENT_CONTRACTS)[number];
-  tools(): ToolDefinition[];
+  tools(catalog: SubagentCatalogView): ToolDefinition[];
 }

@@ -18,6 +18,8 @@ export interface PipelineOptions {
   sessionPolicy: () => SessionApprovalPolicy | null;
   /** Names of tools a subagent@1 plugin declared; only they get a SpawnHandle. */
   subagentTools: ReadonlySet<string>;
+  /** Risk of a delegation call from its input: high when it gives the child more than its parent has. */
+  spawnRisk: (args: ToolCall['args']) => Risk;
   /** The SpawnHandle for one call; it reaches only this session's subagents, and `signal` interrupts their tasks. */
   spawnHandle: (callId: CallId, signal: AbortSignal) => SpawnHandle;
 }
@@ -68,16 +70,18 @@ export class ToolPipeline {
     }
     const gate = await runBeforeApproval(scope, { sessionId: this.options.sessionId, call, tool });
     if (gate.deny !== null) return error('denied', `${gate.deny}; the call was not executed`);
-    const denied = await this.approve(call, tool, gate.risk, signal);
+    // Delegating to a child with another model or more tools always asks, even when `agent` is allowed for the session.
+    const widens = this.options.subagentTools.has(tool.name) && this.options.spawnRisk(call.args) === 'high';
+    const denied = await this.approve(call, tool, widens ? 'high' : gate.risk, signal, widens);
     if (denied !== null) return denied;
     if (signal.aborted) return NOT_EXECUTED;
     await this.options.log.append({ type: 'tool/started', callId: call.id });
     return this.execute(call, tool, turnId, signal);
   }
 
-  private async approve(call: ToolCall, tool: ToolDefinition, risk: Risk, signal: AbortSignal): Promise<ToolResult | null> {
+  private async approve(call: ToolCall, tool: ToolDefinition, risk: Risk, signal: AbortSignal, widens = false): Promise<ToolResult | null> {
     // A gate that raised the risk makes the approver ask, even for a tool allowed for the session.
-    const raised = risk === 'high' && tool.annotations.readOnly === true;
+    const raised = (risk === 'high' && tool.annotations.readOnly === true) || widens;
     if (this.allowedForSession.has(tool.name) && !raised) return null;
     const { scope, log, sessionId, approvalTimeoutMs, now } = this.options;
     const outcome = await requestApproval({
@@ -85,7 +89,8 @@ export class ToolPipeline {
       session: this.options.sessionPolicy(),
     });
     if (outcome.decision === 'allow') {
-      if (outcome.scope === 'session') this.allowedForSession.add(tool.name);
+      // "For this session" never extends to later spawns that widen capabilities.
+      if (outcome.scope === 'session' && !widens) this.allowedForSession.add(tool.name);
       return null;
     }
     if (signal.aborted) return NOT_EXECUTED;

@@ -1,4 +1,4 @@
-import { HarnessError, type CallId, type InputId, type InputSource, type SessionApprovalPolicy, type SpawnHandle, type SessionEvent, type SessionId, type SessionInfo, type TurnId, type Workspace } from '@unagent/contracts';
+import { HarnessError, type CallId, type InputId, type JsonValue, type InputSource, type SessionApprovalPolicy, type SpawnHandle, type SessionEvent, type SessionId, type SessionInfo, type TurnId, type Workspace } from '@unagent/contracts';
 import { runEmit } from '../host/hooks.ts';
 import type { Scope } from '../host/scope.ts';
 import { newInputId } from '../ids.ts';
@@ -43,6 +43,8 @@ export interface SessionInit {
   /** Set for subagent sessions: the name the parent gave it. */
   name?: string;
   subagentTools?: ReadonlySet<string>;
+  /** Risk of a delegation call from its input; see PipelineOptions.spawnRisk. */
+  spawnRisk?: (args: JsonValue) => 'low' | 'high';
   /** The SpawnHandle for one call of a delegation tool. */
   spawnHandle?: (callId: CallId, signal: AbortSignal) => SpawnHandle;
 }
@@ -86,6 +88,7 @@ export class Session {
       sessionPolicy: () => this.approvalPolicyValue,
       subagentTools: init.subagentTools ?? new Set(),
       spawnHandle: init.spawnHandle ?? NO_SPAWN,
+      spawnRisk: init.spawnRisk ?? (() => 'low'),
     });
     init.log.subscribe((event) => {
       runEmit(init.scope, 'session/event', event, () => undefined);
