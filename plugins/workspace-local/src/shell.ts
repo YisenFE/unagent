@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import type { ShellCapability, ShellResult } from '@unagent/contracts';
+import { DEFAULT_SANDBOX, launchFor, type SandboxConfig } from './sandbox.ts';
 
 const OUTPUT_CAP = 1_000_000;
 
@@ -13,13 +14,15 @@ const killGroup = (pid: number | undefined): void => {
 };
 
 /**
- * Runs `/bin/sh -c` in the workspace root. Not a sandbox: the command can reach
- * anything the daemon user can. The caller's approval is the safety gate.
+ * Runs `/bin/sh -c` in the workspace root, inside the OS sandbox unless
+ * `sandbox.mode` is "off": writes only to the workspace and temp, no reads of
+ * credential directories, no network unless configured.
  */
-export const localShell = (root: string): ShellCapability => ({
+export const localShell = (root: string, sandbox: SandboxConfig = DEFAULT_SANDBOX): ShellCapability => ({
   exec(command, { timeoutMs, signal }) {
     return new Promise<ShellResult>((resolve, reject) => {
-      const child = spawn('/bin/sh', ['-c', command], { cwd: root, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      const launch = launchFor(root, command, sandbox);
+      const child = spawn(launch.file, launch.args, { cwd: root, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
       let stdout = '';
       let stderr = '';
       let timedOut = false;

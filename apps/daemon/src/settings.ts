@@ -11,7 +11,9 @@ import { hasInlineKey, readSubagents } from './agent-settings.ts';
 export interface Settings {
   model: ModelSettings;
   approval: ApprovalClientConfig;
-  /** What the main agent may compose subagents from; see subagent-settings.ts. */
+  /** `[sandbox]`, passed to workspace-local as is; that plugin validates the values. */
+  sandbox?: { mode?: unknown; network?: unknown; writable?: unknown; denyRead?: unknown };
+  /** What the main agent may compose subagents from; see agent-settings.ts. */
   subagents?: AgentCatalog;
 }
 
@@ -194,7 +196,12 @@ const parseToml = (file: string, text: string): Record<string, unknown> => {
 export const parseSettings = (file: string, text: string): Settings => {
   const root = parseToml(file, text);
   const subagents = readSubagents(file, root.subagents, BUILTIN_PLUGINS);
-  return { model: readModel(file, root.model), approval: readApproval(file, root.approval), ...(subagents === undefined ? {} : { subagents }) };
+  const sandbox = root.sandbox === undefined ? undefined : readTable(file, root.sandbox, 'sandbox');
+  return {
+    model: readModel(file, root.model), approval: readApproval(file, root.approval),
+    ...(subagents === undefined ? {} : { subagents }),
+    ...(sandbox === undefined ? {} : { sandbox: { mode: sandbox.mode, network: sandbox.network, writable: sandbox.writable, denyRead: sandbox.deny_read } }),
+  };
 };
 
 /** Environment variables override single model fields, so one-off runs need no file edit. */

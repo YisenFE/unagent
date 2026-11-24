@@ -3,6 +3,7 @@ import { dirname, isAbsolute, join, relative } from 'node:path';
 import { HarnessError, type FsCapability, type WorkspaceProvider } from '@unagent/contracts';
 import { isInside, resolveInside } from './boundary.ts';
 import { localShell } from './shell.ts';
+import { DEFAULT_SANDBOX, type SandboxConfig } from './sandbox.ts';
 
 const IGNORED_DIRS = new Set(['node_modules', '.git']);
 const isIgnored = (path: string): boolean => path.split(/[\\/]/).some((segment) => IGNORED_DIRS.has(segment));
@@ -34,13 +35,15 @@ const localFs = (root: string): FsCapability => ({
   },
 });
 
-/** Default workspace: file access confined to the session cwd (reads and writes), unsandboxed shell. */
-export const localWorkspaceProvider: WorkspaceProvider = {
+/** File access confined to the session cwd; shell commands run in the OS sandbox configured by `sandbox`. */
+export const createLocalWorkspace = (sandbox: SandboxConfig = DEFAULT_SANDBOX): WorkspaceProvider => ({
   contract: 'workspace@1',
   async open(cwd) {
     const root = await realpath(cwd).catch((cause: unknown) => {
       throw new HarnessError('config_invalid', `workspace directory "${cwd}" is not accessible`, { cause });
     });
-    return { root, fs: localFs(root), shell: localShell(root) };
+    return { root, fs: localFs(root), shell: localShell(root, sandbox) };
   },
-};
+});
+
+export const localWorkspaceProvider: WorkspaceProvider = createLocalWorkspace();
