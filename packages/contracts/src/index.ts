@@ -11,6 +11,7 @@ export * from './plugin.ts';
 export * from './store.ts';
 export * from './multiagent.ts';
 export * from './agent-progress.ts';
+export * from './team-state.ts';
 export * from './tool.ts';
 export * from './config.ts';
 export * from './context.ts';

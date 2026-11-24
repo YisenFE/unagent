@@ -15,6 +15,9 @@ import {
   type TeamHandle,
   type TeamMember,
   type TeamTask,
+  emptyTeamState,
+  foldTeam,
+  type TeamChannel,
 } from '@unagent/contracts';
 
 const violation = (message: string): HarnessError => new HarnessError('contract_violation', message);
@@ -24,7 +27,6 @@ const MAX_TEXT = 4_000;
 const MAX_OPEN_CHANNELS = 8;
 const READ_DEFAULT = 20;
 const READ_MAX = 100;
-const KEPT_DECISIONS = 5;
 
 export interface TeamDeps {
   /** Appends to the main agent's log; team state is folded from what it returns. */
@@ -36,10 +38,7 @@ export interface TeamDeps {
   deliver(name: string, text: string): void;
 }
 
-interface Channel {
-  info: ChannelInfo;
-  messages: ChannelMessage[];
-}
+type Channel = TeamChannel;
 
 const text = (value: unknown, field: string, max: number): string => {
   if (typeof value !== 'string' || value.trim() === '') throw violation(`${field} must be non-empty text`);
@@ -59,8 +58,7 @@ const peerNote = (body: string): string =>
  * sees only what is delivered to it (escalations, notices) and what it reads.
  */
 export class Team {
-  private readonly tasks = new Map<string, TeamTask>();
-  private readonly channels = new Map<string, Channel>();
+  private readonly state = emptyTeamState();
   private readonly deps: TeamDeps;
 
   constructor(deps: TeamDeps, events: readonly SessionEvent[]) {
@@ -72,58 +70,19 @@ export class Team {
     return {
       self,
       members: () => this.deps.members(),
-      tasks: (filter) => [...this.tasks.values()].filter((task) => (filter?.status === undefined || task.status === filter.status) && (filter?.owner === undefined || task.owner === filter.owner)),
+      tasks: (filter) => [...this.state.tasks.values()].filter((task) => (filter?.status === undefined || task.status === filter.status) && (filter?.owner === undefined || task.owner === filter.owner)),
       addTask: (task) => this.addTask(self, task),
       updateTask: (id, patch) => this.updateTask(self, id, patch),
       openChannel: (spec) => this.openChannel(self, spec),
       post: (channel, body, kind) => this.post(self, channel, body, kind ?? 'message'),
       read: (channel, options) => this.read(self, channel, options ?? {}),
-      channels: () => [...this.channels.values()].filter((channel) => this.canSee(self, channel.info)).map((channel) => copy(channel.info)),
+      channels: () => [...this.state.channels.values()].filter((channel) => this.canSee(self, channel.info)).map((channel) => copy(channel.info)),
       closeChannel: (channel, resolution) => this.close(self, channel, resolution),
     };
   }
 
   private apply(event: SessionEvent): void {
-    if (event.type === 'team/task') {
-      const current = this.tasks.get(event.taskId) ?? { id: event.taskId, title: '', status: 'open', owner: null, note: '', artifacts: [], updatedBy: event.by };
-      this.tasks.set(event.taskId, {
-        ...current,
-        ...(event.title === undefined ? {} : { title: event.title }),
-        ...(event.status === undefined ? {} : { status: event.status }),
-        ...(event.owner === undefined ? {} : { owner: event.owner }),
-        ...(event.note === undefined ? {} : { note: event.note }),
-        ...(event.artifacts === undefined ? {} : { artifacts: event.artifacts }),
-        updatedBy: event.by,
-      });
-    } else if (event.type === 'team/channel-opened') {
-      const info: ChannelInfo = {
-        name: event.channel, topic: event.topic, goal: event.goal, opener: event.by, members: event.members, state: 'open',
-        messages: 0, decisions: [], escalations: 0, pausedReason: null, resolution: null, lastAt: event.at,
-      };
-      this.channels.set(event.channel, { info, messages: [] });
-    } else {
-      this.applyChannel(event);
-    }
-  }
-
-  private applyChannel(event: SessionEvent): void {
-    if (event.type !== 'team/message' && event.type !== 'team/channel-paused' && event.type !== 'team/channel-closed') return;
-    const channel = this.channels.get(event.channel);
-    if (channel === undefined) return;
-    const { info } = channel;
-    if (event.type === 'team/channel-paused') {
-      info.state = 'paused';
-      info.pausedReason = event.reason;
-    } else if (event.type === 'team/channel-closed') {
-      info.state = 'closed';
-      info.resolution = event.resolution;
-    } else {
-      channel.messages.push({ id: event.messageId, from: event.from, kind: event.kind, text: event.text, at: event.at });
-      info.messages += 1;
-      info.lastAt = event.at;
-      if (event.kind === 'decision') info.decisions = [...info.decisions, event.text.slice(0, 200)].slice(-KEPT_DECISIONS);
-      if (event.kind === 'escalate') info.escalations += 1;
-    }
+    foldTeam(this.state, event);
   }
 
   private async record(draft: SessionEventDraft): Promise<void> {
@@ -135,7 +94,7 @@ export class Team {
   }
 
   private task(id: string): TeamTask {
-    const task = this.tasks.get(id);
+    const task = this.state.tasks.get(id);
     if (task === undefined) throw violation(`no task "${id}" on the board`);
     return task;
   }
@@ -143,7 +102,7 @@ export class Team {
   private async addTask(self: string, input: { title: string; owner?: string; note?: string }): Promise<TeamTask> {
     const title = text(input.title, 'title', 200);
     if (input.owner !== undefined) this.requireMember(input.owner);
-    const id = `t${this.tasks.size + 1}`;
+    const id = `t${this.state.tasks.size + 1}`;
     await this.record({ type: 'team/task', taskId: id, title, status: 'open', owner: input.owner ?? null, note: input.note === undefined ? '' : text(input.note, 'note', 2_000), artifacts: [], by: self });
     return this.task(id);
   }
@@ -167,7 +126,7 @@ export class Team {
   }
 
   private channel(name: string): Channel {
-    const channel = this.channels.get(name);
+    const channel = this.state.channels.get(name);
     if (channel === undefined) throw violation(`no channel "${name}"`);
     return channel;
   }
@@ -179,8 +138,8 @@ export class Team {
 
   private async openChannel(self: string, spec: ChannelOpenSpec): Promise<ChannelInfo> {
     if (typeof spec.name !== 'string' || !NAME.test(spec.name)) throw violation('channel name must be lowercase letters, digits and dashes');
-    if (this.channels.has(spec.name)) throw violation(`a channel named "${spec.name}" already exists; names are never reused`);
-    if ([...this.channels.values()].filter((channel) => channel.info.state !== 'closed').length >= MAX_OPEN_CHANNELS) throw violation(`at most ${MAX_OPEN_CHANNELS} channels may be open; close one first`);
+    if (this.state.channels.has(spec.name)) throw violation(`a channel named "${spec.name}" already exists; names are never reused`);
+    if ([...this.state.channels.values()].filter((channel) => channel.info.state !== 'closed').length >= MAX_OPEN_CHANNELS) throw violation(`at most ${MAX_OPEN_CHANNELS} channels may be open; close one first`);
     const topic = text(spec.topic, 'topic', 500);
     const goal = text(spec.goal, 'goal', 500);
     if (!Array.isArray(spec.members) || spec.members.length === 0) throw violation('a channel needs members');

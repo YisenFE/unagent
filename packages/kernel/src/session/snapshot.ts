@@ -1,4 +1,4 @@
-import { addUsage, emptyUsage, type JsonValue, type RequestId, type SessionEvent, type SessionSnapshot, type SessionView, type ToolResult, type TranscriptItem, type UsageTotals } from '@unagent/contracts';
+import { addUsage, emptyUsage, projectTeam, type JsonValue, type RequestId, type SessionEvent, type SessionSnapshot, type SessionView, type ToolResult, type TranscriptItem, type UsageTotals } from '@unagent/contracts';
 
 const BRIEF = 200;
 
@@ -61,5 +61,9 @@ const FOLDERS: Partial<Record<SessionEvent['type'], Folder>> = {
 export const projectSnapshot = (events: readonly SessionEvent[], state: SessionView): SessionSnapshot => {
   const fold: Fold = { transcript: [], tools: new Map(), approvals: new Map(), usage: emptyUsage() };
   for (const event of events) FOLDERS[event.type]?.(fold, event);
-  return { lastSeq: events.at(-1)?.seq ?? 0, state, transcript: fold.transcript, pendingApprovals: [...fold.approvals.values()], usage: fold.usage };
+  const team = projectTeam(events);
+  return {
+    lastSeq: events.at(-1)?.seq ?? 0, state, transcript: fold.transcript, pendingApprovals: [...fold.approvals.values()], usage: fold.usage,
+    ...(team.tasks.size + team.channels.size === 0 ? {} : { team: { tasks: [...team.tasks.values()], channels: [...team.channels.values()] } }),
+  };
 };

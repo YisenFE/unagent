@@ -2,7 +2,7 @@ import type { SessionApprovalPolicy } from './approval.ts';
 import type { JsonValue, RequestId, SessionId } from './ids.ts';
 import type { TokenUsage } from './model.ts';
 import type { AgentProgress } from './agent-progress.ts';
-import type { AgentKind } from './multiagent.ts';
+import type { AgentKind, ChannelInfo, ChannelMessage, TeamTask } from './multiagent.ts';
 
 export type SessionView = 'idle' | 'running';
 
@@ -19,6 +19,8 @@ export interface SessionSnapshot {
   transcript: TranscriptItem[];
   pendingApprovals: { requestId: RequestId; name: string; args: JsonValue }[];
   usage: UsageTotals;
+  /** Task board and channels of the team this session leads; optional so older daemons still parse. */
+  team?: { tasks: TeamTask[]; channels: { info: ChannelInfo; messages: ChannelMessage[] }[] };
 }
 
 /** Running totals over every model request of a session. */

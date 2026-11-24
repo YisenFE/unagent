@@ -12,6 +12,7 @@ import { createStyle, type Style } from './style.ts';
 import { sanitize } from './text.ts';
 import { StatusTracker } from './status.ts';
 import { SubagentFeed } from './subagent-feed.ts';
+import { TeamTracker, renderTeamEvent } from './team-view.ts';
 import { APPROVAL_OPTIONS, buildView } from './view.ts';
 
 export interface TuiOptions {
@@ -53,6 +54,7 @@ export class TuiApp {
   private readonly approvals: ApprovalQueue;
   private readonly status = new StatusTracker();
   private readonly subagents: SubagentFeed;
+  private readonly team = new TeamTracker();
   private readonly menu = new CommandMenu();
   private answering = false;
   private running = false;
@@ -179,7 +181,7 @@ export class TuiApp {
       {
         running: this.running, frame: this.indicators.frame, approval, text: editor?.text ?? '', cursor: editor?.cursor ?? 0,
         status: this.status.state, sessionId: this.client.sessionId, cwd: this.cwd, notice: this.indicators.notice,
-        menu: this.menu.view(editor?.text ?? '', this.approval !== null), subagents: this.subagents.entries(),
+        menu: this.menu.view(editor?.text ?? '', this.approval !== null), subagents: this.subagents.entries(), team: this.team.state,
       },
       this.style,
       this.screen.width,
@@ -278,13 +280,15 @@ export class TuiApp {
     if (event.type === 'approval/resolved') this.approvals.resolved(event.requestId);
     const wasStreamed = this.streamed;
     if (event.type === 'model/message' || event.type === 'model/attempt' || event.type === 'turn/completed') this.finishStream();
-    const text = renderEvent(event, wasStreamed && event.type === 'model/message', this.style);
+    this.team.apply(event);
+    const text = renderTeamEvent(event, this.style) ?? renderEvent(event, wasStreamed && event.type === 'model/message', this.style);
     if (text !== null) this.screen.print(text);
     else this.screen.refresh();
   }
 
   private onSnapshot(snapshot: SessionSnapshot): void {
     this.status.setUsage(snapshot.usage);
+    this.team.reset(snapshot);
     this.setRunning(snapshot.state === 'running');
     for (const line of renderSnapshot(snapshot, this.style)) this.screen.print(line);
     for (const pending of snapshot.pendingApprovals) this.approvals.requested({ ...pending, sessionId: null, subagent: null }, true);

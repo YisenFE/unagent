@@ -4,6 +4,8 @@ import { describeSubagent, preview } from './render.ts';
 import type { Style } from './style.ts';
 import { statusRows, type StatusState } from './status.ts';
 import { subagentRows, type SubagentEntry } from './subagents.ts';
+import { teamRows } from './team-view.ts';
+import type { TeamState } from '@unagent/contracts';
 import { sanitize, truncate } from './text.ts';
 
 /** Approval menu entries, in display order. `key` is the shortcut shown next to each. */
@@ -32,6 +34,8 @@ export interface ViewState {
   subagents?: SubagentEntry[];
   /** Clock for elapsed times; defaults to Date.now(). */
   now?: number;
+  /** Task board and channels of the team; shown under the agents. */
+  team?: TeamState;
 }
 
 const MENU_LIMIT = 8;
@@ -86,5 +90,6 @@ export const buildView = (state: ViewState, style: Style, width: number): Layout
   const offset = rows.length;
   rows.push(...input.rows, rule, ...statusRows(state.status, { sessionId: state.sessionId, cwd: state.cwd }, style, width));
   rows.push(...subagentRows(state.subagents ?? [], state.now ?? Date.now(), style, width));
+  if (state.team !== undefined) rows.push(...teamRows(state.team, style, width));
   return { rows, cursorRow: offset + input.cursorRow, cursorCol: input.cursorCol };
 };
