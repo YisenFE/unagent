@@ -16,6 +16,7 @@ import { storeJsonl } from '@unagent/plugin-store-jsonl';
 import { multiagentDefault } from '@unagent/plugin-multiagent-default';
 import { toolsFs } from '@unagent/plugin-tools-fs';
 import { toolsShell } from '@unagent/plugin-tools-shell';
+import { toolsWeb } from '@unagent/plugin-tools-web';
 import { validatorAjv } from '@unagent/plugin-validator-ajv';
 import { workspaceLocal } from '@unagent/plugin-workspace-local';
 import type { Settings } from './settings.ts';
@@ -37,6 +38,7 @@ export const BUILTIN_PLUGINS: Record<string, PluginDefinition<unknown>> = {
   'multiagent-default': multiagentDefault,
   'tools-fs': toolsFs,
   'tools-shell': toolsShell,
+  'tools-web': toolsWeb,
   'validator-ajv': validatorAjv,
   'workspace-local': workspaceLocal,
 } as Record<string, PluginDefinition<unknown>>;
@@ -57,6 +59,7 @@ export const defaultProfile = (dataDir: string, settings: Settings): PluginEntry
   { plugin: validatorAjv },
   { plugin: toolsFs },
   { plugin: toolsShell },
+  { plugin: toolsWeb },
   { plugin: commandsCore },
   { plugin: loopDefault },
   { plugin: contextDefault },

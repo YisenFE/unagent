@@ -65,6 +65,9 @@ importers:
       '@unagent/plugin-tools-shell':
         specifier: workspace:*
         version: link:plugins/tools-shell
+      '@unagent/plugin-tools-web':
+        specifier: workspace:*
+        version: link:plugins/tools-web
       '@unagent/plugin-validator-ajv':
         specifier: workspace:*
         version: link:plugins/validator-ajv
@@ -140,6 +143,9 @@ importers:
       '@unagent/plugin-tools-shell':
         specifier: workspace:*
         version: link:../../plugins/tools-shell
+      '@unagent/plugin-tools-web':
+        specifier: workspace:*
+        version: link:../../plugins/tools-web
       '@unagent/plugin-validator-ajv':
         specifier: workspace:*
         version: link:../../plugins/validator-ajv
@@ -378,6 +384,12 @@ importers:
       '@unagent/testkit':
         specifier: workspace:*
         version: link:../../packages/testkit
+
+  plugins/tools-web:
+    dependencies:
+      '@unagent/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
 
   plugins/validator-ajv:
     dependencies:
