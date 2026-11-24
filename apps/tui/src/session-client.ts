@@ -68,6 +68,11 @@ export class SessionClient {
     return this.require().call('command.run', { sessionId: this.requireSession(), name, args });
   }
 
+  /** Every logged event of an open agent below the attached session. */
+  async agentHistory(agentId: SessionId): Promise<SessionEvent[]> {
+    return (await this.require().call('agent.history', { sessionId: this.requireSession(), agentId })).events;
+  }
+
   /** Answers an approval of the attached session, or of a subagent when `sessionId` is the subagent's. */
   respond(requestId: RequestId, decision: 'allow' | 'deny', scope: ApprovalScope, sessionId?: SessionId): Promise<unknown> {
     return this.require().call('approval.respond', { sessionId: sessionId ?? this.requireSession(), requestId, decision, scope });

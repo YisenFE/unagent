@@ -73,6 +73,12 @@ export class VirtualTerminal {
     const n = Number.parseInt(params, 10);
     const count = Number.isNaN(n) ? 1 : n;
     if (final === 'A') this.row = Math.max(0, this.row - count);
+    else if (final === 'H') {
+      this.row = 0;
+      this.col = 0;
+    } else if (final === 'J' && (params === '2' || params === '3')) {
+      if (params === '2') this.lines.splice(0, this.lines.length, []);
+    }
     else if (final === 'G') this.col = count - 1;
     else if (final === 'J') {
       this.line().length = Math.min(this.line().length, this.col);

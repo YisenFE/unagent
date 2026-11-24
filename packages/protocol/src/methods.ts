@@ -48,6 +48,8 @@ export interface Methods {
   'daemon.status': { params: Record<string, never>; result: { activeTurns: number; sessions: number } };
   /** Stops the daemon if no turn is running; `accepted: false` otherwise. Needs the device.admin grant. */
   'daemon.shutdown': { params: { reason: string }; result: { accepted: boolean; activeTurns: number } };
+  /** Every logged event of an open agent below the attached session, for a client that shows that agent on its own. */
+  'agent.history': { params: { sessionId: SessionId; agentId: SessionId }; result: { events: SessionEvent[] } };
   'approval.respond': {
     params: { sessionId: SessionId; requestId: RequestId; decision: 'allow' | 'deny'; scope: ApprovalScope };
     result: { accepted: true };

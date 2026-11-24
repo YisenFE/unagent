@@ -43,6 +43,10 @@ export class SubagentTracker {
     this.entries.clear();
   }
 
+  get(id: SessionId): SubagentEntry | undefined {
+    return this.entries.get(id);
+  }
+
   /** Parents before their children, so nesting can be shown by indentation. */
   list(): SubagentEntry[] {
     const all = [...this.entries.values()];
@@ -91,24 +95,61 @@ const counts = (progress: AgentProgress, style: Style): string =>
     progress.tasks > 1 ? `task ${progress.tasks}` : '',
   ].filter((part) => part !== '').join(' · '));
 
-export const SUBAGENT_ROW_LIMIT = 4;
+/** Where the agent panel's selection and window are, and which view is shown. */
+export interface PanelState {
+  /** Picker open: arrows move the selection. */
+  active: boolean;
+  /** 0 is main; 1..n are agents in panel order. */
+  selected: number;
+  /** First agent row in view. */
+  offset: number;
+  /** Session id of the agent shown, or 'main'. */
+  current: string;
+}
+
+export const AGENT_WINDOW = 4;
+
+const kindBadge = (entry: SubagentEntry, style: Style): string =>
+  entry.ref.kind === 'agent' ? style.yellow('[agent]') : style.dim('[subagent]');
+
+const agentRow = (entry: SubagentEntry, now: number, style: Style, marks: { selected: boolean; viewing: boolean }): string => {
+  const { ref, progress } = entry;
+  // Depth 1 is a direct child of main; deeper agents (e.g. a subagent of an agent) are indented under their launcher.
+  const indent = '  '.repeat(Math.max(0, ref.depth - 1));
+  const pointer = marks.selected ? style.cyan('❯') : ' ';
+  const dot = progress.running ? style.cyan('●') : style.dim('○');
+  const name = marks.selected ? style.cyan(style.bold(sanitize(ref.name))) : style.bold(style.magenta(sanitize(ref.name)));
+  const label = ref.label === undefined ? '' : style.cyan(sanitize(ref.label));
+  const viewing = marks.viewing ? style.green('(viewing)') : '';
+  return [`${pointer} ${indent}${dot} ${name}`, kindBadge(entry, style), label, viewing, stateText(progress, now, style), counts(progress, style), activityText(progress, style)]
+    .filter((part) => part !== '').join('  ');
+};
 
 /**
- * Two rows per open subagent, under the status rows: name, state, counts and
- * current activity; then its task. Nested subagents are indented.
+ * The agent panel under the status rows: a header, then at most four agents
+ * (the window scrolls with the selection). Collaborating agents and subagents
+ * are badged; agents started by another agent are indented under it. While
+ * the picker is open, a "main" row comes first and the selected task shows.
  */
-export const subagentRows = (entries: readonly SubagentEntry[], now: number, style: Style, width: number): string[] => {
+export const subagentRows = (entries: readonly SubagentEntry[], now: number, style: Style, width: number, panel?: PanelState): string[] => {
   if (entries.length === 0) return [];
+  const state: PanelState = panel ?? { active: false, selected: 0, offset: 0, current: 'main' };
   const working = entries.filter((entry) => entry.progress.running).length;
-  const rows = [style.dim(truncate(`subagents ${working} working · ${entries.length - working} idle · the main agent closes them with agent_close`, width))];
-  for (const { ref, progress } of entries.slice(0, SUBAGENT_ROW_LIMIT)) {
-    const indent = '  '.repeat(ref.depth);
-    const dot = progress.running ? style.cyan('●') : style.dim('○');
-    const name = `${indent}${dot} ${style.bold(style.magenta(sanitize(ref.name)))}${ref.label === undefined ? '' : ` ${style.cyan(sanitize(ref.label))}`}`;
-    const head = [name, stateText(progress, now, style), counts(progress, style), activityText(progress, style)];
-    rows.push(truncate(head.filter((part) => part !== '').join('  '), width));
-    rows.push(truncate(`${indent}  ${style.dim(`task: ${preview(progress.task === '' ? '…' : progress.task, 200)}`)}`, width));
+  const hint = state.active ? '↑/↓ choose · Enter show · Esc close' : '↓ on an empty line to pick one';
+  const rows = [style.dim(truncate(`agents ${working} working · ${entries.length - working} idle · ${hint}`, width))];
+  if (state.active || state.current !== 'main') {
+    const selected = state.active && state.selected === 0;
+    const text = `${selected ? '❯' : ' '} main${state.current === 'main' ? ' (viewing)' : ''}`;
+    rows.push(truncate(selected ? style.cyan(style.bold(text)) : style.dim(text), width));
   }
-  if (entries.length > SUBAGENT_ROW_LIMIT) rows.push(style.dim(truncate(`  … ${entries.length - SUBAGENT_ROW_LIMIT} more subagent(s)`, width)));
+  const offset = Math.min(state.offset, Math.max(0, entries.length - AGENT_WINDOW));
+  if (offset > 0) rows.push(style.dim(truncate(`  ↑ ${offset} more`, width)));
+  entries.slice(offset, offset + AGENT_WINDOW).forEach((entry, index) => {
+    const selected = state.active && state.selected === offset + index + 1;
+    rows.push(truncate(agentRow(entry, now, style, { selected, viewing: state.current === entry.ref.sessionId }), width));
+    if (selected) rows.push(truncate(`      ${style.dim(`task: ${preview(entry.progress.task === '' ? '…' : entry.progress.task, 200)}`)}`, width));
+  });
+  const below = entries.length - offset - AGENT_WINDOW;
+  if (below > 0) rows.push(style.dim(truncate(`  ↓ ${below} more`, width)));
   return rows;
 };

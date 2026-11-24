@@ -82,6 +82,21 @@ export class Screen {
     this.frame(wrap(line, this.width));
   }
 
+  /** Clears the terminal and its scrollback, commits `lines`, then redraws the live region; used to switch what is on screen. */
+  replace(lines: readonly string[]): void {
+    if (this.closed) return;
+    if (!this.interactive) {
+      for (const line of lines) this.print(line);
+      return;
+    }
+    this.partial = '';
+    this.drawnCursorRow = 0;
+    let output = `${HIDE_CURSOR}${CSI}2J${CSI}3J${CSI}H`;
+    for (const row of lines.flatMap((line) => wrap(line, this.width))) output += `${row}\r\n`;
+    output += this.drawLive() + SHOW_CURSOR;
+    this.out.write(output);
+  }
+
   refresh(): void {
     if (this.interactive && !this.closed) this.frame([]);
   }

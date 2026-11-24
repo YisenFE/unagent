@@ -64,3 +64,14 @@ export const teamRows = (state: TeamState, style: Style, width: number): string[
   if (open.length > 3) rows.push(style.dim(truncate(`  … ${open.length - 3} more channel(s)`, width)));
   return rows;
 };
+
+/**
+ * What the main view shows of the team: decisions, escalations, channels
+ * opening, pausing and closing, and tasks that finish or get blocked. Plain
+ * messages and other task edits stay in the agents' own views.
+ */
+export const renderTeamHighlight = (event: SessionEvent, style: Style): string | null => {
+  if (event.type === 'team/message' && event.kind === 'message') return null;
+  if (event.type === 'team/task' && event.status !== 'done' && event.status !== 'blocked') return null;
+  return renderTeamEvent(event, style);
+};

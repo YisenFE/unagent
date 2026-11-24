@@ -3,7 +3,7 @@ import { layoutInput, wrap, type Layout } from './layout.ts';
 import { describeSubagent, preview } from './render.ts';
 import type { Style } from './style.ts';
 import { statusRows, type StatusState } from './status.ts';
-import { subagentRows, type SubagentEntry } from './subagents.ts';
+import { subagentRows, type PanelState, type SubagentEntry } from './subagents.ts';
 import { teamRows } from './team-view.ts';
 import type { TeamState } from '@unagent/contracts';
 import { sanitize, truncate } from './text.ts';
@@ -34,6 +34,8 @@ export interface ViewState {
   subagents?: SubagentEntry[];
   /** Clock for elapsed times; defaults to Date.now(). */
   now?: number;
+  /** Agent picker selection and which view is shown. */
+  panel?: PanelState;
   /** Task board and channels of the team; shown under the agents. */
   team?: TeamState;
 }
@@ -89,7 +91,7 @@ export const buildView = (state: ViewState, style: Style, width: number): Layout
   const input = layoutInput(style.cyan('❯ '), '  ', state.text, state.cursor, width);
   const offset = rows.length;
   rows.push(...input.rows, rule, ...statusRows(state.status, { sessionId: state.sessionId, cwd: state.cwd }, style, width));
-  rows.push(...subagentRows(state.subagents ?? [], state.now ?? Date.now(), style, width));
+  rows.push(...subagentRows(state.subagents ?? [], state.now ?? Date.now(), style, width, state.panel));
   if (state.team !== undefined) rows.push(...teamRows(state.team, style, width));
   return { rows, cursorRow: offset + input.cursorRow, cursorCol: input.cursorCol };
 };

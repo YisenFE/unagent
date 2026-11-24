@@ -1,5 +1,5 @@
 import { isAbsolute } from 'node:path';
-import { projectAgentProgress, type SessionId, type AgentRef, type AgentStatus } from '@unagent/contracts';
+import { asSessionId, projectAgentProgress, type SessionId, type AgentRef, type AgentStatus } from '@unagent/contracts';
 import { projectSnapshot, type Kernel, type Principal, type Session } from '@unagent/kernel';
 import {
   PROTOCOL_VERSION,
@@ -140,6 +140,14 @@ export class ClientConnection {
       // Let the reply reach the client before the socket closes.
       if (result.accepted) setTimeout(() => this.control.shutdown(reason), 20);
       return result;
+    },
+    'agent.history': (params) => {
+      const root = this.kernel.bus.read(this.principal, readSessionId(params));
+      const agentId = asSessionId(readString(params, 'agentId'));
+      const { tree } = this.kernel.sessions;
+      const agent = tree.isUnder(agentId, root.id) ? tree.session(agentId) : undefined;
+      if (agent === undefined) throw new RpcError('invalid_params', `no open agent ${agentId} below session ${root.id}`);
+      return { events: [...agent.log.events] };
     },
     'approval.respond': (params) => {
       this.kernel.bus.approve(

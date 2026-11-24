@@ -24,6 +24,11 @@ export interface InputHandlers {
   eof(): void;
   approvalPending(): boolean;
   approval(action: ApprovalAction): void;
+  /** True while the agent picker is open. */
+  pickerOpen(): boolean;
+  picker(action: 'up' | 'down' | 'enter' | 'escape'): void;
+  /** Down on an empty input: opens the agent picker when there are agents; false when it did not. */
+  openPicker(text: string): boolean;
   changed(): void;
 }
 
@@ -32,6 +37,8 @@ export interface InputDriver {
   readonly editor: LineEditor | null;
   close(): void;
 }
+
+const PICKER_KEYS: Record<string, 'up' | 'down' | 'enter' | 'escape'> = { up: 'up', down: 'down', return: 'enter', enter: 'enter', escape: 'escape' };
 
 const COMMAND_MENU_KEYS: Record<string, MenuAction> = { up: 'up', down: 'down', tab: 'complete', return: 'accept', escape: 'close' };
 
@@ -117,12 +124,29 @@ export class RawInput implements InputDriver {
   }
 
   private handleTyping(str: string | undefined, key: Key | undefined): void {
+    if (this.handlePickerKey(key)) return;
     if (this.handleMenuKey(key)) return;
     const name = key?.name ?? '';
     if (name === 'escape') this.handlers.interrupt('escape');
     else if (name === 'return') this.handleEnter();
     else if (name === 'enter' || (key?.ctrl === true && name === 'j')) this.edit(() => this.editor.insert('\n'));
     else if (applyEditKey(this.editor, str, key)) this.handlers.changed();
+  }
+
+  /** Arrows, Enter and Esc go to the agent picker while it is open; any other key closes it and types. Down on an empty input opens it. */
+  private handlePickerKey(key: Key | undefined): boolean {
+    if (key?.ctrl === true || (key?.meta === true && !isEscape(key))) return false;
+    const name = key?.name ?? '';
+    if (this.handlers.pickerOpen()) {
+      const action = PICKER_KEYS[name];
+      if (action !== undefined) {
+        this.handlers.picker(action);
+        return true;
+      }
+      this.handlers.picker('escape');
+      return false;
+    }
+    return name === 'down' && this.editor.text === '' && this.handlers.openPicker(this.editor.text);
   }
 
   /** Arrows, Tab, Enter and Esc go to the slash-command menu while it is open. */

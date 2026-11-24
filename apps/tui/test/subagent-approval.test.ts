@@ -48,13 +48,28 @@ describe('subagent approvals in the TUI', () => {
     await until(() => screen().includes('asks for permission'), screen);
     expect(screen()).toMatch(/subagent writer \(session [0-9a-f]{8}\) asks for permission/);
     expect(screen()).toContain('Allow write {"text":"hello"}');
-    expect(screen()).toMatch(/● writer {2}waiting for approval \d+s/);
-    expect(screen()).toContain('task: write the file');
+    expect(screen()).toMatch(/● writer {2}\[subagent\] {2}waiting for approval \d+s/);
     input.write('y');
 
     await until(() => screen().includes('PARENT-DONE'), screen);
-    expect(screen()).toContain('[writer]');
-    expect(screen()).toContain('✓ answered');
+    // Main shows only that it answered and what it concluded; its tool calls stay in its own view.
+    expect(screen()).toContain('[writer] ✓ answered: CHILD-WROTE');
+    expect(screen()).not.toMatch(/\[writer\] ⏺ write/);
+
+    // Down on the empty input opens the picker on the agent; Enter shows its own transcript.
+    input.write('\u001b[B');
+    await until(() => screen().includes('Enter show'), screen);
+    input.write('\r');
+    await until(() => screen().includes('its own transcript'), screen);
+    expect(screen()).toContain('[task] write the file');
+    expect(screen()).toContain('⏺ write');
+    expect(screen()).not.toContain('PARENT-DONE');
+    // Down, Enter on the main row goes back.
+    input.write('\u001b[B');
+    await until(() => screen().includes('Enter show'), screen);
+    input.write('\r');
+    await until(() => screen().includes('── main ──'), screen);
+    expect(screen()).toContain('PARENT-DONE');
     const child = daemon.kernel.sessions.tree.descendants(app.client.sessionId as never)[0];
     const childSession = child === undefined ? undefined : daemon.kernel.sessions.tree.session(child.sessionId);
     const resolved = childSession?.log.events.find((event) => event.type === 'approval/resolved');

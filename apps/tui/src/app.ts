@@ -1,7 +1,7 @@
 import type { Readable, Writable } from 'node:stream';
 import type { CommandInfo, SessionEvent, SessionId, SessionSnapshot } from '@unagent/contracts';
 import { CommandMenu, executeSlashCommand, parseSlashCommand, type CommandRunner } from './commands.ts';
-import { LineInput, RawInput, type ApprovalAction, type ApprovalKey, type InputDriver, type InputHandlers, type MenuAction } from './input.ts';
+import { LineInput, RawInput, type InputDriver, type InputHandlers, type MenuAction } from './input.ts';
 import type { Layout } from './layout.ts';
 import { ApprovalQueue, type PendingApproval } from './approvals.ts';
 import { approvalPrompt, renderEvent, renderSnapshot } from './render.ts';
@@ -12,8 +12,11 @@ import { createStyle, type Style } from './style.ts';
 import { sanitize } from './text.ts';
 import { StatusTracker } from './status.ts';
 import { SubagentFeed } from './subagent-feed.ts';
-import { TeamTracker, renderTeamEvent } from './team-view.ts';
-import { APPROVAL_OPTIONS, buildView } from './view.ts';
+import { TeamTracker, renderTeamHighlight } from './team-view.ts';
+import { ViewManager } from './views.ts';
+import { AgentNavigator } from './agent-nav.ts';
+import { ApprovalAnswerer } from './approval-answer.ts';
+import { buildView } from './view.ts';
 
 export interface TuiOptions {
   socketPath: string;
@@ -31,7 +34,6 @@ export interface TuiOptions {
 
 const DOUBLE_PRESS_MS = 1500;
 const APPROVAL_PROMPT_DELAY_MS = 150;
-const ANSWERS = { y: ['allow', 'once'], a: ['allow', 'session'], n: ['deny', 'once'] } as const;
 
 const isTty = (stream: Readable | Writable): boolean => (stream as { isTTY?: boolean }).isTTY === true;
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -50,13 +52,14 @@ export class TuiApp {
   private readonly cwd: string;
   /** The approval shown now: the oldest one still open, of this session or of a subagent below it. */
   private approval: PendingApproval | null = null;
-  private approvalSelected = 0;
   private readonly approvals: ApprovalQueue;
   private readonly status = new StatusTracker();
   private readonly subagents: SubagentFeed;
   private readonly team = new TeamTracker();
+  private readonly views: ViewManager;
+  private readonly nav: AgentNavigator;
+  private readonly answerer: ApprovalAnswerer;
   private readonly menu = new CommandMenu();
-  private answering = false;
   private running = false;
   private streamed = false;
   private thinking = false;
@@ -77,7 +80,19 @@ export class TuiApp {
       this.approval = this.approvals.current;
       this.screen.refresh();
     });
-    this.subagents = new SubagentFeed(this.approvals, { print: (line) => this.screen.print(line), refresh: () => this.screen.refresh() }, this.style);
+    this.views = new ViewManager(this.screen, this.style, (id) => this.client.agentHistory(id));
+    this.subagents = new SubagentFeed(this.approvals, this.views, this.style);
+    this.answerer = new ApprovalAnswerer({
+      current: () => this.approval,
+      respond: (requestId, decision, scope, sessionId) => this.client.respond(requestId, decision, scope, sessionId),
+      refresh: () => this.screen.refresh(),
+      unknownKey: (approval) => {
+        if (this.screen.interactive) this.showNotice('Use ↑/↓ and Enter, or press y, a or n');
+        else this.screen.print(approvalPrompt(approval.name, approval.args, this.style, approval.subagent));
+      },
+      fail: (message) => this.screen.print(this.style.red(`✗ ${sanitize(message)}`)),
+    });
+    this.nav = new AgentNavigator(this.views, this.subagents, () => this.screen.refresh(), (message) => this.showNotice(message));
     this.client = new SessionClient({
       socketPath: options.socketPath,
       cwd: options.cwd,
@@ -85,6 +100,7 @@ export class TuiApp {
       reconnectDelayMs: options.reconnectDelayMs,
       onEvent: (event) => this.onEvent(event),
       onDelta: (_turnId, text) => {
+        if (!this.views.onMain) return;
         // Answer text after thinking starts on its own line.
         if (this.thinking) {
           this.thinking = false;
@@ -94,6 +110,7 @@ export class TuiApp {
         this.screen.stream(sanitize(text));
       },
       onReasoning: (_turnId, text) => {
+        if (!this.views.onMain) return;
         if (!this.thinking) {
           this.thinking = true;
           this.screen.stream(this.style.dim('✻ '));
@@ -124,9 +141,12 @@ export class TuiApp {
       interrupt: (source) => void this.onInterruptKey(source),
       eof: () => this.close(),
       approvalPending: () => this.approval !== null,
-      approval: (action) => this.onApprovalAction(action),
+      approval: (action) => this.answerer.act(action),
       menuOpen: () => (this.menuItems()?.length ?? 0) > 0,
       menu: (action) => this.onMenuAction(action),
+      pickerOpen: () => this.nav.active,
+      picker: (action) => this.nav.act(action),
+      openPicker: (text) => this.nav.tryOpen(text),
       changed: () => {
         this.menu.textChanged(this.input.editor?.text ?? '');
         this.screen.refresh();
@@ -176,12 +196,12 @@ export class TuiApp {
 
   private view(): Layout {
     const editor = this.input.editor;
-    const approval = this.approval === null ? null : { ...this.approval, selected: this.approvalSelected, waiting: this.approvals.waiting };
+    const approval = this.approval === null ? null : { ...this.approval, selected: this.answerer.selected, waiting: this.approvals.waiting };
     return buildView(
       {
         running: this.running, frame: this.indicators.frame, approval, text: editor?.text ?? '', cursor: editor?.cursor ?? 0,
         status: this.status.state, sessionId: this.client.sessionId, cwd: this.cwd, notice: this.indicators.notice,
-        menu: this.menu.view(editor?.text ?? '', this.approval !== null), subagents: this.subagents.entries(), team: this.team.state,
+        menu: this.menu.view(editor?.text ?? '', this.approval !== null), subagents: this.subagents.entries(), panel: this.nav.panel(), team: this.team.state,
       },
       this.style,
       this.screen.width,
@@ -238,37 +258,6 @@ export class TuiApp {
     sanitize,
   };
 
-  private onApprovalAction(action: ApprovalAction): void {
-    if (this.approval === null) return;
-    if (action.type === 'move') {
-      const count = APPROVAL_OPTIONS.length;
-      this.approvalSelected = (this.approvalSelected + action.delta + count) % count;
-      this.screen.refresh();
-    } else if (action.type === 'confirm') {
-      void this.answerApproval(APPROVAL_OPTIONS[this.approvalSelected]?.key ?? 'n');
-    } else if (action.type === 'answer') {
-      void this.answerApproval(action.key);
-    } else if (this.screen.interactive) {
-      this.showNotice('Use ↑/↓ and Enter, or press y, a or n');
-    } else {
-      this.screen.print(approvalPrompt(this.approval.name, this.approval.args, this.style, this.approval.subagent));
-    }
-  }
-
-  private async answerApproval(key: ApprovalKey): Promise<void> {
-    const approval = this.approval;
-    if (approval === null || this.answering) return;
-    const [decision, scope] = ANSWERS[key];
-    this.answering = true;
-    try {
-      await this.client.respond(approval.requestId, decision, scope, approval.sessionId ?? undefined);
-    } catch (error) {
-      this.screen.print(this.style.red(`✗ ${sanitize(errorText(error))}`));
-    } finally {
-      this.answering = false;
-    }
-  }
-
   private onEvent(event: SessionEvent): void {
     this.status.apply(event);
     if (event.type === 'turn/started') this.setRunning(true);
@@ -281,22 +270,26 @@ export class TuiApp {
     const wasStreamed = this.streamed;
     if (event.type === 'model/message' || event.type === 'model/attempt' || event.type === 'turn/completed') this.finishStream();
     this.team.apply(event);
-    const text = renderTeamEvent(event, this.style) ?? renderEvent(event, wasStreamed && event.type === 'model/message', this.style);
-    if (text !== null) this.screen.print(text);
-    else this.screen.refresh();
+    if (event.type.startsWith('team/')) {
+      this.views.print(renderTeamHighlight(event, this.style));
+      return;
+    }
+    // Streamed text is on screen already; the main view keeps the whole message for when it is shown again.
+    const shown = renderEvent(event, wasStreamed && event.type === 'model/message', this.style);
+    this.views.print(shown, event.type === 'model/message' ? renderEvent(event, false, this.style) : shown);
   }
 
   private onSnapshot(snapshot: SessionSnapshot): void {
     this.status.setUsage(snapshot.usage);
     this.team.reset(snapshot);
     this.setRunning(snapshot.state === 'running');
-    for (const line of renderSnapshot(snapshot, this.style)) this.screen.print(line);
+    for (const line of renderSnapshot(snapshot, this.style)) this.views.print(line);
     for (const pending of snapshot.pendingApprovals) this.approvals.requested({ ...pending, sessionId: null, subagent: null }, true);
   }
 
   private showApproval(approval: PendingApproval): void {
     this.approval = approval;
-    this.approvalSelected = 0;
+    this.answerer.selected = 0;
     if (this.screen.interactive) this.screen.refresh();
     else this.screen.print(approvalPrompt(approval.name, approval.args, this.style, approval.subagent));
   }
