@@ -7,6 +7,7 @@ import type { CallId, Disposer, JsonValue, SessionId } from './ids.ts';
 import type { ToolResult } from './messages.ts';
 import type { ModelProvider } from './model.ts';
 import type { PluginEventSpec, PluginRecoveryHook } from './plugin-events.ts';
+import type { PluginStore } from './plugin-store.ts';
 import type { SessionStore } from './store.ts';
 import type { MultiagentProvider } from './multiagent.ts';
 import type { ExecContext, SchemaValidator, ToolAnnotations, ToolDefinition, WorkspaceProvider } from './tool.ts';
@@ -39,6 +40,8 @@ export interface Services {
   tools: ToolRegistry;
   commands: CommandRegistry;
   prompt: PromptBuilder;
+  /** Model-written plugins on disk; optional. */
+  pluginStore: PluginStore;
 }
 export type ServiceKey = keyof Services & string;
 

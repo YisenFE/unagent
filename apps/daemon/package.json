@@ -20,6 +20,7 @@
     "@unagent/plugin-loop-default": "workspace:*",
     "@unagent/plugin-model-anthropic": "workspace:*",
     "@unagent/plugin-model-openai-compat": "workspace:*",
+    "@unagent/plugin-plugin-store-local": "workspace:*",
     "@unagent/plugin-prompt-default": "workspace:*",
     "@unagent/plugin-store-jsonl": "workspace:*",
     "@unagent/plugin-multiagent-default": "workspace:*",

@@ -7,6 +7,7 @@ import { approvalClient } from '@unagent/plugin-approval-client';
 import { commandsCore } from '@unagent/plugin-commands-core';
 import { contextDefault } from '@unagent/plugin-context-default';
 import { loopDefault } from '@unagent/plugin-loop-default';
+import { pluginStoreLocal } from '@unagent/plugin-plugin-store-local';
 import { promptDefault } from '@unagent/plugin-prompt-default';
 import { modelAnthropic } from '@unagent/plugin-model-anthropic';
 import { modelOpenAiCompat } from '@unagent/plugin-model-openai-compat';
@@ -26,6 +27,7 @@ export const BUILTIN_PLUGINS: Record<string, PluginDefinition<unknown>> = {
   'commands-core': commandsCore,
   'context-default': contextDefault,
   'loop-default': loopDefault,
+  'plugin-store-local': pluginStoreLocal,
   'prompt-default': promptDefault,
   'model-anthropic': modelAnthropic,
   'model-openai-compat': modelOpenAiCompat,
@@ -46,6 +48,7 @@ const mainModel = (settings: Settings): PluginEntry => {
 /** Default profile built from ~/.unAgent/settings.toml: JSONL store under the data dir, client approvals. */
 export const defaultProfile = (dataDir: string, settings: Settings): PluginEntry[] => [
   { plugin: storeJsonl, config: { dir: join(dataDir, 'sessions') } },
+  { plugin: pluginStoreLocal, config: { dir: join(dataDir, 'plugins') } },
   mainModel(settings),
   { plugin: approvalClient, config: settings.approval },
   { plugin: validatorAjv },
