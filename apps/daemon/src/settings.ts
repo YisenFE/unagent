@@ -2,12 +2,17 @@ import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { HarnessError, isHarnessError } from '@unagent/contracts';
 import { resolveApprovalConfig, type ApprovalClientConfig } from '@unagent/plugin-approval-client';
+import type { SubagentCatalog } from '@unagent/kernel';
 import { TomlError, parse } from 'smol-toml';
+import { BUILTIN_PLUGINS } from './profile.ts';
+import { hasInlineKey, readSubagents } from './subagent-settings.ts';
 
 /** ~/.unAgent/settings.toml after validation. Keys are snake_case in the file, camelCase here. */
 export interface Settings {
   model: ModelSettings;
   approval: ApprovalClientConfig;
+  /** What the main agent may compose subagents from; see subagent-settings.ts. */
+  subagents?: SubagentCatalog;
 }
 
 export interface ModelSettings {
@@ -188,7 +193,8 @@ const parseToml = (file: string, text: string): Record<string, unknown> => {
 
 export const parseSettings = (file: string, text: string): Settings => {
   const root = parseToml(file, text);
-  return { model: readModel(file, root.model), approval: readApproval(file, root.approval) };
+  const subagents = readSubagents(file, root.subagents, BUILTIN_PLUGINS);
+  return { model: readModel(file, root.model), approval: readApproval(file, root.approval), ...(subagents === undefined ? {} : { subagents }) };
 };
 
 /** Environment variables override single model fields, so one-off runs need no file edit. */
@@ -287,7 +293,7 @@ export const loadSettings = async (file: string): Promise<LoadResult> => {
     warnings.push('approval.mode is "allow-all": every tool call (including shell and write_file) runs without asking');
   }
   const mode = (await stat(file)).mode & 0o777;
-  if (settings.model.apiKey !== undefined && (mode & 0o077) !== 0) {
+  if ((settings.model.apiKey !== undefined || hasInlineKey(settings.subagents)) && (mode & 0o077) !== 0) {
     warnings.push(`${file} contains an API key and is readable by other users (mode ${mode.toString(8)}); run: chmod 600 ${file}`);
   }
   return { status: 'loaded', settings, warnings };

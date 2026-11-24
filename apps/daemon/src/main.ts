@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { createKernel } from '@unagent/kernel';
+import { createKernel, type SubagentCatalog } from '@unagent/kernel';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { computeBuildId, defaultSocketPath, hashText, settingsPath, unagentHome } from '@unagent/protocol';
@@ -28,6 +28,8 @@ const socketPath = resolve(values.socket ?? defaultSocketPath(dataDir));
 
 /** Kernel session settings; only settings.toml can change them (profile files configure plugins only). */
 let sessionConfig: { maxContextTokens?: number } = {};
+/** Subagent catalog from settings.toml; profile files do not define one. */
+let subagents: SubagentCatalog | undefined;
 /** Settings file this daemon runs with, reported to clients so they can spot later edits. */
 let loadedSettings: { path: string; hash: string } | null = null;
 
@@ -42,11 +44,12 @@ const buildPlugins = async () => {
   loadedSettings = { path: file, hash: hashText(await readFile(file, 'utf8')) };
   const settings = applyEnvOverrides(loaded.settings, process.env);
   sessionConfig = { maxContextTokens: settings.model.contextWindow };
+  subagents = settings.subagents;
   return defaultProfile(dataDir, settings);
 };
 
 const plugins = await buildPlugins().catch((error: unknown) => exitWith(error instanceof Error ? error.message : String(error)));
-const kernel = await createKernel({ plugins, session: sessionConfig }).catch((error: unknown) => exitWith(error instanceof Error ? error.message : String(error)));
+const kernel = await createKernel({ plugins, session: sessionConfig, ...(subagents === undefined ? {} : { subagents }) }).catch((error: unknown) => exitWith(error instanceof Error ? error.message : String(error)));
 const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
 const build = await computeBuildId(repoRoot);
 const control = {
