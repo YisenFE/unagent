@@ -12,6 +12,7 @@ import { Session, type SessionConfig } from './session.ts';
 import { filteredToolRegistry, layeredToolRegistry } from '../tools/registry.ts';
 import type { Composition, PreparedCatalog } from './catalog.ts';
 import { AgentTree, type ChildPlan } from './agent-tree.ts';
+import type { MountRegistry } from '../mounts/registry.ts';
 
 export interface CreateSessionOptions {
   cwd: string;
@@ -45,6 +46,7 @@ export class SessionManager {
   private readonly events: PluginEventRegistry;
   private readonly teamTools: ReadonlySet<string>;
   private readonly catalog: PreparedCatalog;
+  private readonly mounts: { registry: MountRegistry; tools: ReadonlySet<string> };
   /** Open subagents of live sessions. */
   readonly tree: AgentTree;
   protected readonly live = new Map<SessionId, Session>();
@@ -52,8 +54,10 @@ export class SessionManager {
   private readonly compositions = new Map<SessionId, Composition | null>();
 
   constructor(
-    profile: Scope, config: SessionConfig, events: PluginEventRegistry, teamTools: ReadonlySet<string>, catalog: PreparedCatalog, now: () => number = Date.now,
+    profile: Scope, config: SessionConfig, events: PluginEventRegistry, teamTools: ReadonlySet<string>, catalog: PreparedCatalog,
+    mounts: { registry: MountRegistry; tools: ReadonlySet<string> }, now: () => number = Date.now,
   ) {
+    this.mounts = mounts;
     this.profile = profile;
     this.config = config;
     this.events = events;
@@ -78,6 +82,8 @@ export class SessionManager {
       parent: { sessionId: parent.id, callId }, name: plan.name, depth: plan.depth, tools: plan.tools, kind: plan.kind, composition: plan.composition,
     });
     await child.inheritApprovalPolicy(parent.approvalPolicy());
+    // A child starts with what its launcher loaded; later changes on either side stay their own.
+    await child.inheritMounts(parent.mountedPlugins());
     return child;
   }
 
@@ -137,6 +143,13 @@ export class SessionManager {
     });
     const recovery = await recoverLog(log, stored.droppedBytes);
     await runPluginRecovery(log, session.scope, this.events, id);
+    try {
+      await session.restoreMounts();
+    } catch (error) {
+      // Running it without the plugins it loaded would silently change how it behaves.
+      await session.close();
+      throw error;
+    }
     if (recovery.requeued.length > 0) session.enqueue(recovery.requeued);
     return { session, recovery };
   }
@@ -202,6 +215,8 @@ export class SessionManager {
       teamTools: this.teamTools,
       spawnRisk: (args) => this.catalog.spawnRisk(args),
       spawnHandle: (callId, signal, args) => this.tree.handle(session, callId, signal, args),
+      mountable: this.mounts.registry,
+      mountTools: this.mounts.tools,
     });
     this.live.set(id, session);
     this.compositions.set(id, lineage.composition ?? null);

@@ -116,6 +116,8 @@ export interface PluginContext {
 
 export interface PluginDefinition<C = unknown> {
   name: string;
+  /** What it is for; shown to an agent when the plugin is registered as loadable at runtime. */
+  description?: string;
   /** Services that must exist before `apply` runs; drives activation order. */
   inject?: ServiceKey[];
   /** Services this plugin provides; duplicates within one scope are rejected at load time. */

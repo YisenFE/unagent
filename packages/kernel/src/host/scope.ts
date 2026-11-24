@@ -11,6 +11,8 @@ export class Scope {
   private readonly disposers: Disposer[] = [];
   private readonly children = new Set<Scope>();
   private readonly hookTable = new Map<string, unknown[]>();
+  /** Child scopes whose own hooks also run for this scope, after its own (plugins mounted into a session). */
+  private readonly attached: Scope[] = [];
   private disposed = false;
 
   constructor(name: string, parent?: Scope) {
@@ -62,10 +64,20 @@ export class Scope {
     };
   }
 
-  /** Handlers from the root down to this scope, in registration order. */
+  /** Handlers from the root down to this scope, in registration order, then those of attached scopes. */
   hooks(name: string): unknown[] {
     const own = this.hookTable.get(name) ?? [];
-    return [...(this.parent?.hooks(name) ?? []), ...own];
+    return [...(this.parent?.hooks(name) ?? []), ...own, ...this.attached.flatMap((scope) => scope.hookTable.get(name) ?? [])];
+  }
+
+  /** Makes the hooks `child` registers itself run for this scope too, until the returned disposer runs. */
+  attachHooks(child: Scope): Disposer {
+    this.assertLive();
+    this.attached.push(child);
+    return () => {
+      const index = this.attached.indexOf(child);
+      if (index >= 0) this.attached.splice(index, 1);
+    };
   }
 
   defer(disposer: Disposer): void {

@@ -2,6 +2,8 @@ import type { CallId, ExecContext, Risk, SessionApprovalPolicy, SessionId, Spawn
 import { runWaterfall } from '../host/hooks.ts';
 import type { Scope } from '../host/scope.ts';
 import type { EventLog } from '../log/event-log.ts';
+import type { MountTable } from '../mounts/table.ts';
+import { PLUGIN_CALL } from '../mounts/tools.ts';
 import { requestApproval } from './approval.ts';
 import { runAfterExecute, runBeforeApproval } from './stages.ts';
 
@@ -22,6 +24,9 @@ export interface PipelineOptions {
   spawnRisk: (args: ToolCall['args']) => Risk;
   /** The SpawnHandle for one call; it reaches only this session's subagents, and `signal` interrupts their tasks. */
   spawnHandle: (callId: CallId, signal: AbortSignal, args: ToolCall['args']) => SpawnHandle;
+  /** This agent's runtime plugins; the kernel's plugin_* tools (`mountTools`) act on it. */
+  mounts: MountTable;
+  mountTools: ReadonlySet<string>;
 }
 
 const error = (code: Extract<ToolResult, { status: 'error' }>['code'], message: string): ToolResult => ({ status: 'error', code, message });
@@ -58,12 +63,34 @@ export class ToolPipeline {
   async decide(call: ToolCall, turnId: TurnId, signal: AbortSignal): Promise<ToolResult> {
     if (signal.aborted) return NOT_EXECUTED;
     const { scope } = this.options;
-    const tool = scope.get('tools').get(call.name);
-    if (tool === undefined) return error('unknown_tool', `no tool named "${call.name}"`);
+    const found = scope.get('tools').get(call.name);
+    if (found === undefined) return error('unknown_tool', `no tool named "${call.name}"`);
     const validator = scope.tryGet('validator');
     if (validator === undefined) return error('invalid_input', 'no schema validator is configured; refusing to run tools');
-    const invalid = validator.validate(tool.input, call.args);
+    const invalid = validator.validate(found.input, call.args);
     if (invalid !== null) return error('invalid_input', invalid);
+    const resolved = this.resolvePluginCall(found, call);
+    if ('status' in resolved) return resolved;
+    return this.decideResolved(resolved.call, resolved.tool, turnId, signal);
+  }
+
+  /**
+   * plugin_call runs a tool of a loaded plugin: from here on the call is that
+   * tool, named `<plugin>.<tool>`, with the inner input, so validation,
+   * gates, approval and session allows all apply to the real tool.
+   */
+  private resolvePluginCall(tool: ToolDefinition, call: ToolCall): { tool: ToolDefinition; call: ToolCall } | ToolResult {
+    if (tool.name !== PLUGIN_CALL || !this.options.mountTools.has(PLUGIN_CALL)) return { tool, call };
+    const args = call.args as { plugin: string; tool: string; input: ToolCall['args'] };
+    const inner = this.options.mounts.tool(args.plugin, args.tool);
+    if (inner === undefined) return error('unknown_tool', `no tool "${args.tool}" in a loaded plugin "${args.plugin}"; see plugin_list`);
+    const resolved = { ...inner, name: `${args.plugin}.${args.tool}` };
+    const invalid = this.options.scope.get('validator').validate(inner.input, args.input);
+    return invalid === null ? { tool: resolved, call: { ...call, name: resolved.name, args: args.input } } : error('invalid_input', invalid);
+  }
+
+  private async decideResolved(call: ToolCall, tool: ToolDefinition, turnId: TurnId, signal: AbortSignal): Promise<ToolResult> {
+    const { scope } = this.options;
     // A tool the user denied for this session is refused by the kernel itself, whatever the approver does.
     if (this.options.sessionPolicy()?.denyTools.includes(tool.name) === true) {
       return error('denied', 'denied for this session (/approval); the call was not executed');
@@ -105,6 +132,7 @@ export class ToolPipeline {
     const shell = { exec: (command: string, options: { timeoutMs: number; signal: AbortSignal }) => workspace.shell.exec(command, { ...options, sandbox: fullAccess ? 'off' as const : 'on' as const }) };
     const ctx: ExecContext = { sessionId, turnId, callId: call.id, cwd, signal, fs: workspace.fs, shell };
     if (this.options.teamTools.has(tool.name)) ctx.spawn = this.options.spawnHandle(call.id, signal, call.args);
+    if (this.options.mountTools.has(tool.name)) ctx.mounts = this.options.mounts.handle();
     let settled = false;
     const running = runWaterfall(scope, 'tool/execute', { tool, input: call.args, ctx }, (value) => value.tool.execute(value.input, value.ctx))
       .catch((cause: unknown) => error('failed', cause instanceof Error ? cause.message : String(cause)))

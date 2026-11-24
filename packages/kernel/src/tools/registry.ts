@@ -2,6 +2,8 @@ import { HarnessError, type ToolDefinition, type ToolRegistry } from '@unagent/c
 
 const TOOL_NAME = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
 
+export const isToolName = (name: string): boolean => TOOL_NAME.test(name);
+
 export const createToolRegistry = (): ToolRegistry => {
   const tools = new Map<string, ToolDefinition>();
   return {

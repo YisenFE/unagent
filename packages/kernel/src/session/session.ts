@@ -3,6 +3,8 @@ import { runEmit } from '../host/hooks.ts';
 import type { Scope } from '../host/scope.ts';
 import { newInputId } from '../ids.ts';
 import type { EventLog } from '../log/event-log.ts';
+import { EMPTY_MOUNTS, type MountRegistry } from '../mounts/registry.ts';
+import { MountTable } from '../mounts/table.ts';
 import { ToolPipeline } from '../tools/pipeline.ts';
 import { latestPolicy, normalizePolicy } from '../tools/session-policy.ts';
 import { runTurn } from './turn.ts';
@@ -47,6 +49,9 @@ export interface SessionInit {
   spawnRisk?: (args: JsonValue) => 'low' | 'high';
   /** The SpawnHandle for one call of a delegation tool. */
   spawnHandle?: (callId: CallId, signal: AbortSignal, args: JsonValue) => SpawnHandle;
+  /** Plugins this agent may load at runtime, and the kernel tools that load them. */
+  mountable?: MountRegistry;
+  mountTools?: ReadonlySet<string>;
 }
 
 const NO_SPAWN = (): SpawnHandle => {
@@ -66,6 +71,7 @@ export class Session {
   readonly allowedTools: readonly string[] | null;
   private readonly init: SessionInit;
   private readonly pipeline: ToolPipeline;
+  private readonly mounts: MountTable;
   private readonly inbox: InputId[] = [];
   private readonly listeners = new Set<(update: SessionUpdate) => void>();
   private stateValue: SessionState = 'idle';
@@ -82,6 +88,7 @@ export class Session {
     this.depth = init.depth ?? 0;
     this.allowedTools = init.tools ?? null;
     this.approvalPolicyValue = latestPolicy(init.log.events);
+    this.mounts = new MountTable(init.scope, init.mountable ?? EMPTY_MOUNTS, init.log);
     this.pipeline = new ToolPipeline({
       scope: init.scope, log: init.log, sessionId: init.id, cwd: init.cwd, workspace: init.workspace,
       approvalTimeoutMs: init.config.approvalTimeoutMs, spillChars: init.config.spillChars, now: init.now ?? Date.now,
@@ -89,6 +96,8 @@ export class Session {
       teamTools: init.teamTools ?? new Set(),
       spawnHandle: init.spawnHandle ?? NO_SPAWN,
       spawnRisk: init.spawnRisk ?? (() => 'low'),
+      mounts: this.mounts,
+      mountTools: init.mountTools ?? new Set(),
     });
     init.log.subscribe((event) => {
       runEmit(init.scope, 'session/event', event, () => undefined);
@@ -135,6 +144,21 @@ export class Session {
   /** Names of the tools this session may use. */
   toolNames(): string[] {
     return this.init.scope.get('tools').list().map((tool) => tool.name);
+  }
+
+  /** Plugins this agent loaded at runtime, in load order; an agent it starts gets the same. */
+  mountedPlugins(): string[] {
+    return this.mounts.names();
+  }
+
+  /** Loads plugins into a new child agent before its first turn; logged as done by the kernel. */
+  async inheritMounts(names: readonly string[]): Promise<void> {
+    for (const name of names) await this.mounts.load(name, 'kernel:launcher');
+  }
+
+  /** Reloads what the log leaves loaded; used on resume, before any turn runs. */
+  restoreMounts(): Promise<void> {
+    return this.mounts.restore(this.log.events);
   }
 
   /** Resolves a path inside this session's workspace; rejects paths outside it. */
@@ -221,6 +245,8 @@ export class Session {
   private async drain(): Promise<void> {
     while (this.inbox.length > 0) {
       const inputIds = this.inbox.splice(0);
+      // A loop or context loaded during the previous turn takes over now, never mid-turn.
+      await this.mounts.applyPending();
       this.turnAbort = new AbortController();
       await runTurn({
         scope: this.init.scope, log: this.log, pipeline: this.pipeline, cwd: this.cwd,

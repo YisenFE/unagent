@@ -2,6 +2,7 @@ import type { CallId, InputId, JsonValue, RequestId, SessionId, TurnId } from '.
 import type { SessionApprovalPolicy } from './approval.ts';
 import type { AssistantMessage, ToolResult, TurnOutcome } from './messages.ts';
 import type { TokenUsage } from './model.ts';
+import type { MountSlot } from './mount.ts';
 import type { AgentKind, AgentProfileSpec, MessageKind, TaskStatus } from './multiagent.ts';
 
 export const SESSION_FORMAT_VERSION = 1;
@@ -53,6 +54,12 @@ export interface SessionEventMap {
   /** Too many messages, or two agents going back and forth without a decision; only closing is allowed afterwards. */
   'team/channel-paused': { channel: string; reason: string };
   'team/channel-closed': { channel: string; by: string; resolution: string };
+  /**
+   * A registered plugin was loaded into this agent at runtime; `by` is "model", or "kernel:launcher" when copied
+   * from the agent that started it. Resume reloads what these events leave loaded.
+   */
+  'mount/loaded': { name: string; slot: MountSlot; by: string };
+  'mount/unloaded': { name: string; slot: MountSlot; by: string; reason: string };
   /** An event a plugin defined (see plugin-events.ts); `name` is `<plugin>/<event>`. */
   'plugin/event': { plugin: string; name: string; payload: JsonValue; modelVisible: boolean; ignorable: boolean };
 }
@@ -83,6 +90,8 @@ export const DURABLE_EVENTS: ReadonlySet<SessionEventType> = new Set<SessionEven
   'turn/completed',
   'log/repaired',
   'plugin/event',
+  'mount/loaded',
+  'mount/unloaded',
   'team/task',
   'team/channel-opened',
   'team/message',

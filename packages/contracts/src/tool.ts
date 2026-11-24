@@ -1,5 +1,6 @@
 import type { CallId, JsonSchema, JsonValue, SessionId, TurnId } from './ids.ts';
 import type { ToolResult } from './messages.ts';
+import type { MountHandle } from './mount.ts';
 import type { SpawnHandle } from './multiagent.ts';
 
 export interface FsCapability {
@@ -37,6 +38,8 @@ export interface ExecContext {
   shell: ShellCapability;
   /** Present only for tools declared by a multiagent@1 plugin. */
   spawn?: SpawnHandle;
+  /** Present only for the kernel's plugin_* tools; acts on the calling agent. */
+  mounts?: MountHandle;
 }
 
 export interface ToolAnnotations {

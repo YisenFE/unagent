@@ -1,4 +1,4 @@
-import { MULTIAGENT_CONTRACTS, type PluginEntry } from '@unagent/contracts';
+import { MULTIAGENT_CONTRACTS, type MountablePlugin, type PluginEntry } from '@unagent/contracts';
 import { requireContract } from './host/contracts.ts';
 import { CommandBus } from './bus/command-bus.ts';
 import { createCommandRegistry } from './commands/registry.ts';
@@ -9,6 +9,8 @@ import { prepareCatalog, type AgentCatalog } from './session/catalog.ts';
 import { SessionManager } from './session/manager.ts';
 import { DEFAULT_SESSION_CONFIG, type SessionConfig } from './session/session.ts';
 import { createToolRegistry } from './tools/registry.ts';
+import { EMPTY_MOUNTS, prepareMounts, type MountRegistry } from './mounts/registry.ts';
+import { MOUNT_TOOLS } from './mounts/tools.ts';
 
 export type { CatalogCapability, CatalogModel, CatalogPreset, AgentCatalog } from './session/catalog.ts';
 
@@ -16,6 +18,8 @@ export interface KernelOptions {
   plugins: readonly PluginEntry[];
   /** Models, capabilities and presets a subagent may be composed from. Only names reach the model. */
   subagents?: AgentCatalog;
+  /** Plugins an agent may load, replace and unload while it runs (plugin_load). Operator-chosen; only names reach the model. */
+  mountable?: readonly MountablePlugin[];
   session?: Partial<SessionConfig>;
   now?: () => number;
 }
@@ -42,6 +46,8 @@ export const createKernel = async (options: KernelOptions): Promise<Kernel> => {
   let events: PluginEventRegistry;
   let catalog: Awaited<ReturnType<typeof prepareCatalog>>;
   const teamTools = new Set<string>();
+  const mountTools = new Set<string>();
+  let mounts: MountRegistry = EMPTY_MOUNTS;
   try {
     await loadPlugins(profile, options.plugins);
     events = checkProfile(profile, options.plugins);
@@ -54,11 +60,20 @@ export const createKernel = async (options: KernelOptions): Promise<Kernel> => {
         teamTools.add(tool.name);
       }
     }
+    if ((options.mountable ?? []).length > 0) {
+      const modelVisible = options.plugins.flatMap(({ plugin }) => (plugin.events ?? []).filter((spec) => spec.modelVisible).map((spec) => spec.name));
+      mounts = await prepareMounts(profile, options.mountable ?? [], modelVisible);
+      // Registered by the kernel, and only these receive a MountHandle.
+      for (const tool of MOUNT_TOOLS) {
+        profile.defer(profile.get('tools').register(tool));
+        mountTools.add(tool.name);
+      }
+    }
   } catch (error) {
     await root.dispose();
     throw error;
   }
-  const sessions = new SessionManager(profile, { ...DEFAULT_SESSION_CONFIG, ...options.session }, events, teamTools, catalog, options.now);
+  const sessions = new SessionManager(profile, { ...DEFAULT_SESSION_CONFIG, ...options.session }, events, teamTools, catalog, { registry: mounts, tools: mountTools }, options.now);
   return {
     root,
     profile,
