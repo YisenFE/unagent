@@ -100,7 +100,10 @@ export class ToolPipeline {
 
   private async execute(call: ToolCall, tool: ToolDefinition, turnId: TurnId, signal: AbortSignal): Promise<ToolResult> {
     const { scope, log, sessionId, cwd, workspace } = this.options;
-    const ctx: ExecContext = { sessionId, turnId, callId: call.id, cwd, signal, fs: workspace.fs, shell: workspace.shell };
+    // Full access (allow-all) also lifts the OS sandbox, like Codex's full-access mode; every other mode keeps it.
+    const fullAccess = (this.options.sessionPolicy()?.mode ?? scope.tryGet('approver')?.describe?.().mode) === 'allow-all';
+    const shell = { exec: (command: string, options: { timeoutMs: number; signal: AbortSignal }) => workspace.shell.exec(command, { ...options, sandbox: fullAccess ? 'off' as const : 'on' as const }) };
+    const ctx: ExecContext = { sessionId, turnId, callId: call.id, cwd, signal, fs: workspace.fs, shell };
     if (this.options.teamTools.has(tool.name)) ctx.spawn = this.options.spawnHandle(call.id, signal, call.args);
     let settled = false;
     const running = runWaterfall(scope, 'tool/execute', { tool, input: call.args, ctx }, (value) => value.tool.execute(value.input, value.ctx))

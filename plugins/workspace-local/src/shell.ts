@@ -14,14 +14,14 @@ const killGroup = (pid: number | undefined): void => {
 };
 
 /**
- * Runs `/bin/sh -c` in the workspace root, inside the OS sandbox unless
- * `sandbox.mode` is "off": writes only to the workspace and temp, no reads of
- * credential directories, no network unless configured.
+ * Runs `/bin/sh -c` in the workspace root inside the OS sandbox (writes only to
+ * the workspace and temp, no reads of credential directories, no network).
+ * `sandbox: 'off'` runs it with the user's full access.
  */
 export const localShell = (root: string, sandbox: SandboxConfig = DEFAULT_SANDBOX): ShellCapability => ({
-  exec(command, { timeoutMs, signal }) {
+  exec(command, { timeoutMs, signal, sandbox: wanted }) {
     return new Promise<ShellResult>((resolve, reject) => {
-      const launch = launchFor(root, command, sandbox);
+      const launch = launchFor(root, command, wanted === 'off' ? { ...sandbox, mode: 'off' } : sandbox);
       const child = spawn(launch.file, launch.args, { cwd: root, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
       let stdout = '';
       let stderr = '';

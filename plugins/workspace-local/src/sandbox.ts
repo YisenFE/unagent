@@ -6,7 +6,7 @@ import { HarnessError } from '@unagent/contracts';
 /**
  * How shell commands are confined. `auto` uses the OS sandbox (macOS
  * sandbox-exec, Linux bubblewrap) and refuses to run when none is available;
- * `off` runs commands with the daemon user's full access.
+ * `off` runs commands with the user's full access (allow-all).
  */
 export interface SandboxConfig {
   mode: 'auto' | 'off';
@@ -106,7 +106,7 @@ export const launchFor = (root: string, command: string, config: SandboxConfig, 
   throw new HarnessError(
     'config_invalid',
     platform === 'linux'
-      ? 'shell commands run sandboxed, but bubblewrap (bwrap) is not installed; install it, or set [sandbox] mode = "off" in settings.toml'
-      : `no OS sandbox is available on ${platform}; set [sandbox] mode = "off" in settings.toml to run commands unsandboxed`,
+      ? 'shell commands run sandboxed, but bubblewrap (bwrap) is not installed; install it, or switch approval to allow-all (full access, no sandbox) with /approval'
+      : `no OS sandbox is available on ${platform}; switch approval to allow-all (full access, no sandbox) with /approval to run commands`,
   );
 };

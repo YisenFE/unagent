@@ -2,7 +2,7 @@ import { mkdtemp, realpath } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_SANDBOX, bwrapArgs, launchFor, localShell, resolveSandboxConfig, seatbeltProfile, type SandboxConfig } from '../src/index.ts';
+import { DEFAULT_SANDBOX, bwrapArgs, launchFor, localShell, seatbeltProfile, type SandboxConfig } from '../src/index.ts';
 
 const config: SandboxConfig = { mode: 'auto', network: false, writable: ['/opt/cache'], denyRead: ['/home/u/.ssh'] };
 
@@ -30,13 +30,6 @@ describe('shell sandbox', () => {
     expect(launchFor('/w', 'ls', { ...config, mode: 'off' }, 'win32')).toEqual({ file: '/bin/sh', args: ['-c', 'ls'], sandbox: null });
   });
 
-  it('keeps credentials and unAgent settings hidden even when the user adds paths', () => {
-    const resolved = resolveSandboxConfig({ mode: 'auto', denyRead: ['/data/private'] });
-    expect(resolved.denyRead).toEqual(expect.arrayContaining([join(homedir(), '.ssh'), join(homedir(), '.unAgent'), '/data/private']));
-    expect(() => resolveSandboxConfig({ mode: 'loose' })).toThrow(/"sandbox.mode" must be "auto" or "off"/);
-    expect(() => resolveSandboxConfig({ writable: ['relative/dir'] })).toThrow(/absolute paths/);
-  });
-
   it.runIf(process.platform === 'darwin')('confines a real command on macOS', async () => {
     const root = await realpath(await mkdtemp(join(tmpdir(), 'ua-sbx-')));
     const shell = localShell(root, DEFAULT_SANDBOX);
@@ -47,5 +40,8 @@ describe('shell sandbox', () => {
     expect(escape.stderr).toContain('Operation not permitted');
     expect((await run(`ls ${join(homedir(), '.unAgent')}`)).exitCode).not.toBe(0);
     expect((await run('git --version')).exitCode).toBe(0);
+    // Full access (allow-all) lifts the sandbox.
+    const unsandboxed = await shell.exec(`ls ${join(homedir(), '.unAgent')} >/dev/null && echo seen`, { timeoutMs: 10_000, signal: new AbortController().signal, sandbox: 'off' });
+    expect(unsandboxed.stdout.trim()).toBe('seen');
   });
 });

@@ -19,7 +19,11 @@ export interface ShellResult {
 }
 
 export interface ShellCapability {
-  exec(command: string, options: { timeoutMs: number; signal: AbortSignal }): Promise<ShellResult>;
+  /**
+   * `sandbox: 'off'` runs with the user's full access; the kernel sets it only
+   * when the approval mode is allow-all ("full access"). Default: sandboxed.
+   */
+  exec(command: string, options: { timeoutMs: number; signal: AbortSignal; sandbox?: 'on' | 'off' }): Promise<ShellResult>;
 }
 
 /** Capability view handed to a tool; tools never touch the OS directly. */

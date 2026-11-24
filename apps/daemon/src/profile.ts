@@ -58,7 +58,7 @@ export const defaultProfile = (dataDir: string, settings: Settings): PluginEntry
   { plugin: commandsCore },
   { plugin: loopDefault },
   { plugin: contextDefault },
-  { plugin: workspaceLocal, ...(settings.sandbox === undefined ? {} : { config: { sandbox: settings.sandbox } }) },
+  { plugin: workspaceLocal },
   { plugin: promptDefault },
   { plugin: multiagentDefault },
 ];
