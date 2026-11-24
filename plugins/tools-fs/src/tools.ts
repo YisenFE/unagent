@@ -51,6 +51,47 @@ export const writeFileTool: ToolDefinition = {
   }),
 };
 
+const countOf = (text: string, part: string): number => {
+  let count = 0;
+  for (let at = text.indexOf(part); at >= 0; at = text.indexOf(part, at + part.length)) count += 1;
+  return count;
+};
+
+export const editFileTool: ToolDefinition = {
+  name: 'edit_file',
+  description: [
+    'Replace text in an existing UTF-8 file. `old_text` must appear exactly once (copy it from read_file, with enough surrounding lines to be unique);',
+    'set `replace_all` to replace every occurrence. Prefer this over write_file for changes to existing files.',
+  ].join(' '),
+  input: {
+    type: 'object',
+    properties: {
+      path: { type: 'string' },
+      old_text: { type: 'string', minLength: 1 },
+      new_text: { type: 'string' },
+      replace_all: { type: 'boolean' },
+    },
+    required: ['path', 'old_text', 'new_text'],
+    additionalProperties: false,
+  },
+  annotations: { destructive: true },
+  execute: guarded(async (input, ctx) => {
+    const path = field<string>(input, 'path');
+    const oldText = field<string>(input, 'old_text');
+    const newText = field<string>(input, 'new_text');
+    if (oldText === newText) return failed('old_text and new_text are the same; nothing to change');
+    const text = await ctx.fs.readText(path);
+    const count = countOf(text, oldText);
+    if (count === 0) return failed(`old_text was not found in ${path}; read the file again and copy the text exactly, including whitespace`);
+    const all = field<boolean | undefined>(input, 'replace_all') === true;
+    if (count > 1 && !all) return failed(`old_text appears ${count} times in ${path}; add surrounding lines to make it unique, or set replace_all`);
+    // A function replacement keeps "$&"-style sequences in new_text literal.
+    const updated = all ? text.split(oldText).join(newText) : text.replace(oldText, () => newText);
+    await ctx.fs.writeText(path, updated);
+    return ok(`replaced ${all ? count : 1} occurrence${(all ? count : 1) === 1 ? '' : 's'} in ${path}`);
+  }),
+};
+
 const MAX_GLOB_RESULTS = 500;
 const MAX_GREP_MATCHES = 200;
 
@@ -91,4 +132,4 @@ export const grepTool: ToolDefinition = {
   }),
 };
 
-export const FS_TOOLS: readonly ToolDefinition[] = [readFileTool, writeFileTool, globTool, grepTool];
+export const FS_TOOLS: readonly ToolDefinition[] = [readFileTool, writeFileTool, editFileTool, globTool, grepTool];

@@ -61,7 +61,7 @@ describe('acceptance: extension (script 4)', () => {
     const session = await kernel.sessions.create({ cwd: dir });
     await session.submit('count the words in notes.txt', 'test');
     await session.whenIdle();
-    expect(model.requests[0]?.tools.map((tool) => tool.name)).toEqual(['read_file', 'write_file', 'glob', 'grep', 'word_count']);
+    expect(model.requests[0]?.tools.map((tool) => tool.name)).toEqual(['read_file', 'write_file', 'edit_file', 'glob', 'grep', 'word_count']);
     expect(eventsOfType(session.log.events, 'tool/result')[0]?.result).toEqual({ status: 'ok', output: 4 });
   });
 
