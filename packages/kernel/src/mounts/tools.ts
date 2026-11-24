@@ -1,4 +1,4 @@
-import { HarnessError, type ExecContext, type JsonValue, type MountHandle, type ToolDefinition, type ToolResult } from '@unagent/contracts';
+import { HarnessError, STORED_PLUGIN_KINDS, type ExecContext, type JsonValue, type MountHandle, type PluginSourceSpec, type StoredPluginKind, type ToolDefinition, type ToolResult } from '@unagent/contracts';
 
 /** The tool through which the model calls a tool of a loaded plugin; the pipeline resolves it to that tool before validation and approval. */
 export const PLUGIN_CALL = 'plugin_call';
@@ -64,5 +64,45 @@ const pluginCall: ToolDefinition = {
   execute: async () => ({ status: 'error', code: 'unknown_tool', message: 'plugin_call was not resolved to a plugin tool' }),
 };
 
-/** Kernel tools for runtime plugins; only these receive a MountHandle. */
+const pluginSearch: ToolDefinition = {
+  name: 'plugin_search',
+  description: 'Searches plugins saved by earlier agents (latest version of each). Search before writing a new one with plugin_save; every word of `query` must appear in the name, description or whenToUse.',
+  input: {
+    type: 'object',
+    properties: { query: { type: 'string' }, kind: { type: 'string', enum: [...STORED_PLUGIN_KINDS] } },
+    additionalProperties: false,
+  },
+  annotations: { readOnly: true },
+  execute: async (input, ctx) => {
+    const { query, kind } = input as { query?: string; kind?: StoredPluginKind };
+    return ok((await handleOf(ctx).search(query, kind)) as unknown as JsonValue);
+  },
+};
+
+const pluginSave: ToolDefinition = {
+  name: 'plugin_save',
+  description: [
+    'Saves a plugin you wrote as a new version in the plugin store, so later agents can find it with plugin_search. Saving does not load or run it.',
+    'Search first; save only when nothing fits. `source` is one self-contained ES module that may import only node: built-ins (no import(), no require()) and default-exports the plugin.',
+    'The user sees the full source when approving.',
+  ].join(' '),
+  input: {
+    type: 'object',
+    properties: {
+      name: { type: 'string', description: 'Lowercase letters, digits and dashes; saving the same name again adds a version.' },
+      kind: { type: 'string', enum: [...STORED_PLUGIN_KINDS] },
+      description: { type: 'string', description: 'What it does.' },
+      whenToUse: { type: 'string', description: 'When an agent should pick it.' },
+      source: { type: 'string' },
+    },
+    required: ['name', 'kind', 'description', 'whenToUse', 'source'],
+    additionalProperties: false,
+  },
+  annotations: {},
+  execute: async (input, ctx) => ok((await handleOf(ctx).save(input as unknown as PluginSourceSpec)) as unknown as JsonValue),
+};
+
+/** Kernel tools for registered runtime plugins; only kernel tools receive a MountHandle. */
 export const MOUNT_TOOLS: readonly ToolDefinition[] = [pluginList, pluginLoad, pluginUnload, pluginCall];
+/** Kernel tools for the plugin store, offered when the profile has a pluginStore. */
+export const STORE_TOOLS: readonly ToolDefinition[] = [pluginSearch, pluginSave];

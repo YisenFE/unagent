@@ -1,5 +1,6 @@
 import type { JsonSchema } from './ids.ts';
 import type { PluginEntry } from './plugin.ts';
+import type { PluginSourceSpec, StoredPluginInfo, StoredPluginKind } from './plugin-store.ts';
 
 /**
  * What a mounted plugin fills. `tools`: adds tools (and stage hooks) that the
@@ -54,4 +55,8 @@ export interface MountHandle {
   load(name: string): Promise<MountView>;
   /** Unloads a plugin this agent loaded; the profile's plugins cannot be unloaded. */
   unload(name: string): Promise<void>;
+  /** Saved model-written plugins whose name, description or whenToUse contain every word of `query`. */
+  search(query?: string, kind?: StoredPluginKind): Promise<StoredPluginInfo[]>;
+  /** Saves a new plugin version; it is not loaded. */
+  save(spec: PluginSourceSpec): Promise<StoredPluginInfo>;
 }

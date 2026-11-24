@@ -88,7 +88,9 @@ export class Session {
     this.depth = init.depth ?? 0;
     this.allowedTools = init.tools ?? null;
     this.approvalPolicyValue = latestPolicy(init.log.events);
-    this.mounts = new MountTable(init.scope, init.mountable ?? EMPTY_MOUNTS, init.log);
+    const store = init.scope.tryGet('pluginStore');
+    this.mounts = new MountTable(init.scope, init.mountable ?? EMPTY_MOUNTS, init.log,
+      store === undefined ? undefined : { store, createdBy: { sessionId: init.id, agent: init.name ?? 'main' } });
     this.pipeline = new ToolPipeline({
       scope: init.scope, log: init.log, sessionId: init.id, cwd: init.cwd, workspace: init.workspace,
       approvalTimeoutMs: init.config.approvalTimeoutMs, spillChars: init.config.spillChars, now: init.now ?? Date.now,

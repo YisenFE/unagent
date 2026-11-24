@@ -6,6 +6,10 @@ import {
   type MountHandle,
   type MountSlot,
   type MountView,
+  type PluginSourceSpec,
+  type PluginStore,
+  type StoredPluginInfo,
+  type StoredPluginKind,
   type SessionEvent,
   type ToolDefinition,
   type ToolRegistry,
@@ -72,10 +76,32 @@ export class MountTable {
   /** What a slot holds after the turn; `null` falls back to the profile. Absent: no change. */
   private readonly target = new Map<ServiceSlot, Mounted | null>();
 
-  constructor(session: Scope, registry: MountRegistry, log: EventLog) {
+  /** Where model-written plugins are saved, and who saves them from this agent; absent without a pluginStore. */
+  private readonly store: { store: PluginStore; createdBy: StoredPluginInfo['createdBy'] } | undefined;
+
+  constructor(session: Scope, registry: MountRegistry, log: EventLog, store?: { store: PluginStore; createdBy: StoredPluginInfo['createdBy'] }) {
     this.session = session;
     this.registry = registry;
     this.log = log;
+    this.store = store;
+  }
+
+  async search(query = '', kind?: StoredPluginKind): Promise<StoredPluginInfo[]> {
+    const words = query.toLowerCase().split(/\s+/).filter((word) => word !== '');
+    return (await this.requireStore().store.list()).filter((info) => {
+      const text = `${info.name} ${info.description} ${info.whenToUse}`.toLowerCase();
+      return (kind === undefined || info.kind === kind) && words.every((word) => text.includes(word));
+    });
+  }
+
+  save(spec: PluginSourceSpec): Promise<StoredPluginInfo> {
+    const { store, createdBy } = this.requireStore();
+    return store.save(spec, createdBy);
+  }
+
+  private requireStore(): NonNullable<MountTable['store']> {
+    if (this.store === undefined) throw violation('no plugin store is configured');
+    return this.store;
   }
 
   /** Registered plugins as an agent sees them. */
@@ -168,6 +194,8 @@ export class MountTable {
       mounted: () => this.mounted(),
       load: (name: string) => this.load(name, 'model'),
       unload: (name: string) => this.unload(name, 'model', 'unloaded by the agent'),
+      search: (query?: string, kind?: StoredPluginKind) => this.search(query, kind),
+      save: (spec: PluginSourceSpec) => this.save(spec),
     });
   }
 

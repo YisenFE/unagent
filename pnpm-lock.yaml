@@ -211,6 +211,9 @@ importers:
       '@unagent/plugin-multiagent-default':
         specifier: workspace:*
         version: link:../../plugins/multiagent-default
+      '@unagent/plugin-plugin-store-local':
+        specifier: workspace:*
+        version: link:../../plugins/plugin-store-local
       '@unagent/testkit':
         specifier: workspace:*
         version: link:../testkit

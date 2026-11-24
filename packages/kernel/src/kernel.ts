@@ -10,7 +10,8 @@ import { SessionManager } from './session/manager.ts';
 import { DEFAULT_SESSION_CONFIG, type SessionConfig } from './session/session.ts';
 import { createToolRegistry } from './tools/registry.ts';
 import { EMPTY_MOUNTS, prepareMounts, type MountRegistry } from './mounts/registry.ts';
-import { MOUNT_TOOLS } from './mounts/tools.ts';
+import { MOUNT_TOOLS, STORE_TOOLS } from './mounts/tools.ts';
+import { PLUGIN_STORE_CONTRACTS } from '@unagent/contracts';
 
 export type { CatalogCapability, CatalogModel, CatalogPreset, AgentCatalog } from './session/catalog.ts';
 
@@ -60,14 +61,21 @@ export const createKernel = async (options: KernelOptions): Promise<Kernel> => {
         teamTools.add(tool.name);
       }
     }
+    const kernelTools = [];
     if ((options.mountable ?? []).length > 0) {
       const modelVisible = options.plugins.flatMap(({ plugin }) => (plugin.events ?? []).filter((spec) => spec.modelVisible).map((spec) => spec.name));
       mounts = await prepareMounts(profile, options.mountable ?? [], modelVisible);
-      // Registered by the kernel, and only these receive a MountHandle.
-      for (const tool of MOUNT_TOOLS) {
-        profile.defer(profile.get('tools').register(tool));
-        mountTools.add(tool.name);
-      }
+      kernelTools.push(...MOUNT_TOOLS);
+    }
+    const store = profile.tryGet('pluginStore');
+    if (store !== undefined) {
+      requireContract('pluginStore', store, PLUGIN_STORE_CONTRACTS, ['list', 'get', 'save', 'read'], '');
+      kernelTools.push(...STORE_TOOLS);
+    }
+    // Registered by the kernel, and only these receive a MountHandle.
+    for (const tool of kernelTools) {
+      profile.defer(profile.get('tools').register(tool));
+      mountTools.add(tool.name);
     }
   } catch (error) {
     await root.dispose();
