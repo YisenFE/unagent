@@ -1,4 +1,4 @@
-import type { CommandInfo, JsonValue, SubagentRef } from '@unagent/contracts';
+import type { CommandInfo, JsonValue, AgentRef } from '@unagent/contracts';
 import { layoutInput, wrap, type Layout } from './layout.ts';
 import { describeSubagent, preview } from './render.ts';
 import type { Style } from './style.ts';
@@ -19,7 +19,7 @@ export interface ViewState {
   running: boolean;
   frame: number;
   /** `subagent` says who is asking when it is not the attached session; `waiting` counts approvals queued behind it. */
-  approval: { name: string; args: JsonValue; selected: number; subagent?: SubagentRef | null; waiting?: number } | null;
+  approval: { name: string; args: JsonValue; selected: number; subagent?: AgentRef | null; waiting?: number } | null;
   text: string;
   cursor: number;
   status: StatusState;

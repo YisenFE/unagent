@@ -1,11 +1,11 @@
 import {
-  emptySubagentProgress,
-  foldSubagentProgress,
+  emptyAgentProgress,
+  foldAgentProgress,
   type SessionEvent,
   type SessionId,
-  type SubagentProgress,
-  type SubagentRef,
-  type SubagentStatus,
+  type AgentProgress,
+  type AgentRef,
+  type AgentStatus,
 } from '@unagent/contracts';
 import { preview } from './render.ts';
 import { formatTokens } from './status.ts';
@@ -13,8 +13,8 @@ import type { Style } from './style.ts';
 import { sanitize, truncate } from './text.ts';
 
 export interface SubagentEntry {
-  ref: SubagentRef;
-  progress: SubagentProgress;
+  ref: AgentRef;
+  progress: AgentProgress;
 }
 
 /** Open subagents below the attached session, in the order they opened, with their folded progress. */
@@ -22,21 +22,21 @@ export class SubagentTracker {
   private readonly entries = new Map<SessionId, SubagentEntry>();
 
   /** Replaces everything with what the daemon sent on attach. */
-  reset(statuses: readonly SubagentStatus[]): void {
+  reset(statuses: readonly AgentStatus[]): void {
     this.entries.clear();
     for (const status of statuses) {
-      this.entries.set(status.subagent.sessionId, { ref: status.subagent, progress: status.progress ?? { ...emptySubagentProgress(), running: status.state === 'running' } });
+      this.entries.set(status.subagent.sessionId, { ref: status.subagent, progress: status.progress ?? { ...emptyAgentProgress(), running: status.state === 'running' } });
     }
   }
 
-  changed(change: 'opened' | 'closed', ref: SubagentRef): void {
+  changed(change: 'opened' | 'closed', ref: AgentRef): void {
     if (change === 'closed') this.entries.delete(ref.sessionId);
-    else if (!this.entries.has(ref.sessionId)) this.entries.set(ref.sessionId, { ref, progress: emptySubagentProgress() });
+    else if (!this.entries.has(ref.sessionId)) this.entries.set(ref.sessionId, { ref, progress: emptyAgentProgress() });
   }
 
-  apply(ref: SubagentRef, event: SessionEvent): void {
-    const entry = this.entries.get(ref.sessionId) ?? { ref, progress: emptySubagentProgress() };
-    this.entries.set(ref.sessionId, { ref, progress: foldSubagentProgress(entry.progress, event) });
+  apply(ref: AgentRef, event: SessionEvent): void {
+    const entry = this.entries.get(ref.sessionId) ?? { ref, progress: emptyAgentProgress() };
+    this.entries.set(ref.sessionId, { ref, progress: foldAgentProgress(entry.progress, event) });
   }
 
   clear(): void {
@@ -67,7 +67,7 @@ export const formatElapsed = (ms: number): string => {
   return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m${String(seconds % 60).padStart(2, '0')}s`;
 };
 
-const stateText = (progress: SubagentProgress, now: number, style: Style): string => {
+const stateText = (progress: AgentProgress, now: number, style: Style): string => {
   const elapsed = progress.startedAt === null ? '' : ` ${formatElapsed((progress.running ? now : (progress.endedAt ?? now)) - progress.startedAt)}`;
   if (progress.pendingApprovals > 0) return style.yellow(`waiting for approval${elapsed}`);
   if (progress.running) return style.cyan(`working${elapsed}`);
@@ -77,13 +77,13 @@ const stateText = (progress: SubagentProgress, now: number, style: Style): strin
 };
 
 /** What it is doing right now, or what it said last. */
-const activityText = (progress: SubagentProgress, style: Style): string => {
+const activityText = (progress: AgentProgress, style: Style): string => {
   if (progress.activeTool !== null) return `${style.magenta('▸')} ${style.bold(sanitize(progress.activeTool.name))} ${style.dim(preview(progress.activeTool.args, 60))}`;
   if (progress.lastText !== '') return style.dim(`“${preview(progress.lastText, 80)}”`);
   return '';
 };
 
-const counts = (progress: SubagentProgress, style: Style): string =>
+const counts = (progress: AgentProgress, style: Style): string =>
   style.dim([
     `${progress.steps} step${progress.steps === 1 ? '' : 's'}`,
     `${progress.toolCalls} tool${progress.toolCalls === 1 ? '' : 's'}`,

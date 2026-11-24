@@ -1,4 +1,4 @@
-import { HarnessError, PROMPT_CONTRACTS, SESSION_FORMAT_VERSION, WORKSPACE_CONTRACTS, type CallId, type PromptBuilder, type SessionId, type SubagentProfileSpec } from '@unagent/contracts';
+import { HarnessError, PROMPT_CONTRACTS, SESSION_FORMAT_VERSION, WORKSPACE_CONTRACTS, type CallId, type PromptBuilder, type SessionId, type AgentProfileSpec } from '@unagent/contracts';
 import { requireContract } from '../host/contracts.ts';
 import { loadPlugins } from '../host/plugin-host.ts';
 import { checkLoggedPluginEvents, runPluginRecovery } from '../host/plugin-events.ts';
@@ -11,7 +11,7 @@ import { recoverLog, type RecoveryResult } from './recovery.ts';
 import { Session, type SessionConfig } from './session.ts';
 import { filteredToolRegistry, layeredToolRegistry } from '../tools/registry.ts';
 import type { Composition, PreparedCatalog } from './catalog.ts';
-import { SubagentTree, type ChildPlan } from './subagents.ts';
+import { AgentTree, type ChildPlan } from './agent-tree.ts';
 
 export interface CreateSessionOptions {
   cwd: string;
@@ -42,29 +42,29 @@ export class SessionManager {
   private readonly config: SessionConfig;
   private readonly now: () => number;
   private readonly events: PluginEventRegistry;
-  private readonly subagentTools: ReadonlySet<string>;
+  private readonly teamTools: ReadonlySet<string>;
   private readonly catalog: PreparedCatalog;
   /** Open subagents of live sessions. */
-  readonly tree: SubagentTree;
+  readonly tree: AgentTree;
   protected readonly live = new Map<SessionId, Session>();
 
   constructor(
-    profile: Scope, config: SessionConfig, events: PluginEventRegistry, subagentTools: ReadonlySet<string>, catalog: PreparedCatalog, now: () => number = Date.now,
+    profile: Scope, config: SessionConfig, events: PluginEventRegistry, teamTools: ReadonlySet<string>, catalog: PreparedCatalog, now: () => number = Date.now,
   ) {
     this.profile = profile;
     this.config = config;
     this.events = events;
-    this.subagentTools = subagentTools;
+    this.teamTools = teamTools;
     this.catalog = catalog;
     this.now = now;
-    this.tree = new SubagentTree({ openChild: (parent, callId, plan) => this.openChild(parent, callId, plan), catalog });
+    this.tree = new AgentTree({ openChild: (parent, callId, plan) => this.openChild(parent, callId, plan), catalog });
   }
 
   async create(options: CreateSessionOptions): Promise<Session> {
     return this.open(options.cwd, options.profile ?? 'default', { depth: 0 });
   }
 
-  /** Creates and starts a child session for a subagent call. See docs/plugin-architecture.md, "subagent@1". */
+  /** Creates and starts a child session for a subagent call. See docs/plugin-architecture.md, "multiagent@1". */
   private async openChild(parent: Session, callId: CallId, plan: ChildPlan): Promise<Session> {
     const child = await this.open(plan.cwd, 'subagent', {
       parent: { sessionId: parent.id, callId }, name: plan.name, depth: plan.depth, tools: plan.tools, composition: plan.composition,
@@ -130,7 +130,7 @@ export class SessionManager {
   }
 
   /** Rebuilds a subagent's composition from its log; refuses when the catalog no longer has its entries, instead of silently running it on another model. */
-  private recompose(id: SessionId, spec: SubagentProfileSpec | undefined): Composition | null {
+  private recompose(id: SessionId, spec: AgentProfileSpec | undefined): Composition | null {
     if (spec === undefined) return null;
     try {
       return this.catalog.resolve(spec);
@@ -187,7 +187,7 @@ export class SessionManager {
       id, scope, log, cwd: workspace.root, workspace, config: this.config, now: this.now,
       depth: lineage.depth, ...(lineage.tools === undefined ? {} : { tools: lineage.tools }),
       ...(lineage.name === undefined ? {} : { name: lineage.name }),
-      subagentTools: this.subagentTools,
+      teamTools: this.teamTools,
       spawnRisk: (args) => this.catalog.spawnRisk(args),
       spawnHandle: (callId, signal) => this.tree.handle(session, callId, signal),
     });

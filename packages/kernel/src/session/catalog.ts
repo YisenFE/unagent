@@ -3,8 +3,8 @@ import {
   HarnessError,
   type CatalogItem,
   type PluginEntry,
-  type SubagentCatalogView,
-  type SubagentProfileSpec,
+  type AgentCatalogView,
+  type AgentProfileSpec,
 } from '@unagent/contracts';
 import { loadPlugins } from '../host/plugin-host.ts';
 import type { Scope } from '../host/scope.ts';
@@ -29,7 +29,7 @@ export interface CatalogPreset extends CatalogItem {
 }
 
 /** The operator's catalog. Only names reach the model; plugins and their config stay here. */
-export interface SubagentCatalog {
+export interface AgentCatalog {
   models?: CatalogModel[];
   capabilities?: CatalogCapability[];
   presets?: CatalogPreset[];
@@ -38,7 +38,7 @@ export interface SubagentCatalog {
 /** A spec checked against the catalog. */
 export interface Composition {
   /** As requested; logged in session/created so resume can rebuild the scope. */
-  spec: SubagentProfileSpec;
+  spec: AgentProfileSpec;
   model: CatalogModel | null;
   add: CatalogCapability[];
   prompt: string | null;
@@ -60,7 +60,7 @@ const find = <T extends CatalogItem>(items: readonly T[], name: string, kind: st
   return item;
 };
 
-const readSpec = (raw: unknown): SubagentProfileSpec => {
+const readSpec = (raw: unknown): AgentProfileSpec => {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw violation('profile must be an object');
   const spec = raw as Record<string, unknown>;
   for (const key of ['preset', 'model', 'prompt'] as const) {
@@ -68,11 +68,11 @@ const readSpec = (raw: unknown): SubagentProfileSpec => {
   }
   if (spec.add !== undefined && (!Array.isArray(spec.add) || spec.add.some((name) => typeof name !== 'string'))) throw violation('profile.add must be a list of capability names');
   if (typeof spec.prompt === 'string' && spec.prompt.length > MAX_PROMPT) throw violation(`profile.prompt is longer than ${MAX_PROMPT} characters`);
-  return spec as SubagentProfileSpec;
+  return spec as AgentProfileSpec;
 };
 
 /** True when the spec asks for no more than a trusted preset gives (a role prompt may be added). */
-const coveredByTrusted = (preset: CatalogPreset | null, spec: SubagentProfileSpec): boolean => {
+const coveredByTrusted = (preset: CatalogPreset | null, spec: AgentProfileSpec): boolean => {
   if (preset?.trusted !== true) return false;
   if (spec.model !== undefined && spec.model !== preset.model) return false;
   return (spec.add ?? []).every((name) => preset.add?.includes(name) === true);
@@ -83,10 +83,10 @@ const coveredByTrusted = (preset: CatalogPreset | null, spec: SubagentProfileSpe
  * names and capability tools are known. Resolves what the model asked for.
  */
 export class PreparedCatalog {
-  readonly view: SubagentCatalogView;
-  private readonly catalog: Required<SubagentCatalog>;
+  readonly view: AgentCatalogView;
+  private readonly catalog: Required<AgentCatalog>;
 
-  constructor(catalog: Required<SubagentCatalog>, view: SubagentCatalogView) {
+  constructor(catalog: Required<AgentCatalog>, view: AgentCatalogView) {
     this.catalog = catalog;
     this.view = view;
   }
@@ -155,19 +155,19 @@ const trialLoad = async (profile: Scope, name: string, plugins: readonly PluginE
 };
 
 /** Validates the catalog by loading each entry once, so a bad entry fails at startup, not when a model picks it. */
-export const prepareCatalog = async (profile: Scope, catalog: SubagentCatalog | undefined): Promise<PreparedCatalog> => {
-  const full: Required<SubagentCatalog> = { models: catalog?.models ?? [], capabilities: catalog?.capabilities ?? [], presets: catalog?.presets ?? [] };
+export const prepareCatalog = async (profile: Scope, catalog: AgentCatalog | undefined): Promise<PreparedCatalog> => {
+  const full: Required<AgentCatalog> = { models: catalog?.models ?? [], capabilities: catalog?.capabilities ?? [], presets: catalog?.presets ?? [] };
   checkNames(full.models, 'model');
   checkNames(full.capabilities, 'capability');
   checkNames(full.presets, 'preset');
-  const view: SubagentCatalogView = { models: await describeModels(profile, full.models), capabilities: await describeCapabilities(profile, full.capabilities), presets: [] };
+  const view: AgentCatalogView = { models: await describeModels(profile, full.models), capabilities: await describeCapabilities(profile, full.capabilities), presets: [] };
   const prepared = new PreparedCatalog(full, view);
   view.presets.push(...full.presets.map((preset) => describePreset(prepared, preset)));
   return prepared;
 };
 
-const describeModels = async (profile: Scope, models: readonly CatalogModel[]): Promise<SubagentCatalogView['models']> => {
-  const out: SubagentCatalogView['models'] = [];
+const describeModels = async (profile: Scope, models: readonly CatalogModel[]): Promise<AgentCatalogView['models']> => {
+  const out: AgentCatalogView['models'] = [];
   for (const entry of models) {
     if (entry.plugin.plugin.provides?.includes('model') !== true) throw invalid(`subagent catalog: model "${entry.name}" uses ${entry.plugin.plugin.name}, which does not provide a model`);
     const loaded = await trialLoad(profile, entry.name, [entry.plugin]);
@@ -176,8 +176,8 @@ const describeModels = async (profile: Scope, models: readonly CatalogModel[]): 
   return out;
 };
 
-const describeCapabilities = async (profile: Scope, capabilities: readonly CatalogCapability[]): Promise<SubagentCatalogView['capabilities']> => {
-  const out: SubagentCatalogView['capabilities'] = [];
+const describeCapabilities = async (profile: Scope, capabilities: readonly CatalogCapability[]): Promise<AgentCatalogView['capabilities']> => {
+  const out: AgentCatalogView['capabilities'] = [];
   for (const entry of capabilities) {
     if (entry.plugins.some(({ plugin }) => (plugin.provides ?? []).some((key) => key !== 'tools'))) {
       throw invalid(`subagent catalog: capability "${entry.name}" may only add tools and hooks, not replace services`);
@@ -188,7 +188,7 @@ const describeCapabilities = async (profile: Scope, capabilities: readonly Catal
 };
 
 /** Throws for a preset that names a model or capability the catalog lacks. */
-const describePreset = (prepared: PreparedCatalog, preset: CatalogPreset): SubagentCatalogView['presets'][number] => {
+const describePreset = (prepared: PreparedCatalog, preset: CatalogPreset): AgentCatalogView['presets'][number] => {
   try {
     prepared.resolve({ preset: preset.name });
   } catch (error) {

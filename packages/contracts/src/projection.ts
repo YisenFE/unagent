@@ -1,7 +1,7 @@
 import type { SessionApprovalPolicy } from './approval.ts';
 import type { JsonValue, RequestId, SessionId } from './ids.ts';
 import type { TokenUsage } from './model.ts';
-import type { SubagentProgress } from './subagent-progress.ts';
+import type { AgentProgress } from './agent-progress.ts';
 
 export type SessionView = 'idle' | 'running';
 
@@ -61,7 +61,7 @@ export interface SessionInfo {
 }
 
 /** Identifies a subagent in what clients show: its name, session and place in the tree. */
-export interface SubagentRef {
+export interface AgentRef {
   sessionId: SessionId;
   name: string;
   depth: number;
@@ -72,10 +72,10 @@ export interface SubagentRef {
 }
 
 /** A live subagent below an attached session, sent on attach so a client can show pending approvals. */
-export interface SubagentStatus {
-  subagent: SubagentRef;
+export interface AgentStatus {
+  subagent: AgentRef;
   state: SessionView;
   pendingApprovals: SessionSnapshot['pendingApprovals'];
   /** What it is doing; optional so older daemons still parse. */
-  progress?: SubagentProgress;
+  progress?: AgentProgress;
 }

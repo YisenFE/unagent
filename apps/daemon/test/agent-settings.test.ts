@@ -2,7 +2,7 @@ import { createKernel } from '@unagent/kernel';
 import { FakeModel, testProfile } from '@unagent/testkit';
 import { describe, expect, it } from 'vitest';
 import { BUILTIN_PLUGINS, parseSettings } from '../src/index.ts';
-import { readSubagents } from '../src/subagent-settings.ts';
+import { readSubagents } from '../src/agent-settings.ts';
 
 const MODEL = '[model]\nbase_url = "https://api.deepseek.com"\nmodel = "deepseek-flash"\napi_key_env = "DS_KEY"\n';
 

@@ -16,8 +16,8 @@ export interface PipelineOptions {
   now: () => number;
   /** The session's approval override at the time a call is decided. */
   sessionPolicy: () => SessionApprovalPolicy | null;
-  /** Names of tools a subagent@1 plugin declared; only they get a SpawnHandle. */
-  subagentTools: ReadonlySet<string>;
+  /** Names of tools a multiagent@1 plugin declared; only they get a SpawnHandle. */
+  teamTools: ReadonlySet<string>;
   /** Risk of a delegation call from its input: high when it gives the child more than its parent has. */
   spawnRisk: (args: ToolCall['args']) => Risk;
   /** The SpawnHandle for one call; it reaches only this session's subagents, and `signal` interrupts their tasks. */
@@ -71,7 +71,7 @@ export class ToolPipeline {
     const gate = await runBeforeApproval(scope, { sessionId: this.options.sessionId, call, tool });
     if (gate.deny !== null) return error('denied', `${gate.deny}; the call was not executed`);
     // Delegating to a child with another model or more tools always asks, even when `agent` is allowed for the session.
-    const widens = this.options.subagentTools.has(tool.name) && this.options.spawnRisk(call.args) === 'high';
+    const widens = this.options.teamTools.has(tool.name) && this.options.spawnRisk(call.args) === 'high';
     const denied = await this.approve(call, tool, widens ? 'high' : gate.risk, signal, widens);
     if (denied !== null) return denied;
     if (signal.aborted) return NOT_EXECUTED;
@@ -101,7 +101,7 @@ export class ToolPipeline {
   private async execute(call: ToolCall, tool: ToolDefinition, turnId: TurnId, signal: AbortSignal): Promise<ToolResult> {
     const { scope, log, sessionId, cwd, workspace } = this.options;
     const ctx: ExecContext = { sessionId, turnId, callId: call.id, cwd, signal, fs: workspace.fs, shell: workspace.shell };
-    if (this.options.subagentTools.has(tool.name)) ctx.spawn = this.options.spawnHandle(call.id, signal);
+    if (this.options.teamTools.has(tool.name)) ctx.spawn = this.options.spawnHandle(call.id, signal);
     let settled = false;
     const running = runWaterfall(scope, 'tool/execute', { tool, input: call.args, ctx }, (value) => value.tool.execute(value.input, value.ctx))
       .catch((cause: unknown) => error('failed', cause instanceof Error ? cause.message : String(cause)))

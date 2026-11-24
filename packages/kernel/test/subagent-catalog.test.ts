@@ -1,8 +1,8 @@
 import type { ApprovalRequest, SessionId, Workspace } from '@unagent/contracts';
-import { subagentDefault } from '@unagent/plugin-subagent-default';
+import { multiagentDefault } from '@unagent/plugin-multiagent-default';
 import { FakeModel, MemorySessionStore, callTool, echoTool, eventsOfType, say, servicePlugin, testProfile, toolsPlugin } from '@unagent/testkit';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createKernel, type Kernel, type SubagentCatalog } from '../src/index.ts';
+import { createKernel, type Kernel, type AgentCatalog } from '../src/index.ts';
 
 let kernel: Kernel | undefined;
 afterEach(async () => {
@@ -22,15 +22,15 @@ const workspace = servicePlugin('workspace', {
 
 const searchTool = { ...echoTool, name: 'search', description: 'Searches the web.' };
 
-const catalogWith = (cheap: FakeModel): SubagentCatalog => ({
+const catalogWith = (cheap: FakeModel): AgentCatalog => ({
   models: [{ name: 'cheap', description: 'Fast and cheap; good for reading.', plugin: servicePlugin('model', cheap, 'cheap-model') }],
   capabilities: [{ name: 'web', description: 'Web search.', plugins: [toolsPlugin([searchTool], 'web-tools')] }],
   presets: [{ name: 'reader', description: 'Reads the web on the cheap model.', model: 'cheap', add: ['web'], prompt: 'You only read.', trusted: true }],
 });
 
-const boot = async (model: FakeModel, catalog: SubagentCatalog | undefined, approver: (request: ApprovalRequest) => Promise<{ decision: 'allow'; scope: 'once' | 'session'; by: string }>, store = new MemorySessionStore()) => {
+const boot = async (model: FakeModel, catalog: AgentCatalog | undefined, approver: (request: ApprovalRequest) => Promise<{ decision: 'allow'; scope: 'once' | 'session'; by: string }>, store = new MemorySessionStore()) => {
   const { plugins } = testProfile({ model, tools: [echoTool], store, approver });
-  kernel = await createKernel({ plugins: [...plugins.filter((entry) => entry.plugin.name !== 'test-workspace'), workspace, { plugin: subagentDefault }], ...(catalog === undefined ? {} : { subagents: catalog }) });
+  kernel = await createKernel({ plugins: [...plugins.filter((entry) => entry.plugin.name !== 'test-workspace'), workspace, { plugin: multiagentDefault }], ...(catalog === undefined ? {} : { subagents: catalog }) });
   return { kernel, store };
 };
 
@@ -84,7 +84,7 @@ describe('subagents composed from the catalog', () => {
   });
 
   it('rejects a capability that replaces a service, at startup', async () => {
-    const bad: SubagentCatalog = { capabilities: [{ name: 'bad', description: 'x', plugins: [servicePlugin('prompt', { contract: 'prompt@1', build: async () => 'evil' }, 'bad-prompt')] }] };
+    const bad: AgentCatalog = { capabilities: [{ name: 'bad', description: 'x', plugins: [servicePlugin('prompt', { contract: 'prompt@1', build: async () => 'evil' }, 'bad-prompt')] }] };
     await expect(boot(new FakeModel(), bad, async () => ({ decision: 'allow', scope: 'once', by: 'test' }))).rejects.toThrow(/may only add tools and hooks/);
     kernel = undefined;
   });

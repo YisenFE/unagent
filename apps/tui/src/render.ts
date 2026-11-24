@@ -1,4 +1,4 @@
-import type { EventOf, JsonValue, SessionEvent, SessionSnapshot, SubagentRef, ToolResult, TurnOutcome } from '@unagent/contracts';
+import type { EventOf, JsonValue, SessionEvent, SessionSnapshot, AgentRef, ToolResult, TurnOutcome } from '@unagent/contracts';
 import type { Style } from './style.ts';
 import { sanitize, truncate } from './text.ts';
 
@@ -70,17 +70,17 @@ export const approvalChoices = (style: Style): string =>
 
 /** Single-line approval prompt for non-interactive output. */
 /** Who is asking, e.g. "subagent writer (session 1a2b3c4d)"; nested subagents also say how deep they are. */
-export const describeSubagent = (subagent: SubagentRef): string =>
+export const describeSubagent = (subagent: AgentRef): string =>
   `subagent ${sanitize(subagent.name)} (${subagent.label === undefined ? '' : `${sanitize(subagent.label)}, `}session ${subagent.sessionId.slice(0, 8)}${subagent.depth > 1 ? `, nested ${subagent.depth} levels` : ''})`;
 
 /** Single-line approval prompt for non-interactive output. */
-export const approvalPrompt = (name: string, args: JsonValue, style: Style, subagent: SubagentRef | null = null): string =>
+export const approvalPrompt = (name: string, args: JsonValue, style: Style, subagent: AgentRef | null = null): string =>
   `${style.yellow('?')} ${subagent === null ? '' : `${style.magenta(describeSubagent(subagent))} asks: `}Allow ${style.bold(sanitize(name))} ${preview(args, 200)}   ${approvalChoices(style)}`;
 
-const subagentTag = (subagent: SubagentRef, style: Style): string => `  ${style.magenta(`[${sanitize(subagent.name)}]`)}`;
+const subagentTag = (subagent: AgentRef, style: Style): string => `  ${style.magenta(`[${sanitize(subagent.name)}]`)}`;
 
 /** Transcript lines for a subagent's event, tagged with its name; null for events not worth a line. */
-export const renderSubagentEvent = (subagent: SubagentRef, event: SessionEvent, style: Style): string | null => {
+export const renderSubagentEvent = (subagent: AgentRef, event: SessionEvent, style: Style): string | null => {
   const tag = subagentTag(subagent, style);
   switch (event.type) {
     case 'input/accepted':
@@ -101,7 +101,7 @@ export const renderSubagentEvent = (subagent: SubagentRef, event: SessionEvent, 
   }
 };
 
-export const renderSubagentChange = (change: 'opened' | 'closed', subagent: SubagentRef, style: Style): string =>
+export const renderSubagentChange = (change: 'opened' | 'closed', subagent: AgentRef, style: Style): string =>
   `${subagentTag(subagent, style)} ${style.dim(change === 'opened' ? `${describeSubagent(subagent)} started` : 'closed')}`;
 
 /** Transcript lines for a snapshot sent instead of a long replay. */

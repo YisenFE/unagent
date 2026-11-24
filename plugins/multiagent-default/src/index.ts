@@ -4,9 +4,9 @@ import {
   type JsonSchema,
   type JsonValue,
   type SpawnHandle,
-  type SubagentCatalogView,
-  type SubagentProfileSpec,
-  type SubagentProvider,
+  type AgentCatalogView,
+  type AgentProfileSpec,
+  type MultiagentProvider,
   type ToolDefinition,
   type ToolResult,
 } from '@unagent/contracts';
@@ -30,7 +30,7 @@ const names = (items: readonly { name: string }[]): string[] => items.map((item)
 const choice = (values: string[]): JsonSchema => (values.length === 0 ? { type: 'string' } : { type: 'string', enum: values });
 
 /** `profile` lets the model compose the child from the operator's catalog; absent when the catalog is empty. */
-const profileSchema = (catalog: SubagentCatalogView): JsonSchema | null => {
+const profileSchema = (catalog: AgentCatalogView): JsonSchema | null => {
   if (catalog.models.length + catalog.capabilities.length + catalog.presets.length === 0) return null;
   return {
     type: 'object',
@@ -46,7 +46,7 @@ const profileSchema = (catalog: SubagentCatalogView): JsonSchema | null => {
 };
 
 /** One line per entry, so the model can pick without calling agent_catalog first. */
-const catalogSummary = (catalog: SubagentCatalogView): string => {
+const catalogSummary = (catalog: AgentCatalogView): string => {
   const lines = [
     ...catalog.presets.map((item) => `preset ${item.name}: ${item.description}`),
     ...catalog.models.map((item) => `model ${item.name} (${item.model}): ${item.description}`),
@@ -61,7 +61,7 @@ const catalogSummary = (catalog: SubagentCatalogView): string => {
  * open afterwards, so more work can be sent with `agent_send`, until it is
  * closed with `agent_close`.
  */
-export const createAgentTool = (catalog: SubagentCatalogView): ToolDefinition => {
+export const createAgentTool = (catalog: AgentCatalogView): ToolDefinition => {
   const profile = profileSchema(catalog);
   return {
     name: 'agent',
@@ -81,7 +81,7 @@ export const createAgentTool = (catalog: SubagentCatalogView): ToolDefinition =>
     annotations: {},
     execute: (input, ctx) =>
       withSpawn(ctx, async (spawn) => {
-        const { task, name, tools, cwd, profile: spec } = input as unknown as { task: string; name?: string; tools?: string[]; cwd?: string; profile?: SubagentProfileSpec };
+        const { task, name, tools, cwd, profile: spec } = input as unknown as { task: string; name?: string; tools?: string[]; cwd?: string; profile?: AgentProfileSpec };
         const child = await spawn.spawn({
           task, ...(name === undefined ? {} : { name }), ...(tools === undefined ? {} : { tools }), ...(cwd === undefined ? {} : { cwd }), ...(spec === undefined ? {} : { profile: spec }),
         });
@@ -140,18 +140,18 @@ export const agentCatalogTool: ToolDefinition = {
 export const SUBAGENT_TOOLS: readonly ToolDefinition[] = [agentTool, agentSendTool, agentCloseTool, agentListTool];
 
 /** The catalog tool is offered only when the operator configured something to choose from. */
-export const subagentTools = (catalog: SubagentCatalogView): ToolDefinition[] => {
+export const teamTools = (catalog: AgentCatalogView): ToolDefinition[] => {
   const empty = catalog.models.length + catalog.capabilities.length + catalog.presets.length === 0;
   return [createAgentTool(catalog), agentSendTool, agentCloseTool, agentListTool, ...(empty ? [] : [agentCatalogTool])];
 };
 
-export const defaultSubagents: SubagentProvider = { contract: 'subagent@1', tools: subagentTools };
+export const defaultMultiagent: MultiagentProvider = { contract: 'multiagent@1', tools: teamTools };
 
-export const subagentDefault = definePlugin<undefined>({
-  name: 'subagent-default',
-  provides: ['subagent'],
+export const multiagentDefault = definePlugin<undefined>({
+  name: 'multiagent-default',
+  provides: ['multiagent'],
   resolveConfig: () => undefined,
   apply(ctx) {
-    ctx.provide('subagent', defaultSubagents);
+    ctx.provide('multiagent', defaultMultiagent);
   },
 });

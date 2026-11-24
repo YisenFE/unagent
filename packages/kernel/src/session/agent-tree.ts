@@ -1,12 +1,12 @@
 import {
   HarnessError,
-  MAX_SUBAGENT_DEPTH,
+  MAX_AGENT_DEPTH,
   type CallId,
   type ChildInfo,
   type ChildSession,
   type SessionId,
   type SpawnHandle,
-  type SubagentRef,
+  type AgentRef,
   type SubagentSpec,
 } from '@unagent/contracts';
 import type { Composition, PreparedCatalog } from './catalog.ts';
@@ -33,7 +33,7 @@ export const planChild = async (
   parent: Session, spec: SubagentSpec, taken: ReadonlySet<string>, composition: Composition | null = null, added: readonly string[] = [],
 ): Promise<ChildPlan> => {
   const depth = parent.depth + 1;
-  if (depth > MAX_SUBAGENT_DEPTH) throw violation(`subagents may nest at most ${MAX_SUBAGENT_DEPTH} levels deep`);
+  if (depth > MAX_AGENT_DEPTH) throw violation(`subagents may nest at most ${MAX_AGENT_DEPTH} levels deep`);
   if (typeof spec.task !== 'string' || spec.task.trim() === '') throw violation('a subagent needs a non-empty task');
   const name = childName(spec.name, taken);
   const tools = childTools(spec.tools, [...parent.toolNames(), ...added]);
@@ -112,11 +112,11 @@ export const runTask = (child: Session, task: string, signal: AbortSignal): Prom
     });
   });
 
-export type TreeChange = { type: 'opened' | 'closed'; ref: SubagentRef };
+export type TreeChange = { type: 'opened' | 'closed'; ref: AgentRef };
 
 interface Node {
   session: Session;
-  ref: SubagentRef | null;
+  ref: AgentRef | null;
   children: Map<string, Node>;
 }
 
@@ -131,7 +131,7 @@ export interface TreeDeps {
  * Open subagents per session. A subagent stays open after answering until
  * its parent closes it, the parent itself closes, or the daemon stops.
  */
-export class SubagentTree {
+export class AgentTree {
   private readonly nodes = new Map<SessionId, Node>();
   private readonly listeners = new Set<(change: TreeChange) => void>();
   private readonly deps: TreeDeps;
@@ -140,20 +140,20 @@ export class SubagentTree {
     this.deps = deps;
   }
 
-  register(session: Session, ref: SubagentRef | null): void {
+  register(session: Session, ref: AgentRef | null): void {
     this.nodes.set(session.id, { session, ref, children: new Map() });
     if (ref === null) return;
     this.nodes.get(ref.parentId)?.children.set(ref.name, this.nodes.get(session.id) as Node);
     this.emit({ type: 'opened', ref });
   }
 
-  refOf(id: SessionId): SubagentRef | null {
+  refOf(id: SessionId): AgentRef | null {
     return this.nodes.get(id)?.ref ?? null;
   }
 
   /** Open subagents below `id`, at any depth, parents before their children. */
-  descendants(id: SessionId): SubagentRef[] {
-    const out: SubagentRef[] = [];
+  descendants(id: SessionId): AgentRef[] {
+    const out: AgentRef[] = [];
     for (const child of this.nodes.get(id)?.children.values() ?? []) {
       if (child.ref !== null) out.push(child.ref, ...this.descendants(child.session.id));
     }

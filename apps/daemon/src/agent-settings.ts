@@ -1,5 +1,5 @@
 import { HarnessError, type PluginDefinition } from '@unagent/contracts';
-import type { CatalogCapability, CatalogModel, CatalogPreset, SubagentCatalog } from '@unagent/kernel';
+import type { CatalogCapability, CatalogModel, CatalogPreset, AgentCatalog } from '@unagent/kernel';
 
 /**
  * `[subagents]` in settings.toml: what the main agent may compose a subagent
@@ -92,7 +92,7 @@ const readPresets = (file: string, raw: unknown): CatalogPreset[] =>
   });
 
 /** Parses `[subagents]`; undefined when the file has none. Names and references are checked when the kernel loads the catalog. */
-export const readSubagents = (file: string, raw: unknown, builtins: Record<string, PluginDefinition<unknown>>): SubagentCatalog | undefined => {
+export const readSubagents = (file: string, raw: unknown, builtins: Record<string, PluginDefinition<unknown>>): AgentCatalog | undefined => {
   if (raw === undefined) return undefined;
   const root = table(file, raw, 'subagents');
   const unknown = Object.keys(root).filter((key) => !['models', 'capabilities', 'presets'].includes(key));
@@ -101,5 +101,5 @@ export const readSubagents = (file: string, raw: unknown, builtins: Record<strin
 };
 
 /** True when a subagent model has its key written in the file. */
-export const hasInlineKey = (catalog: SubagentCatalog | undefined): boolean =>
+export const hasInlineKey = (catalog: AgentCatalog | undefined): boolean =>
   (catalog?.models ?? []).some((entry) => (entry.plugin.config as Record<string, unknown> | undefined)?.apiKey !== undefined);

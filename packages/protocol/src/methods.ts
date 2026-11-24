@@ -1,4 +1,4 @@
-import type { ApprovalScope, CommandInfo, CommandResult, InputId, RequestId, SessionEvent, SessionId, SessionInfo, SessionSnapshot, SessionView, SubagentRef, SubagentStatus, TurnId } from '@unagent/contracts';
+import type { ApprovalScope, CommandInfo, CommandResult, InputId, RequestId, SessionEvent, SessionId, SessionInfo, SessionSnapshot, SessionView, AgentRef, AgentStatus, TurnId } from '@unagent/contracts';
 
 export const PROTOCOL_VERSION = 1;
 export const SUPPORTED_VERSIONS: readonly number[] = [1];
@@ -26,7 +26,7 @@ export interface AttachResult {
   /** Optional so older servers still interoperate; clients show "unknown" without it. */
   info?: SessionInfo;
   /** Open subagents below this session with their pending approvals, so a reconnecting client can answer them. */
-  subagents?: SubagentStatus[];
+  subagents?: AgentStatus[];
 }
 
 export interface Methods {
@@ -64,8 +64,8 @@ export interface Notifications {
    * An event of a subagent below the attached session `sessionId`. Answer its
    * approvals with approval.respond and the subagent's own session id.
    */
-  'subagent.event': { sessionId: SessionId; subagent: SubagentRef; event: SessionEvent };
+  'agent.event': { sessionId: SessionId; subagent: AgentRef; event: SessionEvent };
   /** A subagent below the attached session was opened or closed. */
-  'subagent.changed': { sessionId: SessionId; change: 'opened' | 'closed'; subagent: SubagentRef };
+  'agent.changed': { sessionId: SessionId; change: 'opened' | 'closed'; subagent: AgentRef };
 }
 export type NotificationName = keyof Notifications;

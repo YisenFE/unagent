@@ -6,7 +6,7 @@ import type { CallId, JsonValue } from './ids.ts';
  * daemon folds the whole log when a client attaches; the client then folds
  * each relayed event, so both see the same summary.
  */
-export interface SubagentProgress {
+export interface AgentProgress {
   /** The task it is working on, or worked on last. */
   task: string;
   /** Tasks received so far, the first one included. */
@@ -28,12 +28,12 @@ export interface SubagentProgress {
   tokens: number;
 }
 
-export const emptySubagentProgress = (): SubagentProgress => ({
+export const emptyAgentProgress = (): AgentProgress => ({
   task: '', tasks: 0, running: false, startedAt: null, endedAt: null, steps: 0, toolCalls: 0,
   activeTool: null, pendingApprovals: 0, lastText: '', outcome: null, tokens: 0,
 });
 
-const foldTurn = (progress: SubagentProgress, event: SessionEvent): SubagentProgress => {
+const foldTurn = (progress: AgentProgress, event: SessionEvent): AgentProgress => {
   if (event.type === 'turn/started') {
     return { ...progress, running: true, startedAt: event.at, endedAt: null, steps: 0, toolCalls: 0, activeTool: null, lastText: '', outcome: null };
   }
@@ -44,7 +44,7 @@ const foldTurn = (progress: SubagentProgress, event: SessionEvent): SubagentProg
   return progress;
 };
 
-const foldTool = (progress: SubagentProgress, event: SessionEvent): SubagentProgress => {
+const foldTool = (progress: AgentProgress, event: SessionEvent): AgentProgress => {
   switch (event.type) {
     case 'tool/requested':
       return { ...progress, toolCalls: progress.toolCalls + 1, activeTool: { callId: event.callId, name: event.name, args: event.args } };
@@ -59,12 +59,12 @@ const foldTool = (progress: SubagentProgress, event: SessionEvent): SubagentProg
   }
 };
 
-export const foldSubagentProgress = (progress: SubagentProgress, event: SessionEvent): SubagentProgress => {
+export const foldAgentProgress = (progress: AgentProgress, event: SessionEvent): AgentProgress => {
   if (event.type === 'input/accepted' && event.source === 'parent') return { ...progress, task: event.text, tasks: progress.tasks + 1 };
   if (event.type === 'model/message' && !event.partial && event.message.text.trim() !== '') return { ...progress, lastText: event.message.text };
   if (event.type === 'model/usage') return { ...progress, tokens: progress.tokens + event.usage.input + event.usage.output };
   return foldTool(foldTurn(progress, event), event);
 };
 
-export const projectSubagentProgress = (events: readonly SessionEvent[]): SubagentProgress =>
-  events.reduce(foldSubagentProgress, emptySubagentProgress());
+export const projectAgentProgress = (events: readonly SessionEvent[]): AgentProgress =>
+  events.reduce(foldAgentProgress, emptyAgentProgress());

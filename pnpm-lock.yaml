@@ -44,15 +44,15 @@ importers:
       '@unagent/plugin-model-openai-compat':
         specifier: workspace:*
         version: link:plugins/model-openai-compat
+      '@unagent/plugin-multiagent-default':
+        specifier: workspace:*
+        version: link:plugins/multiagent-default
       '@unagent/plugin-prompt-default':
         specifier: workspace:*
         version: link:plugins/prompt-default
       '@unagent/plugin-store-jsonl':
         specifier: workspace:*
         version: link:plugins/store-jsonl
-      '@unagent/plugin-subagent-default':
-        specifier: workspace:*
-        version: link:plugins/subagent-default
       '@unagent/plugin-tools-fs':
         specifier: workspace:*
         version: link:plugins/tools-fs
@@ -113,15 +113,15 @@ importers:
       '@unagent/plugin-model-openai-compat':
         specifier: workspace:*
         version: link:../../plugins/model-openai-compat
+      '@unagent/plugin-multiagent-default':
+        specifier: workspace:*
+        version: link:../../plugins/multiagent-default
       '@unagent/plugin-prompt-default':
         specifier: workspace:*
         version: link:../../plugins/prompt-default
       '@unagent/plugin-store-jsonl':
         specifier: workspace:*
         version: link:../../plugins/store-jsonl
-      '@unagent/plugin-subagent-default':
-        specifier: workspace:*
-        version: link:../../plugins/subagent-default
       '@unagent/plugin-tools-fs':
         specifier: workspace:*
         version: link:../../plugins/tools-fs
@@ -166,9 +166,9 @@ importers:
       '@unagent/plugin-commands-core':
         specifier: workspace:*
         version: link:../../plugins/commands-core
-      '@unagent/plugin-subagent-default':
+      '@unagent/plugin-multiagent-default':
         specifier: workspace:*
-        version: link:../../plugins/subagent-default
+        version: link:../../plugins/multiagent-default
       '@unagent/testkit':
         specifier: workspace:*
         version: link:../../packages/testkit
@@ -202,9 +202,9 @@ importers:
       '@unagent/plugin-context-default':
         specifier: workspace:*
         version: link:../../plugins/context-default
-      '@unagent/plugin-subagent-default':
+      '@unagent/plugin-multiagent-default':
         specifier: workspace:*
-        version: link:../../plugins/subagent-default
+        version: link:../../plugins/multiagent-default
       '@unagent/testkit':
         specifier: workspace:*
         version: link:../testkit
@@ -298,6 +298,12 @@ importers:
         specifier: workspace:*
         version: link:../../packages/testkit
 
+  plugins/multiagent-default:
+    dependencies:
+      '@unagent/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+
   plugins/prompt-default:
     dependencies:
       '@unagent/contracts':
@@ -316,12 +322,6 @@ importers:
       '@unagent/testkit':
         specifier: workspace:*
         version: link:../../packages/testkit
-
-  plugins/subagent-default:
-    dependencies:
-      '@unagent/contracts':
-        specifier: workspace:*
-        version: link:../../packages/contracts
 
   plugins/tools-fs:
     dependencies:

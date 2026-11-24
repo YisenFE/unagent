@@ -1,4 +1,4 @@
-import { projectSubagentProgress, type SessionEvent } from '@unagent/contracts';
+import { projectAgentProgress, type SessionEvent } from '@unagent/contracts';
 import { describe, expect, it } from 'vitest';
 import { createStyle } from '../src/style.ts';
 import { SubagentTracker, formatElapsed, subagentRows } from '../src/subagents.ts';
@@ -20,11 +20,11 @@ const working: SessionEvent[] = [
 
 describe('subagent progress', () => {
   it('folds what a subagent is doing from its log', () => {
-    expect(projectSubagentProgress(working)).toMatchObject({
+    expect(projectAgentProgress(working)).toMatchObject({
       task: 'write the report', tasks: 1, running: true, startedAt: 1_000, steps: 1, toolCalls: 1,
       activeTool: { name: 'write' }, pendingApprovals: 1, lastText: 'Reading the sources first.', tokens: 1_500,
     });
-    const done = projectSubagentProgress([
+    const done = projectAgentProgress([
       ...working,
       ev({ type: 'approval/resolved', requestId: 'r1', callId: 'c1', decision: 'allow', scope: 'once', by: 'u' }),
       ev({ type: 'tool/result', callId: 'c1', result: { status: 'ok', output: 'ok' } }),

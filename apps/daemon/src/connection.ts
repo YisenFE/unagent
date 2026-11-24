@@ -1,5 +1,5 @@
 import { isAbsolute } from 'node:path';
-import { projectSubagentProgress, type SessionId, type SubagentRef, type SubagentStatus } from '@unagent/contracts';
+import { projectAgentProgress, type SessionId, type AgentRef, type AgentStatus } from '@unagent/contracts';
 import { projectSnapshot, type Kernel, type Principal, type Session } from '@unagent/kernel';
 import {
   PROTOCOL_VERSION,
@@ -89,16 +89,16 @@ export class ClientConnection {
       for (const attached of this.subscriptions.keys()) {
         if (!tree.isUnder(change.ref.sessionId, attached)) continue;
         if (change.type === 'opened') this.relay(attached, change.ref);
-        this.peer.notify('subagent.changed', { sessionId: attached, change: change.type, subagent: change.ref });
+        this.peer.notify('agent.changed', { sessionId: attached, change: change.type, subagent: change.ref });
         if (change.type === 'closed') this.unrelay(change.ref.sessionId);
       }
     });
   }
 
-  private relay(root: SessionId, ref: SubagentRef): void {
+  private relay(root: SessionId, ref: AgentRef): void {
     const child = this.kernel.sessions.tree.session(ref.sessionId);
     if (child === undefined || this.relays.has(ref.sessionId)) return;
-    const unsubscribe = child.log.subscribe((event) => this.peer.notify('subagent.event', { sessionId: root, subagent: ref, event }));
+    const unsubscribe = child.log.subscribe((event) => this.peer.notify('agent.event', { sessionId: root, subagent: ref, event }));
     this.relays.set(ref.sessionId, { root, unsubscribe });
   }
 
@@ -107,13 +107,13 @@ export class ClientConnection {
     this.relays.delete(id);
   }
 
-  private subagentStatus(root: SessionId): SubagentStatus[] {
+  private subagentStatus(root: SessionId): AgentStatus[] {
     const { tree } = this.kernel.sessions;
     return tree.descendants(root).flatMap((ref) => {
       const child = tree.session(ref.sessionId);
       if (child === undefined) return [];
       const state = child.state === 'running' ? 'running' : 'idle';
-      return [{ subagent: ref, state, pendingApprovals: projectSnapshot(child.log.events, state).pendingApprovals, progress: projectSubagentProgress(child.log.events) }];
+      return [{ subagent: ref, state, pendingApprovals: projectSnapshot(child.log.events, state).pendingApprovals, progress: projectAgentProgress(child.log.events) }];
     });
   }
 

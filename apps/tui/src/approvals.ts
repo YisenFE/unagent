@@ -1,4 +1,4 @@
-import type { JsonValue, RequestId, SessionId, SubagentRef } from '@unagent/contracts';
+import type { JsonValue, RequestId, SessionId, AgentRef } from '@unagent/contracts';
 
 /** One approval waiting for the user: of the attached session, or of a subagent below it. */
 export interface PendingApproval {
@@ -8,7 +8,7 @@ export interface PendingApproval {
   /** Session to answer to; null for the attached session. */
   sessionId: SessionId | null;
   /** Set when a subagent asked; shown so the user knows who wants the permission. */
-  subagent: SubagentRef | null;
+  subagent: AgentRef | null;
 }
 
 /**

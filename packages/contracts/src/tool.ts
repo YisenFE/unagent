@@ -1,6 +1,6 @@
 import type { CallId, JsonSchema, JsonValue, SessionId, TurnId } from './ids.ts';
 import type { ToolResult } from './messages.ts';
-import type { SpawnHandle } from './subagent.ts';
+import type { SpawnHandle } from './multiagent.ts';
 
 export interface FsCapability {
   /** Resolves a path against the workspace; throws WorkspaceEscapeError when it leaves the workspace. */
@@ -31,7 +31,7 @@ export interface ExecContext {
   signal: AbortSignal;
   fs: FsCapability;
   shell: ShellCapability;
-  /** Present only for tools declared by a subagent@1 plugin. */
+  /** Present only for tools declared by a multiagent@1 plugin. */
   spawn?: SpawnHandle;
 }
 

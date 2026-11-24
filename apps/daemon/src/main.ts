@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { createKernel, type SubagentCatalog } from '@unagent/kernel';
+import { createKernel, type AgentCatalog } from '@unagent/kernel';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { computeBuildId, defaultSocketPath, hashText, settingsPath, unagentHome } from '@unagent/protocol';
@@ -29,7 +29,7 @@ const socketPath = resolve(values.socket ?? defaultSocketPath(dataDir));
 /** Kernel session settings; only settings.toml can change them (profile files configure plugins only). */
 let sessionConfig: { maxContextTokens?: number } = {};
 /** Subagent catalog from settings.toml; profile files do not define one. */
-let subagents: SubagentCatalog | undefined;
+let subagents: AgentCatalog | undefined;
 /** Settings file this daemon runs with, reported to clients so they can spot later edits. */
 let loadedSettings: { path: string; hash: string } | null = null;
 

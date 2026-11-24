@@ -1,5 +1,5 @@
 import { PassThrough } from 'node:stream';
-import { subagentDefault } from '@unagent/plugin-subagent-default';
+import { multiagentDefault } from '@unagent/plugin-multiagent-default';
 import { FakeModel, callTool, echoTool, say } from '@unagent/testkit';
 import { afterEach, describe, expect, it } from 'vitest';
 import { startTestDaemon, type TestDaemon } from '../../../test/support/daemon.ts';
@@ -33,7 +33,7 @@ describe('subagent approvals in the TUI', () => {
       say('CHILD-WROTE'),
       say('PARENT-DONE'),
     ]);
-    daemon = await startTestDaemon({ model, tools: [writeTool], extra: [{ plugin: subagentDefault }] });
+    daemon = await startTestDaemon({ model, tools: [writeTool], extra: [{ plugin: multiagentDefault }] });
     const input = new PassThrough();
     const output = new PassThrough();
     const vt = new VirtualTerminal(100);
@@ -71,7 +71,7 @@ describe('subagent approvals in the TUI', () => {
       say('child'),
       say('parent'),
     ]);
-    daemon = await startTestDaemon({ model, tools: [writeTool], extra: [{ plugin: subagentDefault }] });
+    daemon = await startTestDaemon({ model, tools: [writeTool], extra: [{ plugin: multiagentDefault }] });
     const first = await daemon.connect();
     await first.initialize();
     const { sessionId } = await first.client.call('session.create', { cwd: '/tmp' });

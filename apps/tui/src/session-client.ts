@@ -1,5 +1,5 @@
 import { createConnection, type Socket } from 'node:net';
-import type { ApprovalScope, CommandInfo, CommandResult, RequestId, SessionEvent, SessionId, SessionInfo, SessionSnapshot, SubagentRef, SubagentStatus, TurnId } from '@unagent/contracts';
+import type { ApprovalScope, CommandInfo, CommandResult, RequestId, SessionEvent, SessionId, SessionInfo, SessionSnapshot, AgentRef, AgentStatus, TurnId } from '@unagent/contracts';
 import { LineDecoder, PROTOCOL_VERSION, RpcPeer, typedClient, type AttachResult, type TypedClient } from '@unagent/protocol';
 
 export interface SessionClientOptions {
@@ -19,10 +19,10 @@ export interface SessionClientOptions {
   /** Slash commands the session's plugins provide; [] when the daemon has none. */
   onCommands?(commands: CommandInfo[]): void;
   /** An event of a subagent below the attached session. */
-  onSubagentEvent?(subagent: SubagentRef, event: SessionEvent): void;
-  onSubagentChanged?(change: 'opened' | 'closed', subagent: SubagentRef): void;
+  onSubagentEvent?(subagent: AgentRef, event: SessionEvent): void;
+  onSubagentChanged?(change: 'opened' | 'closed', subagent: AgentRef): void;
   /** Open subagents and their pending approvals, sent on every (re)attach. */
-  onSubagents?(statuses: SubagentStatus[]): void;
+  onSubagents?(statuses: AgentStatus[]): void;
 }
 
 /**
@@ -129,10 +129,10 @@ export class SessionClient {
     client.on('session.reasoning', ({ sessionId, turnId, text }) => {
       if (sessionId === this.sessionId && buffered === null) this.options.onReasoning?.(turnId, text);
     });
-    client.on('subagent.event', ({ sessionId, subagent, event }) => {
+    client.on('agent.event', ({ sessionId, subagent, event }) => {
       if (sessionId === this.sessionId) this.options.onSubagentEvent?.(subagent, event);
     });
-    client.on('subagent.changed', ({ sessionId, change, subagent }) => {
+    client.on('agent.changed', ({ sessionId, change, subagent }) => {
       if (sessionId === this.sessionId) this.options.onSubagentChanged?.(change, subagent);
     });
     await client.call('initialize', { protocolVersion: PROTOCOL_VERSION, client: { name: 'unagent-tui' }, capabilities: [] });

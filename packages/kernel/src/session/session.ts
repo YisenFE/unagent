@@ -42,7 +42,7 @@ export interface SessionInit {
   tools?: readonly string[];
   /** Set for subagent sessions: the name the parent gave it. */
   name?: string;
-  subagentTools?: ReadonlySet<string>;
+  teamTools?: ReadonlySet<string>;
   /** Risk of a delegation call from its input; see PipelineOptions.spawnRisk. */
   spawnRisk?: (args: JsonValue) => 'low' | 'high';
   /** The SpawnHandle for one call of a delegation tool. */
@@ -86,7 +86,7 @@ export class Session {
       scope: init.scope, log: init.log, sessionId: init.id, cwd: init.cwd, workspace: init.workspace,
       approvalTimeoutMs: init.config.approvalTimeoutMs, spillChars: init.config.spillChars, now: init.now ?? Date.now,
       sessionPolicy: () => this.approvalPolicyValue,
-      subagentTools: init.subagentTools ?? new Set(),
+      teamTools: init.teamTools ?? new Set(),
       spawnHandle: init.spawnHandle ?? NO_SPAWN,
       spawnRisk: init.spawnRisk ?? (() => 'low'),
     });

@@ -1,9 +1,9 @@
-import { HarnessError, MAX_SUBAGENT_DEPTH, type SessionId, type Workspace } from '@unagent/contracts';
-import { subagentDefault } from '@unagent/plugin-subagent-default';
+import { HarnessError, MAX_AGENT_DEPTH, type SessionId, type Workspace } from '@unagent/contracts';
+import { multiagentDefault } from '@unagent/plugin-multiagent-default';
 import { FakeModel, MemorySessionStore, callTool, echoTool, eventsOfType, hang, say, servicePlugin, testProfile } from '@unagent/testkit';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createKernel, type Kernel } from '../src/index.ts';
-import { planChild } from '../src/session/subagents.ts';
+import { planChild } from '../src/session/agent-tree.ts';
 
 let kernel: Kernel | undefined;
 afterEach(async () => {
@@ -35,14 +35,14 @@ const fakeWorkspace = servicePlugin('workspace', {
 const boot = async (model: FakeModel) => {
   const store = new MemorySessionStore();
   const { plugins } = testProfile({ model, tools: [echoTool], store });
-  kernel = await createKernel({ plugins: [...plugins.filter((entry) => entry.plugin.name !== 'test-workspace'), fakeWorkspace, { plugin: subagentDefault }] });
+  kernel = await createKernel({ plugins: [...plugins.filter((entry) => entry.plugin.name !== 'test-workspace'), fakeWorkspace, { plugin: multiagentDefault }] });
   return { kernel, store };
 };
 
 const children = async (store: MemorySessionStore, parent: SessionId): Promise<SessionId[]> =>
   (await store.list()).filter((id) => id !== parent && store.events(id).some((event) => event.type === 'session/created' && event.parent !== undefined));
 
-describe('subagent@1', () => {
+describe('multiagent@1', () => {
   it('runs a delegated task as a child session and returns its answer as the tool result', async () => {
     const model = new FakeModel([callTool('agent', { task: 'count files', tools: ['echo'] }, 'c1'), say('42 files'), say('the child said 42')]);
     const { kernel: k, store } = await boot(model);
@@ -77,8 +77,8 @@ describe('subagent@1', () => {
   });
 
   it('caps nesting depth', async () => {
-    const deep = { depth: MAX_SUBAGENT_DEPTH, toolNames: () => ['echo'], resolvePath: async (path: string) => path } as never;
-    await expect(planChild(deep, { task: 't' }, new Set())).rejects.toThrow(`at most ${MAX_SUBAGENT_DEPTH} levels`);
+    const deep = { depth: MAX_AGENT_DEPTH, toolNames: () => ['echo'], resolvePath: async (path: string) => path } as never;
+    await expect(planChild(deep, { task: 't' }, new Set())).rejects.toThrow(`at most ${MAX_AGENT_DEPTH} levels`);
     const shallow = { depth: 0, toolNames: () => ['echo', 'agent'], resolvePath: async () => ROOT } as never;
     await expect(planChild(shallow, { task: 't' }, new Set(['agent-1']))).resolves.toEqual({ task: 't', name: 'agent-2', tools: ['echo', 'agent'], cwd: ROOT, depth: 1, composition: null });
     await expect(planChild(shallow, { task: 't', name: 'agent-1' }, new Set(['agent-1']))).rejects.toThrow(/already open/);

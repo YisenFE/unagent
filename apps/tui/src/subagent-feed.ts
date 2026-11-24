@@ -1,4 +1,4 @@
-import type { SessionEvent, SubagentRef, SubagentStatus } from '@unagent/contracts';
+import type { SessionEvent, AgentRef, AgentStatus } from '@unagent/contracts';
 import type { ApprovalQueue } from './approvals.ts';
 import { renderSubagentChange, renderSubagentEvent } from './render.ts';
 import type { Style } from './style.ts';
@@ -31,7 +31,7 @@ export class SubagentFeed {
   }
 
   /** Open subagents and their pending approvals, sent on every (re)attach. */
-  attached(statuses: readonly SubagentStatus[]): void {
+  attached(statuses: readonly AgentStatus[]): void {
     this.tracker.reset(statuses);
     for (const status of statuses) {
       for (const pending of status.pendingApprovals) {
@@ -41,12 +41,12 @@ export class SubagentFeed {
     this.out.refresh();
   }
 
-  changed(change: 'opened' | 'closed', subagent: SubagentRef): void {
+  changed(change: 'opened' | 'closed', subagent: AgentRef): void {
     this.tracker.changed(change, subagent);
     this.out.print(renderSubagentChange(change, subagent, this.style));
   }
 
-  event(subagent: SubagentRef, event: SessionEvent): void {
+  event(subagent: AgentRef, event: SessionEvent): void {
     this.tracker.apply(subagent, event);
     if (event.type === 'approval/requested') {
       this.approvals.requested({ requestId: event.requestId, name: event.name, args: event.args, sessionId: subagent.sessionId, subagent });

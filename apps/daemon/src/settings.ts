@@ -2,17 +2,17 @@ import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { HarnessError, isHarnessError } from '@unagent/contracts';
 import { resolveApprovalConfig, type ApprovalClientConfig } from '@unagent/plugin-approval-client';
-import type { SubagentCatalog } from '@unagent/kernel';
+import type { AgentCatalog } from '@unagent/kernel';
 import { TomlError, parse } from 'smol-toml';
 import { BUILTIN_PLUGINS } from './profile.ts';
-import { hasInlineKey, readSubagents } from './subagent-settings.ts';
+import { hasInlineKey, readSubagents } from './agent-settings.ts';
 
 /** ~/.unAgent/settings.toml after validation. Keys are snake_case in the file, camelCase here. */
 export interface Settings {
   model: ModelSettings;
   approval: ApprovalClientConfig;
   /** What the main agent may compose subagents from; see subagent-settings.ts. */
-  subagents?: SubagentCatalog;
+  subagents?: AgentCatalog;
 }
 
 export interface ModelSettings {
