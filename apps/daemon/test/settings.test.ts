@@ -21,10 +21,11 @@ describe('settings.toml', () => {
   it('reads snake_case keys, defaults and feeds the model plugin without the context window', () => {
     const settings = parse(`${MODEL}context_window = 1_000_000\nreasoning_effort = "max"\nthinking = "enabled"\n\n[model.headers]\n"x-team" = "a"\n\n[approval]\nmode = "allow-all"\ndeny_tools = ["shell"]\n`);
     expect(settings).toEqual({
-      model: {
-        baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash', apiKey: 'sk-secret', headers: { 'x-team': 'a' },
-        contextWindow: 1_000_000, reasoningEffort: 'max', thinking: 'enabled',
-      },
+      models: [{
+        name: 'default', plugin: 'model-openai-compat', description: '', contextWindow: 1_000_000,
+        config: { baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash', apiKey: 'sk-secret', headers: { 'x-team': 'a' }, reasoningEffort: 'max', thinking: 'enabled' },
+      }],
+      selectedModel: 'default',
       approval: { mode: 'allow-all', allowTools: [], denyTools: ['shell'] },
     });
     const model = defaultProfile('/data', settings).find((entry) => entry.plugin.name === 'model-openai-compat');
@@ -32,7 +33,8 @@ describe('settings.toml', () => {
     expect(config).toMatchObject({ apiKey: 'sk-secret', thinking: 'enabled', reasoningEffort: 'max', headers: { 'x-team': 'a' } });
     expect(config).not.toHaveProperty('contextWindow');
     expect(parse(MODEL)).toEqual({
-      model: { baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash', apiKey: 'sk-secret', contextWindow: 200_000 },
+      models: [{ name: 'default', plugin: 'model-openai-compat', description: '', contextWindow: 200_000, config: { baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash', apiKey: 'sk-secret' } }],
+      selectedModel: 'default',
       approval: { mode: 'read-only', allowTools: [], denyTools: [] },
     });
   });
@@ -69,7 +71,8 @@ describe('settings.toml', () => {
     if (loaded.status !== 'loaded') throw new Error('expected loaded');
     expect(loaded.warnings).toEqual([expect.stringContaining('converted')]);
     expect(loaded.settings).toEqual({
-      model: { baseUrl: 'https://api.deepseek.com', model: 'deepseek-v4-pro', apiKey: 'sk-old', contextWindow: 500_000, thinking: 'disabled' },
+      models: [{ name: 'default', plugin: 'model-openai-compat', description: '', contextWindow: 500_000, config: { baseUrl: 'https://api.deepseek.com', model: 'deepseek-v4-pro', apiKey: 'sk-old', thinking: 'disabled' } }],
+      selectedModel: 'default',
       approval: { mode: 'ask', allowTools: [], denyTools: ['shell'] },
     });
     expect((await stat(file)).mode & 0o777).toBe(0o600);
@@ -79,8 +82,8 @@ describe('settings.toml', () => {
 
   it('lets environment variables override single fields', () => {
     const settings = parse(MODEL);
-    expect(applyEnvOverrides(settings, { UNAGENT_MODEL: 'deepseek-v4-pro', UNAGENT_API_KEY_ENV: 'DS_KEY' }).model).toEqual({
-      baseUrl: 'https://api.deepseek.com', model: 'deepseek-v4-pro', apiKeyEnv: 'DS_KEY', contextWindow: 200_000,
+    expect(applyEnvOverrides(settings, { UNAGENT_MODEL: 'deepseek-v4-pro', UNAGENT_API_KEY_ENV: 'DS_KEY' }).models[0]?.config).toEqual({
+      baseUrl: 'https://api.deepseek.com', model: 'deepseek-v4-pro', apiKeyEnv: 'DS_KEY',
     });
     expect(applyEnvOverrides(settings, {})).toEqual(settings);
   });

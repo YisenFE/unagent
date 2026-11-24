@@ -1,0 +1,102 @@
+import { HarnessError, type PluginDefinition } from '@unagent/contracts';
+
+export const DEFAULT_CONTEXT_WINDOW = 200_000;
+export const PLACEHOLDER_KEY = 'replace-with-your-key';
+const DEFAULT_PLUGIN = 'model-openai-compat';
+const NAME = /^[a-z][a-z0-9-]{0,31}$/;
+/** Keys of a [models.<name>] table that are not the plugin's own config. */
+const OWN_KEYS = new Set(['plugin', 'description', 'context_window']);
+
+/** One `[models.<name>]` table: the same shape whatever plugin serves the model. */
+export interface ModelEntry {
+  name: string;
+  /** A built-in plugin that provides `model`, e.g. "model-openai-compat" or "model-anthropic". */
+  plugin: string;
+  /** What it is good at; the main agent reads it when it picks a model for a collaborating agent. */
+  description: string;
+  /** Requests estimated above this many prompt tokens fail instead of being sent. */
+  contextWindow: number;
+  /** The plugin's own config with camelCase keys; the plugin validates it at startup. */
+  config: Record<string, unknown>;
+}
+
+const fail = (file: string, message: string): never => {
+  throw new HarnessError('config_invalid', `${file}: ${message}`);
+};
+
+const table = (file: string, value: unknown, path: string): Record<string, unknown> => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) fail(file, `[${path}] must be a table`);
+  return value as Record<string, unknown>;
+};
+
+/** snake_case keys of the file to the camelCase keys plugins read; nested tables (headers) are kept as they are. */
+const camel = (key: string): string => key.replace(/_([a-z])/g, (_match, letter: string) => letter.toUpperCase());
+
+export const readContextWindow = (file: string, value: unknown, path: string): number => {
+  const window = value ?? DEFAULT_CONTEXT_WINDOW;
+  if (typeof window !== 'number' || !Number.isInteger(window) || window < 1_000) fail(file, `${path}.context_window must be an integer of at least 1000`);
+  return window as number;
+};
+
+const readPlugin = (file: string, entry: Record<string, unknown>, path: string, builtins: Record<string, PluginDefinition<unknown>>): string => {
+  const plugin = entry.plugin ?? DEFAULT_PLUGIN;
+  if (typeof plugin !== 'string' || builtins[plugin] === undefined) fail(file, `${path}.plugin: ${JSON.stringify(plugin)} is not a built-in plugin`);
+  if (builtins[plugin as string]?.provides?.includes('model') !== true) fail(file, `${path}.plugin: "${String(plugin)}" does not provide a model`);
+  return plugin as string;
+};
+
+const readEntry = (file: string, name: string, raw: unknown, builtins: Record<string, PluginDefinition<unknown>>): ModelEntry => {
+  const path = `models.${name}`;
+  if (!NAME.test(name)) fail(file, `[${path}]: model names are lowercase letters, digits and dashes`);
+  const entry = table(file, raw, path);
+  const plugin = readPlugin(file, entry, path, builtins);
+  if (entry.description !== undefined && typeof entry.description !== 'string') fail(file, `${path}.description must be text`);
+  if (entry.api_key === PLACEHOLDER_KEY) {
+    fail(file, `set ${path}.api_key to your API key (or replace that line with api_key_env = "ENV_VAR_NAME"), then run \`pnpm tui\` again`);
+  }
+  const config: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(entry)) if (!OWN_KEYS.has(key)) config[camel(key)] = value;
+  return { name, plugin, description: (entry.description as string | undefined) ?? '', contextWindow: readContextWindow(file, entry.context_window, path), config };
+};
+
+/** `[selected_model] name = "x"`, or the shorter `selected_model = "x"` at the top of the file. */
+const readSelected = (file: string, raw: unknown): string | undefined => {
+  if (raw === undefined) return undefined;
+  if (typeof raw === 'string' && raw !== '') return raw;
+  const name = table(file, raw, 'selected_model').name;
+  if (typeof name !== 'string' || name === '') fail(file, 'selected_model.name must name one of the [models.<name>] tables');
+  return name as string;
+};
+
+/**
+ * `[models.<name>]` tables and `[selected_model]`, the model the main agent
+ * runs on. An earlier `[model]` table still works: it is passed in as
+ * `legacy` and becomes the model named "default".
+ */
+export const readModels = (
+  file: string, root: Record<string, unknown>, builtins: Record<string, PluginDefinition<unknown>>, legacy?: ModelEntry,
+): { models: ModelEntry[]; selectedModel: string } => {
+  const models = Object.entries(root.models === undefined ? {} : table(file, root.models, 'models')).map(([name, raw]) => readEntry(file, name, raw, builtins));
+  if (legacy !== undefined) {
+    if (models.some((model) => model.name === legacy.name)) fail(file, `[model] and [models.${legacy.name}] both define the "${legacy.name}" model; keep one`);
+    models.unshift(legacy);
+  }
+  const first = models[0];
+  if (first === undefined) fail(file, 'no model is configured: add [selected_model] name = "<name>" and a [models.<name>] table');
+  const selected = readSelected(file, root.selected_model)
+    ?? (models.length === 1 || legacy !== undefined ? (first as ModelEntry).name : fail(file, '[selected_model] name = "<name>" is required when several models are configured'));
+  if (!models.some((model) => model.name === selected)) {
+    fail(file, `selected_model "${selected}" is not one of the configured models: ${models.map((model) => model.name).join(', ')}`);
+  }
+  return { models, selectedModel: selected };
+};
+
+/** The entry the main agent runs on. */
+export const selectedModel = (settings: { models: readonly ModelEntry[]; selectedModel: string }): ModelEntry => {
+  const entry = settings.models.find((model) => model.name === settings.selectedModel);
+  if (entry === undefined) throw new HarnessError('config_invalid', `selected_model "${settings.selectedModel}" is not configured`);
+  return entry;
+};
+
+/** True when a model has its key written in the file. */
+export const hasInlineKey = (models: readonly ModelEntry[]): boolean => models.some((model) => model.config.apiKey !== undefined);

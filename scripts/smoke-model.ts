@@ -5,7 +5,7 @@
  *   node scripts/smoke-model.ts
  */
 import { parseArgs } from 'node:util';
-import { applyEnvOverrides, loadSettings } from '@unagent/daemon';
+import { applyEnvOverrides, loadSettings, selectedModel } from '@unagent/daemon';
 import { OpenAiCompatProvider } from '@unagent/plugin-model-openai-compat';
 import { settingsPath, unagentHome } from '@unagent/protocol';
 
@@ -17,9 +17,14 @@ if (loaded.status === 'created') {
   process.exit(2);
 }
 for (const warning of loaded.warnings) console.warn(`warning: ${warning}`);
-const { model } = applyEnvOverrides(loaded.settings, process.env);
+const entry = selectedModel(applyEnvOverrides(loaded.settings, process.env));
+if (entry.plugin !== 'model-openai-compat') {
+  console.error(`the selected model "${entry.name}" uses ${entry.plugin}; this script only tests model-openai-compat`);
+  process.exit(2);
+}
+const model = entry.config as { baseUrl: string; model: string; apiKey?: string; apiKeyEnv?: string; headers?: Record<string, string>; thinking?: 'enabled' | 'disabled'; reasoningEffort?: string };
 const apiKey = model.apiKey ?? (model.apiKeyEnv === undefined ? undefined : process.env[model.apiKeyEnv]);
-console.error(`model ${model.model} at ${model.baseUrl}`);
+console.error(`model ${entry.name}: ${model.model} at ${model.baseUrl}`);
 
 const provider = new OpenAiCompatProvider({
   baseUrl: model.baseUrl,

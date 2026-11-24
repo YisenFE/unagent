@@ -17,6 +17,7 @@ import { toolsShell } from '@unagent/plugin-tools-shell';
 import { validatorAjv } from '@unagent/plugin-validator-ajv';
 import { workspaceLocal } from '@unagent/plugin-workspace-local';
 import type { Settings } from './settings.ts';
+import { selectedModel } from './model-settings.ts';
 
 /** Plugins a profile file may reference by name. */
 export const BUILTIN_PLUGINS: Record<string, PluginDefinition<unknown>> = {
@@ -36,21 +37,16 @@ export const BUILTIN_PLUGINS: Record<string, PluginDefinition<unknown>> = {
   'workspace-local': workspaceLocal,
 } as Record<string, PluginDefinition<unknown>>;
 
-/** The context window is a kernel setting; the other `model` fields belong to the model plugin. */
-const modelPluginConfig = ({ model }: Settings): Record<string, unknown> => ({
-  baseUrl: model.baseUrl,
-  model: model.model,
-  ...(model.apiKey === undefined ? {} : { apiKey: model.apiKey }),
-  ...(model.apiKeyEnv === undefined ? {} : { apiKeyEnv: model.apiKeyEnv }),
-  ...(model.headers === undefined ? {} : { headers: model.headers }),
-  ...(model.thinking === undefined ? {} : { thinking: model.thinking }),
-  ...(model.reasoningEffort === undefined ? {} : { reasoningEffort: model.reasoningEffort }),
-});
+/** The main agent's model: the `[selected_model]` entry, served by the plugin it names. */
+const mainModel = (settings: Settings): PluginEntry => {
+  const entry = selectedModel(settings);
+  return { plugin: BUILTIN_PLUGINS[entry.plugin] as PluginDefinition<unknown>, config: entry.config };
+};
 
 /** Default profile built from ~/.unAgent/settings.toml: JSONL store under the data dir, client approvals. */
 export const defaultProfile = (dataDir: string, settings: Settings): PluginEntry[] => [
   { plugin: storeJsonl, config: { dir: join(dataDir, 'sessions') } },
-  { plugin: modelOpenAiCompat, config: modelPluginConfig(settings) },
+  mainModel(settings),
   { plugin: approvalClient, config: settings.approval },
   { plugin: validatorAjv },
   { plugin: toolsFs },

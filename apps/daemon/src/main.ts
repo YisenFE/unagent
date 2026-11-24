@@ -4,7 +4,9 @@ import { createKernel, type AgentCatalog } from '@unagent/kernel';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { computeBuildId, defaultSocketPath, hashText, settingsPath, unagentHome } from '@unagent/protocol';
-import { defaultProfile, loadProfileFile } from './profile.ts';
+import { BUILTIN_PLUGINS, defaultProfile, loadProfileFile } from './profile.ts';
+import { agentCatalog } from './agent-settings.ts';
+import { selectedModel } from './model-settings.ts';
 import { startServer } from './server.ts';
 import { applyEnvOverrides, loadSettings } from './settings.ts';
 
@@ -38,13 +40,13 @@ const buildPlugins = async () => {
   const file = resolve(values.settings ?? settingsPath(home));
   const loaded = await loadSettings(file);
   if (loaded.status === 'created') {
-    return exitWith(`created ${loaded.file}; open it, set model.api_key (or api_key_env), then run \`pnpm tui\` again`);
+    return exitWith(`created ${loaded.file}; open it, set the model's api_key (or api_key_env), then run \`pnpm tui\` again`);
   }
   for (const warning of loaded.warnings) console.warn(`unagent-daemon: warning: ${warning}`);
   loadedSettings = { path: file, hash: hashText(await readFile(file, 'utf8')) };
   const settings = applyEnvOverrides(loaded.settings, process.env);
-  sessionConfig = { maxContextTokens: settings.model.contextWindow };
-  subagents = settings.subagents;
+  sessionConfig = { maxContextTokens: selectedModel(settings).contextWindow };
+  subagents = agentCatalog(settings, BUILTIN_PLUGINS);
   return defaultProfile(dataDir, settings);
 };
 

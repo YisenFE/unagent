@@ -1,26 +1,27 @@
 import { HarnessError, type PluginDefinition } from '@unagent/contracts';
-import type { CatalogCapability, CatalogModel, CatalogPreset, AgentCatalog } from '@unagent/kernel';
+import type { AgentCatalog, CatalogCapability, CatalogPreset } from '@unagent/kernel';
+import type { ModelEntry } from './model-settings.ts';
 
 /**
- * `[subagents]` in settings.toml: what the main agent may compose a subagent
- * from. Every entry names a built-in plugin; nothing here comes from a model.
+ * What a collaborating agent may be composed from besides the models in
+ * `[models.<name>]`. Every entry names a built-in plugin; nothing here comes
+ * from a model.
  *
- *   [subagents.models.claude]
- *   plugin = "model-anthropic"
- *   description = "Strong at writing and refactoring code."
- *   model = "claude-opus-5-5"
- *   api_key_env = "ANTHROPIC_API_KEY"
- *
- *   [subagents.capabilities.shell]
+ *   [capabilities.shell]
  *   description = "Run shell commands."
  *   plugins = ["tools-shell"]
  *
- *   [subagents.presets.reviewer]
+ *   [presets.reviewer]
  *   description = "Reviews a change and reports problems."
  *   model = "deepseek"
  *   prompt = "You review code. Report problems; do not edit files."
  *   trusted = true
  */
+
+export interface AgentExtras {
+  capabilities: CatalogCapability[];
+  presets: CatalogPreset[];
+}
 
 const fail = (file: string, message: string): never => {
   throw new HarnessError('config_invalid', `${file}: ${message}`);
@@ -44,38 +45,22 @@ const names = (file: string, value: unknown, path: string): string[] => {
   return value as string[];
 };
 
-/** snake_case keys of the file to the camelCase config keys plugins read. */
-const camel = (key: string): string => key.replace(/_([a-z])/g, (_match, letter: string) => letter.toUpperCase());
-
 const plugin = (file: string, builtins: Record<string, PluginDefinition<unknown>>, name: string, path: string): PluginDefinition<unknown> =>
   builtins[name] ?? fail(file, `${path}: "${name}" is not a built-in plugin`);
 
-const readModels = (file: string, raw: unknown, builtins: Record<string, PluginDefinition<unknown>>): CatalogModel[] =>
-  Object.entries(raw === undefined ? {} : table(file, raw, 'subagents.models')).map(([name, value]) => {
-    const path = `subagents.models.${name}`;
-    const entry = table(file, value, path);
-    const config: Record<string, unknown> = {};
-    // Everything except these two keys is the plugin's own config; the plugin validates it at startup.
-    for (const [key, item] of Object.entries(entry)) if (key !== 'plugin' && key !== 'description') config[camel(key)] = item;
-    return {
-      name,
-      description: text(file, entry, 'description', path, true) as string,
-      plugin: { plugin: plugin(file, builtins, text(file, entry, 'plugin', path, true) as string, `${path}.plugin`), config },
-    };
-  });
-
 const readCapabilities = (file: string, raw: unknown, builtins: Record<string, PluginDefinition<unknown>>): CatalogCapability[] =>
-  Object.entries(raw === undefined ? {} : table(file, raw, 'subagents.capabilities')).map(([name, value]) => {
-    const path = `subagents.capabilities.${name}`;
+  Object.entries(raw === undefined ? {} : table(file, raw, 'capabilities')).map(([name, value]) => {
+    const path = `capabilities.${name}`;
     const entry = table(file, value, path);
+    const description = text(file, entry, 'description', path, true) as string;
     const plugins = names(file, entry.plugins, `${path}.plugins`);
     if (plugins.length === 0) fail(file, `${path}.plugins must name at least one plugin`);
-    return { name, description: text(file, entry, 'description', path, true) as string, plugins: plugins.map((use) => ({ plugin: plugin(file, builtins, use, `${path}.plugins`) })) };
+    return { name, description, plugins: plugins.map((use) => ({ plugin: plugin(file, builtins, use, `${path}.plugins`) })) };
   });
 
 const readPresets = (file: string, raw: unknown): CatalogPreset[] =>
-  Object.entries(raw === undefined ? {} : table(file, raw, 'subagents.presets')).map(([name, value]) => {
-    const path = `subagents.presets.${name}`;
+  Object.entries(raw === undefined ? {} : table(file, raw, 'presets')).map(([name, value]) => {
+    const path = `presets.${name}`;
     const entry = table(file, value, path);
     if (entry.trusted !== undefined && typeof entry.trusted !== 'boolean') fail(file, `${path}.trusted must be true or false`);
     const model = text(file, entry, 'model', path, false);
@@ -91,15 +76,36 @@ const readPresets = (file: string, raw: unknown): CatalogPreset[] =>
     };
   });
 
-/** Parses `[subagents]`; undefined when the file has none. Names and references are checked when the kernel loads the catalog. */
-export const readSubagents = (file: string, raw: unknown, builtins: Record<string, PluginDefinition<unknown>>): AgentCatalog | undefined => {
-  if (raw === undefined) return undefined;
-  const root = table(file, raw, 'subagents');
-  const unknown = Object.keys(root).filter((key) => !['models', 'capabilities', 'presets'].includes(key));
-  if (unknown.length > 0) fail(file, `[subagents] has unknown keys: ${unknown.join(', ')} (use models, capabilities, presets)`);
-  return { models: readModels(file, root.models, builtins), capabilities: readCapabilities(file, root.capabilities, builtins), presets: readPresets(file, root.presets) };
+/** `[subagents]` was the earlier name; say where each part went instead of ignoring it. */
+export const rejectOldSubagents = (file: string, raw: unknown): void => {
+  if (raw === undefined) return;
+  fail(file, '[subagents] was replaced: put each model in its own [models.<name>] table (with plugin and description), presets in [presets.<name>] and capabilities in [capabilities.<name>]');
 };
 
-/** True when a subagent model has its key written in the file. */
-export const hasInlineKey = (catalog: AgentCatalog | undefined): boolean =>
-  (catalog?.models ?? []).some((entry) => (entry.plugin.config as Record<string, unknown> | undefined)?.apiKey !== undefined);
+/** `[capabilities]` and `[presets]`; undefined when the file has neither. Names and references are checked when the kernel loads the catalog. */
+export const readAgentExtras = (file: string, root: Record<string, unknown>, builtins: Record<string, PluginDefinition<unknown>>): AgentExtras | undefined => {
+  if (root.capabilities === undefined && root.presets === undefined) return undefined;
+  return { capabilities: readCapabilities(file, root.capabilities, builtins), presets: readPresets(file, root.presets) };
+};
+
+/**
+ * What start_agent composes from: every configured model (described for the
+ * main agent), plus capabilities and presets. Undefined when there is nothing
+ * to choose (one model and no extras), so start_agent is not offered.
+ */
+export const agentCatalog = (
+  settings: { models: readonly ModelEntry[]; agents?: AgentExtras }, builtins: Record<string, PluginDefinition<unknown>>,
+): AgentCatalog | undefined => {
+  const capabilities = settings.agents?.capabilities ?? [];
+  const presets = settings.agents?.presets ?? [];
+  if (settings.models.length < 2 && capabilities.length + presets.length === 0) return undefined;
+  return {
+    models: settings.models.map((model) => ({
+      name: model.name,
+      description: model.description !== '' ? model.description : `${model.plugin} ${typeof model.config.model === 'string' ? model.config.model : ''}`.trim(),
+      plugin: { plugin: builtins[model.plugin] as PluginDefinition<unknown>, config: model.config },
+    })),
+    capabilities,
+    presets,
+  };
+};

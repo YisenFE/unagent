@@ -2,17 +2,20 @@ import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { HarnessError, isHarnessError } from '@unagent/contracts';
 import { resolveApprovalConfig, type ApprovalClientConfig } from '@unagent/plugin-approval-client';
-import type { AgentCatalog } from '@unagent/kernel';
 import { TomlError, parse } from 'smol-toml';
 import { BUILTIN_PLUGINS } from './profile.ts';
-import { hasInlineKey, readSubagents } from './agent-settings.ts';
+import { readAgentExtras, rejectOldSubagents, type AgentExtras } from './agent-settings.ts';
+import { DEFAULT_CONTEXT_WINDOW, PLACEHOLDER_KEY, hasInlineKey, readModels, type ModelEntry } from './model-settings.ts';
 
 /** ~/.unAgent/settings.toml after validation. Keys are snake_case in the file, camelCase here. */
 export interface Settings {
-  model: ModelSettings;
+  /** Every `[models.<name>]`, plus the earlier `[model]` table as "default". */
+  models: ModelEntry[];
+  /** `[selected_model] name`: the model the main agent runs on. */
+  selectedModel: string;
   approval: ApprovalClientConfig;
-  /** What the main agent may compose subagents from; see agent-settings.ts. */
-  subagents?: AgentCatalog;
+  /** `[capabilities]` and `[presets]` a collaborating agent may be composed from; see agent-settings.ts. */
+  agents?: AgentExtras;
 }
 
 export interface ModelSettings {
@@ -30,8 +33,7 @@ export interface ModelSettings {
   reasoningEffort?: string;
 }
 
-export const DEFAULT_CONTEXT_WINDOW = 200_000;
-const PLACEHOLDER_KEY = 'replace-with-your-key';
+export { DEFAULT_CONTEXT_WINDOW };
 
 /** A JSON string literal is a valid TOML basic string. */
 const quote = (value: string): string => JSON.stringify(value);
@@ -152,7 +154,6 @@ const readThinking = (file: string, model: Record<string, unknown>): Pick<ModelS
 };
 
 const readModel = (file: string, raw: unknown): ModelSettings => {
-  if (raw === undefined) fail(file, 'a [model] table is required');
   const model = readTable(file, raw, 'model');
   const baseUrl = readOptionalString(file, model, 'base_url', 'model') ?? fail(file, 'model.base_url is required');
   const name = readOptionalString(file, model, 'model', 'model') ?? fail(file, 'model.model is required');
@@ -191,22 +192,35 @@ const parseToml = (file: string, text: string): Record<string, unknown> => {
   }
 };
 
-export const parseSettings = (file: string, text: string): Settings => {
-  const root = parseToml(file, text);
-  const subagents = readSubagents(file, root.subagents, BUILTIN_PLUGINS);
-  return { model: readModel(file, root.model), approval: readApproval(file, root.approval), ...(subagents === undefined ? {} : { subagents }) };
+/** The earlier `[model]` table, served by model-openai-compat, as the model named "default". */
+const legacyEntry = (model: ModelSettings): ModelEntry => {
+  const { contextWindow, ...config } = model;
+  return { name: 'default', plugin: 'model-openai-compat', description: '', contextWindow, config: { ...config } };
 };
 
-/** Environment variables override single model fields, so one-off runs need no file edit. */
+export const parseSettings = (file: string, text: string): Settings => {
+  const root = parseToml(file, text);
+  rejectOldSubagents(file, root.subagents);
+  const legacy = root.model === undefined ? undefined : legacyEntry(readModel(file, root.model));
+  const { models, selectedModel } = readModels(file, root, BUILTIN_PLUGINS, legacy);
+  const agents = readAgentExtras(file, root, BUILTIN_PLUGINS);
+  return { models, selectedModel, approval: readApproval(file, root.approval), ...(agents === undefined ? {} : { agents }) };
+};
+
+/** Environment variables override fields of the selected model, so one-off runs need no file edit. */
 export const applyEnvOverrides = (settings: Settings, env: NodeJS.ProcessEnv): Settings => {
-  const model = { ...settings.model };
-  if (env.UNAGENT_MODEL_BASE_URL) model.baseUrl = env.UNAGENT_MODEL_BASE_URL;
-  if (env.UNAGENT_MODEL) model.model = env.UNAGENT_MODEL;
-  if (env.UNAGENT_API_KEY_ENV) {
-    model.apiKeyEnv = env.UNAGENT_API_KEY_ENV;
-    delete model.apiKey;
-  }
-  return { ...settings, model };
+  const models = settings.models.map((entry) => {
+    if (entry.name !== settings.selectedModel) return entry;
+    const config = { ...entry.config };
+    if (env.UNAGENT_MODEL_BASE_URL) config.baseUrl = env.UNAGENT_MODEL_BASE_URL;
+    if (env.UNAGENT_MODEL) config.model = env.UNAGENT_MODEL;
+    if (env.UNAGENT_API_KEY_ENV) {
+      config.apiKeyEnv = env.UNAGENT_API_KEY_ENV;
+      delete config.apiKey;
+    }
+    return { ...entry, config };
+  });
+  return { ...settings, models };
 };
 
 export type LoadResult =
@@ -293,7 +307,7 @@ export const loadSettings = async (file: string): Promise<LoadResult> => {
     warnings.push('approval.mode is "allow-all": every tool call (including shell and write_file) runs without asking');
   }
   const mode = (await stat(file)).mode & 0o777;
-  if ((settings.model.apiKey !== undefined || hasInlineKey(settings.subagents)) && (mode & 0o077) !== 0) {
+  if (hasInlineKey(settings.models) && (mode & 0o077) !== 0) {
     warnings.push(`${file} contains an API key and is readable by other users (mode ${mode.toString(8)}); run: chmod 600 ${file}`);
   }
   return { status: 'loaded', settings, warnings };
