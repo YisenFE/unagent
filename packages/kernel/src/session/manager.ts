@@ -1,4 +1,4 @@
-import { HarnessError, PROMPT_CONTRACTS, SESSION_FORMAT_VERSION, WORKSPACE_CONTRACTS, type CallId, type PromptBuilder, type SessionId, type AgentProfileSpec } from '@unagent/contracts';
+import { HarnessError, PROMPT_CONTRACTS, SESSION_FORMAT_VERSION, WORKSPACE_CONTRACTS, type AgentKind, type AgentProfileSpec, type CallId, type PromptBuilder, type SessionId } from '@unagent/contracts';
 import { requireContract } from '../host/contracts.ts';
 import { loadPlugins } from '../host/plugin-host.ts';
 import { checkLoggedPluginEvents, runPluginRecovery } from '../host/plugin-events.ts';
@@ -24,7 +24,8 @@ interface Lineage {
   name?: string;
   depth: number;
   tools?: string[];
-  /** Catalog entries a subagent runs with, resolved; null or absent runs it on its parent's profile. */
+  kind?: AgentKind;
+  /** Catalog entries it runs with, resolved: its launcher's for a subagent, its own for an agent; null is the default profile. */
   composition?: Composition | null;
 }
 
@@ -47,6 +48,8 @@ export class SessionManager {
   /** Open subagents of live sessions. */
   readonly tree: AgentTree;
   protected readonly live = new Map<SessionId, Session>();
+  /** What each live session was composed from; a subagent inherits its launcher's. */
+  private readonly compositions = new Map<SessionId, Composition | null>();
 
   constructor(
     profile: Scope, config: SessionConfig, events: PluginEventRegistry, teamTools: ReadonlySet<string>, catalog: PreparedCatalog, now: () => number = Date.now,
@@ -57,7 +60,12 @@ export class SessionManager {
     this.teamTools = teamTools;
     this.catalog = catalog;
     this.now = now;
-    this.tree = new AgentTree({ openChild: (parent, callId, plan) => this.openChild(parent, callId, plan), catalog });
+    this.tree = new AgentTree({
+      openChild: (parent, callId, plan) => this.openChild(parent, callId, plan),
+      catalog,
+      compositionOf: (id) => this.compositions.get(id) ?? null,
+      baseTools: () => this.profile.get('tools').list().map((tool) => tool.name),
+    });
   }
 
   async create(options: CreateSessionOptions): Promise<Session> {
@@ -66,8 +74,8 @@ export class SessionManager {
 
   /** Creates and starts a child session for a subagent call. See docs/plugin-architecture.md, "multiagent@1". */
   private async openChild(parent: Session, callId: CallId, plan: ChildPlan): Promise<Session> {
-    const child = await this.open(plan.cwd, 'subagent', {
-      parent: { sessionId: parent.id, callId }, name: plan.name, depth: plan.depth, tools: plan.tools, composition: plan.composition,
+    const child = await this.open(plan.cwd, plan.kind, {
+      parent: { sessionId: parent.id, callId }, name: plan.name, depth: plan.depth, tools: plan.tools, kind: plan.kind, composition: plan.composition,
     });
     await child.inheritApprovalPolicy(parent.approvalPolicy());
     return child;
@@ -83,10 +91,13 @@ export class SessionManager {
       type: 'session/created', profile, cwd,
       ...(lineage.parent === undefined ? {} : { parent: lineage.parent, name: lineage.name, depth: lineage.depth, tools: lineage.tools }),
       ...(lineage.composition == null ? {} : { composition: lineage.composition.spec }),
+      ...(lineage.kind === undefined ? {} : { kind: lineage.kind }),
     });
     if (lineage.parent !== undefined && lineage.name !== undefined) {
       const label = lineage.composition?.label ?? '';
-      this.tree.register(session, { sessionId: id, name: lineage.name, depth: lineage.depth, parentId: lineage.parent.sessionId, ...(label === '' ? {} : { label }) });
+      this.tree.register(session, {
+        sessionId: id, name: lineage.name, depth: lineage.depth, parentId: lineage.parent.sessionId, kind: lineage.kind ?? 'subagent', ...(label === '' ? {} : { label }),
+      });
     }
     return session;
   }
@@ -121,6 +132,7 @@ export class SessionManager {
       depth: created.depth ?? 0,
       ...(created.tools === undefined ? {} : { tools: created.tools }),
       ...(created.name === undefined ? {} : { name: created.name }),
+      ...(created.kind === undefined ? {} : { kind: created.kind }),
       composition: this.recompose(id, created.composition),
     });
     const recovery = await recoverLog(log, stored.droppedBytes);
@@ -189,9 +201,10 @@ export class SessionManager {
       ...(lineage.name === undefined ? {} : { name: lineage.name }),
       teamTools: this.teamTools,
       spawnRisk: (args) => this.catalog.spawnRisk(args),
-      spawnHandle: (callId, signal) => this.tree.handle(session, callId, signal),
+      spawnHandle: (callId, signal, args) => this.tree.handle(session, callId, signal, args),
     });
     this.live.set(id, session);
+    this.compositions.set(id, lineage.composition ?? null);
     if (lineage.parent === undefined) this.tree.register(session, null);
     return session;
   }

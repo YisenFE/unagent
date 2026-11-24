@@ -2,7 +2,7 @@ import type { SessionEvent } from './events.ts';
 import type { JsonSchema, JsonValue, SessionId } from './ids.ts';
 
 /** Event name prefixes the kernel owns; a plugin event may not start with one. */
-export const RESERVED_EVENT_PREFIXES = ['session', 'input', 'turn', 'step', 'model', 'tool', 'approval', 'log', 'plugin'] as const;
+export const RESERVED_EVENT_PREFIXES = ['session', 'input', 'turn', 'step', 'model', 'tool', 'approval', 'log', 'plugin', 'team'] as const;
 
 /**
  * A session event a plugin defines. It is stored as a `plugin/event` envelope

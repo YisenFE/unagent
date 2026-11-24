@@ -2,11 +2,12 @@ import type { CallId, InputId, JsonValue, RequestId, SessionId, TurnId } from '.
 import type { SessionApprovalPolicy } from './approval.ts';
 import type { AssistantMessage, ToolResult, TurnOutcome } from './messages.ts';
 import type { TokenUsage } from './model.ts';
-import type { AgentProfileSpec } from './multiagent.ts';
+import type { AgentKind, AgentProfileSpec, MessageKind, TaskStatus } from './multiagent.ts';
 
 export const SESSION_FORMAT_VERSION = 1;
 
-export type InputSource = 'local' | 'remote' | 'test' | 'parent';
+/** `parent`: a task from the agent that started this one. `peer`: a team message from another agent. */
+export type InputSource = 'local' | 'remote' | 'test' | 'parent' | 'peer';
 export type ApprovalDecision = 'allow' | 'deny' | 'expired';
 export type ApprovalScope = 'once' | 'session';
 export type Risk = 'low' | 'high';
@@ -21,8 +22,9 @@ export interface SessionEventMap {
     name?: string;
     depth?: number;
     tools?: string[];
-    /** Catalog entries the child was composed from; resume rebuilds its scope from them. */
+    /** Catalog entries it runs with (inherited by a subagent); resume rebuilds its scope from them. */
     composition?: AgentProfileSpec;
+    kind?: AgentKind;
   };
   /** The session was closed on purpose (a subagent closed by its parent); it accepts no more input. */
   'session/closed': { by: string; reason: string };
@@ -44,6 +46,13 @@ export interface SessionEventMap {
   'tool/late-result': { callId: CallId };
   'turn/completed': { turnId: TurnId; outcome: TurnOutcome };
   'log/repaired': { droppedBytes: number };
+  /** Team events live in the main agent's log; `by` and `from` are agent names. A task event sets the given fields. */
+  'team/task': { taskId: string; title?: string; status?: TaskStatus; owner?: string | null; note?: string; artifacts?: string[]; by: string };
+  'team/channel-opened': { channel: string; topic: string; goal: string; members: string[]; by: string };
+  'team/message': { channel: string; messageId: number; from: string; kind: MessageKind; text: string };
+  /** Too many messages, or two agents going back and forth without a decision; only closing is allowed afterwards. */
+  'team/channel-paused': { channel: string; reason: string };
+  'team/channel-closed': { channel: string; by: string; resolution: string };
   /** An event a plugin defined (see plugin-events.ts); `name` is `<plugin>/<event>`. */
   'plugin/event': { plugin: string; name: string; payload: JsonValue; modelVisible: boolean; ignorable: boolean };
 }
@@ -74,6 +83,11 @@ export const DURABLE_EVENTS: ReadonlySet<SessionEventType> = new Set<SessionEven
   'turn/completed',
   'log/repaired',
   'plugin/event',
+  'team/task',
+  'team/channel-opened',
+  'team/message',
+  'team/channel-paused',
+  'team/channel-closed',
 ]);
 
 /** Narrowed event for a given type, assignable back to SessionEvent. */

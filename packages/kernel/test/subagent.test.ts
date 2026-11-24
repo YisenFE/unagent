@@ -44,12 +44,12 @@ const children = async (store: MemorySessionStore, parent: SessionId): Promise<S
 
 describe('multiagent@1', () => {
   it('runs a delegated task as a child session and returns its answer as the tool result', async () => {
-    const model = new FakeModel([callTool('agent', { task: 'count files', tools: ['echo'] }, 'c1'), say('42 files'), say('the child said 42')]);
+    const model = new FakeModel([callTool('subagent', { task: 'count files', tools: ['echo'] }, 'c1'), say('42 files'), say('the child said 42')]);
     const { kernel: k, store } = await boot(model);
     const parent = await k.sessions.create({ cwd: ROOT });
     await parent.submit('delegate it', 'test');
     await parent.whenIdle();
-    expect(eventsOfType(parent.log.events, 'tool/result')[0]?.result).toEqual({ status: 'ok', output: { subagent: 'agent-1', answer: '42 files' } });
+    expect(eventsOfType(parent.log.events, 'tool/result')[0]?.result).toEqual({ status: 'ok', output: { agent: 'agent-1', answer: '42 files' } });
     const [childId] = await children(store, parent.id);
     expect(childId).toBeDefined();
     const created = store.events(childId as SessionId).find((event) => event.type === 'session/created');
@@ -57,13 +57,13 @@ describe('multiagent@1', () => {
     // The child saw only its own task and only the tools it was given.
     expect(model.requests[1]?.messages).toEqual([{ role: 'user', content: 'count files' }]);
     expect(model.requests[1]?.tools.map((tool) => tool.name)).toEqual(['echo']);
-    expect(model.requests[0]?.tools.map((tool) => tool.name).sort()).toEqual(['agent', 'agent_close', 'agent_list', 'agent_send', 'echo']);
+    expect(model.requests[0]?.tools.map((tool) => tool.name).sort()).toEqual(['agent_close', 'agent_list', 'agent_send', 'channel_close', 'channel_list', 'channel_open', 'channel_post', 'channel_read', 'echo', 'subagent', 'task_add', 'task_list', 'task_update', 'team']);
   });
 
   it('refuses tools the parent cannot use and directories outside the parent', async () => {
     const model = new FakeModel([
-      callTool('agent', { task: 't', tools: ['shell'] }, 'c1'),
-      callTool('agent', { task: 't', cwd: '/etc' }, 'c2'),
+      callTool('subagent', { task: 't', tools: ['shell'] }, 'c1'),
+      callTool('subagent', { task: 't', cwd: '/etc' }, 'c2'),
       say('done'),
     ]);
     const { kernel: k, store } = await boot(model);
@@ -80,12 +80,12 @@ describe('multiagent@1', () => {
     const deep = { depth: MAX_AGENT_DEPTH, toolNames: () => ['echo'], resolvePath: async (path: string) => path } as never;
     await expect(planChild(deep, { task: 't' }, new Set())).rejects.toThrow(`at most ${MAX_AGENT_DEPTH} levels`);
     const shallow = { depth: 0, toolNames: () => ['echo', 'agent'], resolvePath: async () => ROOT } as never;
-    await expect(planChild(shallow, { task: 't' }, new Set(['agent-1']))).resolves.toEqual({ task: 't', name: 'agent-2', tools: ['echo', 'agent'], cwd: ROOT, depth: 1, composition: null });
-    await expect(planChild(shallow, { task: 't', name: 'agent-1' }, new Set(['agent-1']))).rejects.toThrow(/already open/);
+    await expect(planChild(shallow, { task: 't' }, new Set(['agent-1']))).resolves.toEqual({ task: 't', name: 'agent-2', tools: ['echo', 'agent'], cwd: ROOT, depth: 1, kind: 'subagent', composition: null });
+    await expect(planChild(shallow, { task: 't', name: 'agent-1' }, new Set(['agent-1']))).rejects.toThrow(/already used in this team/);
   });
 
   it('gives the child its parent approval override, which the child cannot loosen', async () => {
-    const model = new FakeModel([callTool('agent', { task: 't' }, 'c1'), say('child'), say('parent')]);
+    const model = new FakeModel([callTool('subagent', { task: 't' }, 'c1'), say('child'), say('parent')]);
     const { kernel: k, store } = await boot(model);
     const parent = await k.sessions.create({ cwd: ROOT });
     await parent.setApprovalPolicy({ allowTools: [], denyTools: ['echo'] }, 'user');
@@ -98,7 +98,7 @@ describe('multiagent@1', () => {
   });
 
   it('interrupts the child when the parent turn is interrupted', async () => {
-    const model = new FakeModel([callTool('agent', { task: 't' }, 'c1'), hang()]);
+    const model = new FakeModel([callTool('subagent', { task: 't' }, 'c1'), hang()]);
     const { kernel: k, store } = await boot(model);
     const parent = await k.sessions.create({ cwd: ROOT });
     const hanging = model.hanging();
@@ -115,7 +115,7 @@ describe('multiagent@1', () => {
 
   it('keeps a subagent open after its answer so the parent can send more work, then close it', async () => {
     const model = new FakeModel([
-      callTool('agent', { task: 'first', name: 'helper', tools: ['echo'] }, 'c1'),
+      callTool('subagent', { task: 'first', name: 'helper', tools: ['echo'] }, 'c1'),
       say('first answer'),
       callTool('agent_send', { name: 'helper', task: 'second' }, 'c2'),
       say('second answer'),
@@ -129,11 +129,11 @@ describe('multiagent@1', () => {
     await parent.submit('go', 'test');
     await parent.whenIdle();
     const results = eventsOfType(parent.log.events, 'tool/result').map((event) => event.result);
-    expect(results[0]).toEqual({ status: 'ok', output: { subagent: 'helper', answer: 'first answer' } });
-    expect(results[1]).toEqual({ status: 'ok', output: { subagent: 'helper', answer: 'second answer' } });
-    expect(results[2]).toEqual({ status: 'ok', output: [{ name: 'helper', state: 'idle' }] });
-    expect(results[3]).toEqual({ status: 'ok', output: 'closed subagent helper' });
-    expect(results[4]).toMatchObject({ status: 'error', message: expect.stringContaining('no open subagent "helper"') });
+    expect(results[0]).toEqual({ status: 'ok', output: { agent: 'helper', answer: 'first answer' } });
+    expect(results[1]).toEqual({ status: 'ok', output: { agent: 'helper', answer: 'second answer' } });
+    expect(results[2]).toEqual({ status: 'ok', output: [{ name: 'helper', kind: 'subagent', state: 'idle' }] });
+    expect(results[3]).toEqual({ status: 'ok', output: 'closed helper' });
+    expect(results[4]).toMatchObject({ status: 'error', message: expect.stringContaining('you have no open agent "helper"') });
     const [childId] = await children(store, parent.id);
     // The second task saw the first: one child session, two user turns.
     expect(model.requests[3]?.messages.filter((message) => message.role === 'user').map((message) => message.content)).toEqual(['first', 'second']);
@@ -143,8 +143,8 @@ describe('multiagent@1', () => {
 
   it('closes nested subagents with their parent subagent, and all of them when the daemon stops', async () => {
     const model = new FakeModel([
-      callTool('agent', { task: 'outer', name: 'outer' }, 'c1'),
-      callTool('agent', { task: 'inner', name: 'inner' }, 'c2'),
+      callTool('subagent', { task: 'outer', name: 'outer' }, 'c1'),
+      callTool('subagent', { task: 'inner', name: 'inner' }, 'c2'),
       say('inner done'),
       say('outer done'),
       callTool('agent_close', { name: 'outer' }, 'c3'),
@@ -160,7 +160,7 @@ describe('multiagent@1', () => {
   });
 
   it('rejects a second task while a subagent is still working', async () => {
-    const model = new FakeModel([callTool('agent', { task: 't', name: 'slow' }, 'c1'), hang()]);
+    const model = new FakeModel([callTool('subagent', { task: 't', name: 'slow' }, 'c1'), hang()]);
     const { kernel: k } = await boot(model);
     const parent = await k.sessions.create({ cwd: ROOT });
     const hanging = model.hanging();
@@ -168,7 +168,7 @@ describe('multiagent@1', () => {
     await hanging;
     const [ref] = k.sessions.tree.descendants(parent.id);
     const handle = k.sessions.tree.handle(parent, 'c9' as never, new AbortController().signal);
-    await expect(handle.get(ref?.name ?? '').send('again')).rejects.toThrow(/still working on a task/);
+    await expect(handle.get(ref?.name ?? '').send('again')).rejects.toThrow(/still working on your previous task/);
     parent.interrupt();
     await parent.whenIdle();
   });

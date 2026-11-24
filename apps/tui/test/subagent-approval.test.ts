@@ -28,7 +28,7 @@ const writeTool = { ...echoTool, name: 'write', annotations: { destructive: true
 describe('subagent approvals in the TUI', () => {
   it('shows which subagent asks for permission and sends the answer to that subagent', async () => {
     const model = new FakeModel([
-      callTool('agent', { task: 'write the file', name: 'writer', tools: ['write'] }, 'c1'),
+      callTool('subagent', { task: 'write the file', name: 'writer', tools: ['write'] }, 'c1'),
       callTool('write', { text: 'hello' }, 'w1'),
       say('CHILD-WROTE'),
       say('PARENT-DONE'),
@@ -43,10 +43,7 @@ describe('subagent approvals in the TUI', () => {
     const screen = (): string => vt.screen().join('\n');
 
     input.write('delegate\r');
-    // The parent's own delegation call needs approval first.
-    await until(() => screen().includes('Allow agent'), screen);
-    expect(screen()).not.toContain('asks for permission');
-    input.write('y');
+    // Starting a subagent is read-only, so read-only mode lets it run; the subagent's own write asks.
 
     await until(() => screen().includes('asks for permission'), screen);
     expect(screen()).toMatch(/subagent writer \(session [0-9a-f]{8}\) asks for permission/);
@@ -66,7 +63,7 @@ describe('subagent approvals in the TUI', () => {
 
   it('sends pending subagent approvals to a client that attaches while they wait', async () => {
     const model = new FakeModel([
-      callTool('agent', { task: 't', name: 'late', tools: ['write'] }, 'c1'),
+      callTool('subagent', { task: 't', name: 'late', tools: ['write'] }, 'c1'),
       callTool('write', { text: 'x' }, 'w1'),
       say('child'),
       say('parent'),
@@ -76,9 +73,6 @@ describe('subagent approvals in the TUI', () => {
     await first.initialize();
     const { sessionId } = await first.client.call('session.create', { cwd: '/tmp' });
     await first.client.call('turn.submit', { sessionId, text: 'go' });
-    const agentApproval = await first.waitFor('approval/requested');
-    if (agentApproval.type !== 'approval/requested') throw new Error('unexpected');
-    await first.client.call('approval.respond', { sessionId, requestId: agentApproval.requestId, decision: 'allow', scope: 'once' });
     await until(() => daemon?.kernel.sessions.tree.descendants(sessionId).length === 1, () => 'no subagent');
     const ref = daemon.kernel.sessions.tree.descendants(sessionId)[0];
     const child = ref === undefined ? undefined : daemon.kernel.sessions.tree.session(ref.sessionId);

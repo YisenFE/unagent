@@ -21,7 +21,7 @@ export interface PipelineOptions {
   /** Risk of a delegation call from its input: high when it gives the child more than its parent has. */
   spawnRisk: (args: ToolCall['args']) => Risk;
   /** The SpawnHandle for one call; it reaches only this session's subagents, and `signal` interrupts their tasks. */
-  spawnHandle: (callId: CallId, signal: AbortSignal) => SpawnHandle;
+  spawnHandle: (callId: CallId, signal: AbortSignal, args: ToolCall['args']) => SpawnHandle;
 }
 
 const error = (code: Extract<ToolResult, { status: 'error' }>['code'], message: string): ToolResult => ({ status: 'error', code, message });
@@ -101,7 +101,7 @@ export class ToolPipeline {
   private async execute(call: ToolCall, tool: ToolDefinition, turnId: TurnId, signal: AbortSignal): Promise<ToolResult> {
     const { scope, log, sessionId, cwd, workspace } = this.options;
     const ctx: ExecContext = { sessionId, turnId, callId: call.id, cwd, signal, fs: workspace.fs, shell: workspace.shell };
-    if (this.options.teamTools.has(tool.name)) ctx.spawn = this.options.spawnHandle(call.id, signal);
+    if (this.options.teamTools.has(tool.name)) ctx.spawn = this.options.spawnHandle(call.id, signal, call.args);
     let settled = false;
     const running = runWaterfall(scope, 'tool/execute', { tool, input: call.args, ctx }, (value) => value.tool.execute(value.input, value.ctx))
       .catch((cause: unknown) => error('failed', cause instanceof Error ? cause.message : String(cause)))

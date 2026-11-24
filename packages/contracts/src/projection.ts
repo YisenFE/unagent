@@ -2,6 +2,7 @@ import type { SessionApprovalPolicy } from './approval.ts';
 import type { JsonValue, RequestId, SessionId } from './ids.ts';
 import type { TokenUsage } from './model.ts';
 import type { AgentProgress } from './agent-progress.ts';
+import type { AgentKind } from './multiagent.ts';
 
 export type SessionView = 'idle' | 'running';
 
@@ -69,6 +70,8 @@ export interface AgentRef {
   parentId: SessionId;
   /** Model and added capabilities when it runs with its own profile, e.g. "claude-opus-5-5 +web". */
   label?: string;
+  /** Optional so older daemons still parse; absent means subagent. */
+  kind?: AgentKind;
 }
 
 /** A live subagent below an attached session, sent on attach so a client can show pending approvals. */

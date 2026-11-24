@@ -46,7 +46,7 @@ export interface SessionInit {
   /** Risk of a delegation call from its input; see PipelineOptions.spawnRisk. */
   spawnRisk?: (args: JsonValue) => 'low' | 'high';
   /** The SpawnHandle for one call of a delegation tool. */
-  spawnHandle?: (callId: CallId, signal: AbortSignal) => SpawnHandle;
+  spawnHandle?: (callId: CallId, signal: AbortSignal, args: JsonValue) => SpawnHandle;
 }
 
 const NO_SPAWN = (): SpawnHandle => {

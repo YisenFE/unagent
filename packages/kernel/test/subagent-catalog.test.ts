@@ -39,12 +39,12 @@ const toolNames = (model: FakeModel, index: number): string[] => (model.requests
 describe('subagents composed from the catalog', () => {
   it('runs a child on the chosen model with added tools, and asks before widening even when agent is allowed for the session', async () => {
     const parent = new FakeModel([
-      callTool('agent', { task: 'a', name: 'a1' }, 'c1'),
+      callTool('subagent', { task: 'a', name: 'a1' }, 'c1'),
       say('A1'),
-      callTool('agent', { task: 'b', name: 'a2' }, 'c2'),
+      callTool('subagent', { task: 'b', name: 'a2' }, 'c2'),
       say('A2'),
-      callTool('agent', { task: 'read it', name: 'w1', profile: { model: 'cheap', add: ['web'] } }, 'c3'),
-      callTool('agent', { task: 'read more', name: 't1', profile: { preset: 'reader' } }, 'c4'),
+      callTool('start_agent', { task: 'read it', name: 'w1', profile: { model: 'cheap', add: ['web'] } }, 'c3'),
+      callTool('start_agent', { task: 'read more', name: 't1', profile: { preset: 'reader' } }, 'c4'),
       say('done'),
     ]);
     const cheap = new FakeModel([say('C1'), say('T1')]);
@@ -57,9 +57,11 @@ describe('subagents composed from the catalog', () => {
     await session.submit('go', 'test');
     await session.whenIdle();
 
-    // a1 asks and is allowed for the session; a2 does not ask; w1 widens and asks; t1 is a trusted preset.
-    expect(asked).toHaveLength(2);
+    // a1 is allowed for the session, so a2 does not ask. w1 widens: high risk, and the session allow is not recorded,
+    // so t1 is asked again but at low risk (a trusted preset), which a read-only policy lets run.
+    expect(asked).toHaveLength(3);
     expect(asked[1]).toContain('"cheap"');
+    expect(eventsOfType(session.log.events, 'approval/requested').map((event) => [event.name, event.risk])).toEqual([['subagent', 'low'], ['start_agent', 'high'], ['start_agent', 'low']]);
     expect(eventsOfType(session.log.events, 'tool/result').map((event) => event.result.status)).toEqual(['ok', 'ok', 'ok', 'ok']);
 
     expect(toolNames(parent, 0)).toContain('agent_catalog');
@@ -75,7 +77,7 @@ describe('subagents composed from the catalog', () => {
   });
 
   it('answers an unknown catalog name with a tool error that lists what exists', async () => {
-    const parent = new FakeModel([callTool('agent', { task: 'x', profile: { model: 'gpt-9' } }, 'c1'), say('ok')]);
+    const parent = new FakeModel([callTool('start_agent', { task: 'x', profile: { model: 'gpt-9' } }, 'c1'), say('ok')]);
     const { kernel: k } = await boot(parent, catalogWith(new FakeModel()), async () => ({ decision: 'allow', scope: 'once', by: 'test' }));
     const session = await k.sessions.create({ cwd: '/w' });
     await session.submit('go', 'test');
@@ -91,7 +93,7 @@ describe('subagents composed from the catalog', () => {
 
   it('refuses to resume a composed subagent whose catalog entries are gone', async () => {
     const store = new MemorySessionStore();
-    const parent = new FakeModel([callTool('agent', { task: 'r', name: 'w1', profile: { model: 'cheap' } }, 'c1'), say('done')]);
+    const parent = new FakeModel([callTool('start_agent', { task: 'r', name: 'w1', profile: { model: 'cheap' } }, 'c1'), say('done')]);
     const { kernel: first } = await boot(parent, catalogWith(new FakeModel([say('C')])), async () => ({ decision: 'allow', scope: 'once', by: 'test' }), store);
     const session = await first.sessions.create({ cwd: '/w' });
     await session.submit('go', 'test');
