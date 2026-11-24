@@ -71,7 +71,7 @@ export const approvalChoices = (style: Style): string =>
 /** Single-line approval prompt for non-interactive output. */
 /** Who is asking, e.g. "subagent writer (session 1a2b3c4d)"; nested subagents also say how deep they are. */
 export const describeSubagent = (subagent: AgentRef): string =>
-  `subagent ${sanitize(subagent.name)} (${subagent.label === undefined ? '' : `${sanitize(subagent.label)}, `}session ${subagent.sessionId.slice(0, 8)}${subagent.depth > 1 ? `, nested ${subagent.depth} levels` : ''})`;
+  `${subagent.kind === 'agent' ? 'agent' : 'subagent'} ${sanitize(subagent.name)} (${subagent.label === undefined ? '' : `${sanitize(subagent.label)}, `}session ${subagent.sessionId.slice(0, 8)}${subagent.depth > 1 ? `, nested ${subagent.depth} levels` : ''})`;
 
 /** Single-line approval prompt for non-interactive output. */
 export const approvalPrompt = (name: string, args: JsonValue, style: Style, subagent: AgentRef | null = null): string =>
@@ -84,7 +84,7 @@ export const renderSubagentEvent = (subagent: AgentRef, event: SessionEvent, sty
   const tag = subagentTag(subagent, style);
   switch (event.type) {
     case 'input/accepted':
-      return `${tag} ${style.dim('task:')} ${preview(event.text, 200)}`;
+      return `${tag} ${style.dim(event.source === 'peer' ? 'team:' : 'task:')} ${preview(event.text, 200)}`;
     case 'model/message':
       return event.message.text === '' ? null : `${tag} ${preview(event.message.text, 200)}`;
     case 'turn/completed':
