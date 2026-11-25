@@ -80,9 +80,26 @@ export const SERVER_SEARCH_NOTE = [
   'Do not end a reply by saying you will search; search in the same reply.',
 ].join('\n');
 
-const withNote = (system: string, serverTools: readonly string[]): string => {
-  if (!serverTools.includes('web_search')) return system;
-  return system === '' ? SERVER_SEARCH_NOTE : `${system}\n\n${SERVER_SEARCH_NOTE}`;
+/**
+ * The tool description alone rarely makes a model reach for run_script, so
+ * it is named in the system prompt too, with when it pays off. Added only
+ * while run_script is in the request.
+ */
+export const SCRIPT_NOTE = [
+  '# Scripts',
+  '',
+  'When a task needs many tool calls whose intermediate results you do not need to read, write one run_script instead of calling the tools one by one:',
+  'for example reading or grepping many files and keeping only a summary, the same check across many paths, or several agents started with Promise.all.',
+  'Only the value the script returns is added to your context, so this saves context and model requests.',
+  'For a single call, or when you must read each result before deciding the next step, call the tool directly.',
+].join('\n');
+
+const withNote = (system: string, serverTools: readonly string[], toolNames: readonly string[]): string => {
+  const notes = [
+    ...(serverTools.includes('web_search') ? [SERVER_SEARCH_NOTE] : []),
+    ...(toolNames.includes('run_script') ? [SCRIPT_NOTE] : []),
+  ];
+  return [system, ...notes].filter((part) => part !== '').join('\n\n');
 };
 
 /** Model-visible input comes only from the log ("model-visible means logged"), the prompt and the registered tools. */
@@ -92,7 +109,7 @@ const buildRequest = async (env: ModelCallEnv): Promise<ModelRequest> => {
   const tools = env.scope.get('tools').list().map(({ name, description, input }) => ({ name, description, input }));
   const serverTools = allowedServerTools(env, tools.map((tool) => tool.name));
   return {
-    system: withNote(prompt === undefined ? '' : await prompt.build(env.cwd), serverTools),
+    system: withNote(prompt === undefined ? '' : await prompt.build(env.cwd), serverTools, tools.map((tool) => tool.name)),
     messages: requireContext(env.scope).project(env.events()),
     tools,
     ...(serverTools.length === 0 ? {} : { serverTools }),
