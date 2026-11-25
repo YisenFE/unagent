@@ -15,6 +15,7 @@ import { modelOpenAiCompat } from '@unagent/plugin-model-openai-compat';
 import { storeJsonl } from '@unagent/plugin-store-jsonl';
 import { multiagentDefault } from '@unagent/plugin-multiagent-default';
 import { toolsFs } from '@unagent/plugin-tools-fs';
+import { toolsPlan } from '@unagent/plugin-tools-plan';
 import { toolsShell } from '@unagent/plugin-tools-shell';
 import { toolsWeb } from '@unagent/plugin-tools-web';
 import { validatorAjv } from '@unagent/plugin-validator-ajv';
@@ -37,6 +38,7 @@ export const BUILTIN_PLUGINS: Record<string, PluginDefinition<unknown>> = {
   'store-jsonl': storeJsonl,
   'multiagent-default': multiagentDefault,
   'tools-fs': toolsFs,
+  'tools-plan': toolsPlan,
   'tools-shell': toolsShell,
   'tools-web': toolsWeb,
   'validator-ajv': validatorAjv,
@@ -60,6 +62,7 @@ export const defaultProfile = (dataDir: string, settings: Settings): PluginEntry
   { plugin: toolsFs },
   { plugin: toolsShell },
   { plugin: toolsWeb },
+  { plugin: toolsPlan },
   { plugin: commandsCore },
   { plugin: loopDefault },
   { plugin: contextDefault },

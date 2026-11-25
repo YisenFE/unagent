@@ -12,10 +12,36 @@ export const preview = (value: JsonValue | string, max = MAX_PREVIEW): string =>
 
 const branch = (style: Style): string => `  ${style.dim('⎿')}`;
 
-const renderResult = (result: ToolResult, style: Style): string =>
-  result.status === 'ok'
+const PLAN_MARK: Record<string, string> = { pending: '☐', in_progress: '◐', completed: '☑' };
+
+/**
+ * An update_plan result ({ plan: [{ step, status }], summary }) as a checklist; null for any other
+ * shape. tool/result carries no tool name, so the shape decides; a lookalike just renders as a list.
+ */
+const renderPlan = (output: unknown, style: Style): string | null => {
+  const plan = (output as { plan?: unknown } | null)?.plan;
+  if (!Array.isArray(plan) || plan.length === 0) return null;
+  const lines: string[] = [];
+  for (const item of plan as { step?: unknown; status?: unknown }[]) {
+    const mark = typeof item.status === 'string' ? PLAN_MARK[item.status] : undefined;
+    if (mark === undefined || typeof item.step !== 'string') return null;
+    const text = sanitize(truncate(item.step, 160));
+    lines.push(`   ${item.status === 'completed' ? style.dim(`${mark} ${text}`) : item.status === 'in_progress' ? style.bold(`${mark} ${text}`) : `${mark} ${text}`}`);
+  }
+  const summary = (output as { summary?: unknown }).summary;
+  if (typeof summary !== 'string') return null;
+  return [`${branch(style)} ${style.green('plan')} ${style.dim(sanitize(summary))}`, ...lines].join('\n');
+};
+
+const renderResult = (result: ToolResult, style: Style): string => {
+  if (result.status === 'ok') {
+    const plan = renderPlan(result.output, style);
+    if (plan !== null) return plan;
+  }
+  return result.status === 'ok'
     ? `${branch(style)} ${style.green('ok')} ${style.dim(preview(result.output))}`
     : `${branch(style)} ${style.red(result.code)} ${preview(result.message)}`;
+};
 
 /** Streamed text is already on screen; only unstreamed text is printed here. */
 const renderMessage = (event: EventOf<'model/message'>, streamed: boolean, style: Style): string | null => {

@@ -26,6 +26,7 @@
     "@unagent/plugin-store-jsonl": "workspace:*",
     "@unagent/plugin-multiagent-default": "workspace:*",
     "@unagent/plugin-tools-fs": "workspace:*",
+    "@unagent/plugin-tools-plan": "workspace:*",
     "@unagent/plugin-tools-shell": "workspace:*",
     "@unagent/plugin-tools-web": "workspace:*",
     "@unagent/plugin-validator-ajv": "workspace:*",

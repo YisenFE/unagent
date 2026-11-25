@@ -62,6 +62,9 @@ importers:
       '@unagent/plugin-tools-fs':
         specifier: workspace:*
         version: link:plugins/tools-fs
+      '@unagent/plugin-tools-plan':
+        specifier: workspace:*
+        version: link:plugins/tools-plan
       '@unagent/plugin-tools-shell':
         specifier: workspace:*
         version: link:plugins/tools-shell
@@ -140,6 +143,9 @@ importers:
       '@unagent/plugin-tools-fs':
         specifier: workspace:*
         version: link:../../plugins/tools-fs
+      '@unagent/plugin-tools-plan':
+        specifier: workspace:*
+        version: link:../../plugins/tools-plan
       '@unagent/plugin-tools-shell':
         specifier: workspace:*
         version: link:../../plugins/tools-shell
@@ -371,6 +377,12 @@ importers:
       '@unagent/testkit':
         specifier: workspace:*
         version: link:../../packages/testkit
+
+  plugins/tools-plan:
+    dependencies:
+      '@unagent/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
 
   plugins/tools-shell:
     dependencies:
