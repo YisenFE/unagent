@@ -66,6 +66,25 @@ const allowedServerTools = (env: ModelCallEnv, clientTools: readonly string[]): 
   return offered.filter((name) => !denied.has(name) && !clientTools.includes(name));
 };
 
+/**
+ * A provider-run search is not in the tool list the model reads, so without
+ * this the model says it has no web search and guesses URLs for web_fetch.
+ * Added only while the search is offered, so it is never wrong.
+ */
+export const SERVER_SEARCH_NOTE = [
+  '# Web search',
+  '',
+  'You can search the web directly: the model provider runs web_search for you, so it is not in your tool list.',
+  'When you need current information or do not know the URL, search first.',
+  'Use web_fetch only to read a URL you already have.',
+  'Do not end a reply by saying you will search; search in the same reply.',
+].join('\n');
+
+const withNote = (system: string, serverTools: readonly string[]): string => {
+  if (!serverTools.includes('web_search')) return system;
+  return system === '' ? SERVER_SEARCH_NOTE : `${system}\n\n${SERVER_SEARCH_NOTE}`;
+};
+
 /** Model-visible input comes only from the log ("model-visible means logged"), the prompt and the registered tools. */
 const buildRequest = async (env: ModelCallEnv): Promise<ModelRequest> => {
   const configured = env.scope.tryGet('prompt');
@@ -73,7 +92,7 @@ const buildRequest = async (env: ModelCallEnv): Promise<ModelRequest> => {
   const tools = env.scope.get('tools').list().map(({ name, description, input }) => ({ name, description, input }));
   const serverTools = allowedServerTools(env, tools.map((tool) => tool.name));
   return {
-    system: prompt === undefined ? '' : await prompt.build(env.cwd),
+    system: withNote(prompt === undefined ? '' : await prompt.build(env.cwd), serverTools),
     messages: requireContext(env.scope).project(env.events()),
     tools,
     ...(serverTools.length === 0 ? {} : { serverTools }),

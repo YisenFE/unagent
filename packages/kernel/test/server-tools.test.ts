@@ -21,10 +21,13 @@ describe('provider-run tools', () => {
     await session.submit('one', 'test');
     await session.whenIdle();
     expect(model.requests[0]?.serverTools).toEqual(['web_search']);
+    // The model is told about the search it cannot see in its tool list.
+    expect(model.requests[0]?.system).toContain('You can search the web directly');
     await session.setApprovalPolicy({ allowTools: [], denyTools: ['web_search'] }, 'test');
     await session.submit('two', 'test');
     await session.whenIdle();
     expect(model.requests[1]?.serverTools).toBeUndefined();
+    expect(model.requests[1]?.system ?? '').not.toContain('search the web');
   });
 
   it('offers none in read-only mode', async () => {
