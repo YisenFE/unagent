@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import type { ApprovalRequest, SessionEvent, ToolDefinition } from '@unagent/contracts';
+import { multiagentDefault } from '@unagent/plugin-multiagent-default';
 import { createNodeRunner } from '@unagent/plugin-plugin-runner-node';
 import { FakeModel, callTool, echoTool, eventsOfType, say, servicePlugin, testProfile, MemorySessionStore } from '@unagent/testkit';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -20,14 +21,20 @@ const writeTool: ToolDefinition = {
   },
 };
 
-const boot = async (model: FakeModel, options: { deny?: (request: ApprovalRequest) => boolean; maxScriptCalls?: number; store?: MemorySessionStore } = {}) => {
+const boot = async (model: FakeModel, options: { deny?: (request: ApprovalRequest) => boolean; maxScriptCalls?: number; store?: MemorySessionStore; agents?: boolean } = {}) => {
   const asked: ApprovalRequest[] = [];
   const { plugins, store } = testProfile({ model, tools: [echoTool, writeTool], ...(options.store === undefined ? {} : { store: options.store }), approver: async (request) => {
     asked.push(request);
     return { decision: options.deny?.(request) === true ? 'deny' : 'allow', scope: 'once', by: 'test' };
   } });
   const runner = servicePlugin('pluginRunner', createNodeRunner({ memoryMb: 64, startTimeoutMs: 5_000, callTimeoutMs: 5_000 }));
-  const kernel = await createKernel({ plugins: [...plugins, runner], ...(options.maxScriptCalls === undefined ? {} : { session: { maxScriptCalls: options.maxScriptCalls } }) });
+  const workspace = servicePlugin('workspace', { contract: 'workspace@1', open: async (cwd: string) => ({
+    root: cwd, fs: { resolve: async () => cwd, readText: async () => '', writeText: async () => undefined, glob: async () => [] },
+    shell: { exec: async () => ({ exitCode: 0, stdout: '', stderr: '', timedOut: false }) },
+  }) });
+  const extra = options.agents === true ? [workspace, { plugin: multiagentDefault }] : [];
+  const base = options.agents === true ? plugins.filter((entry) => entry.plugin.name !== 'test-workspace') : plugins;
+  const kernel = await createKernel({ plugins: [...base, ...extra, runner], ...(options.maxScriptCalls === undefined ? {} : { session: { maxScriptCalls: options.maxScriptCalls } }) });
   kernels.push(kernel);
   return { kernel, asked, store: store as MemorySessionStore };
 };
@@ -124,5 +131,22 @@ describe.skipIf(!sandboxed)('run_script', () => {
     const requested = eventsOfType(resumed.log.events, 'tool/requested').length;
     const results = eventsOfType(resumed.log.events, 'tool/result').length;
     expect(results).toBe(requested);
+  });
+
+  it('fans work out to subagents in parallel; only the combined answer reaches the model', async () => {
+    const model = new FakeModel([
+      script(`export default async ({ call }) => {
+        const parts = await Promise.all(['north', 'south'].map((name) => call('subagent', { task: 'count ' + name, name, tools: [] })));
+        return parts.map((part) => part.output.answer).join(' + ');
+      };`, ['subagent']),
+      (request) => say(request.messages[0]?.role === 'user' && String(request.messages[0].content).includes('north') ? '3' : '4'),
+      (request) => say(request.messages[0]?.role === 'user' && String(request.messages[0].content).includes('north') ? '3' : '4'),
+      say('7 in total'),
+    ]);
+    const { kernel } = await boot(model, { agents: true });
+    const session = await run(kernel);
+    const output = (resultOf(session.log.events, 's1') as { output: string }).output;
+    expect(output.split(' + ').sort()).toEqual(['3', '4']);
+    expect(model.requests.at(-1)?.messages.filter((message) => message.role === 'tool')).toEqual([{ role: 'tool', callId: 's1', content: output }]);
   });
 });
