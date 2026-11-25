@@ -25,7 +25,9 @@ describe('loop-default', () => {
   });
 
   it('runs them one after another with parallelTools: false', () => {
-    expect(loopDefault.resolveConfig({ parallelTools: false })).toEqual({ maxSteps: 50, parallelTools: false });
+    expect(loopDefault.resolveConfig({ parallelTools: false })).toEqual({ maxSteps: null, parallelTools: false });
+    expect(loopDefault.resolveConfig({ maxSteps: 30 })).toEqual({ maxSteps: 30, parallelTools: true });
+    expect(() => loopDefault.resolveConfig({ maxSteps: 2.5 })).toThrow(/positive integer/);
     expect(() => loopDefault.resolveConfig({ parallelTools: 'yes' })).toThrow(/parallelTools/);
   });
 });

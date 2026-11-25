@@ -64,7 +64,7 @@ export const defaultProfile = (dataDir: string, settings: Settings): PluginEntry
   { plugin: toolsWeb },
   { plugin: toolsPlan },
   { plugin: commandsCore },
-  { plugin: loopDefault },
+  { plugin: loopDefault, ...(settings.maxSteps === undefined ? {} : { config: { maxSteps: settings.maxSteps } }) },
   { plugin: contextDefault },
   { plugin: workspaceLocal },
   { plugin: promptDefault },

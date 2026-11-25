@@ -16,6 +16,8 @@ export interface Settings {
   approval: ApprovalClientConfig;
   /** `[capabilities]` and `[presets]` a collaborating agent may be composed from; see agent-settings.ts. */
   agents?: AgentExtras;
+  /** `[agent] max_steps`: model requests per turn for every agent; absent means no limit. */
+  maxSteps?: number;
 }
 
 export interface ModelSettings {
@@ -207,13 +209,27 @@ const legacyEntry = (model: ModelSettings): ModelEntry => {
   return { name: 'default', plugin: 'model-openai-compat', description: '', contextWindow, config: { ...config } };
 };
 
+/** `[agent] max_steps`: optional; without it turns have no step limit. */
+const readMaxSteps = (file: string, raw: unknown): number | undefined => {
+  if (raw === undefined) return undefined;
+  const agent = readTable(file, raw, 'agent');
+  if (agent.max_steps === undefined) return undefined;
+  if (typeof agent.max_steps !== 'number' || !Number.isInteger(agent.max_steps) || agent.max_steps < 1) fail(file, 'agent.max_steps must be a positive integer');
+  return agent.max_steps as number;
+};
+
 export const parseSettings = (file: string, text: string): Settings => {
   const root = parseToml(file, text);
   rejectOldSubagents(file, root.subagents);
   const legacy = root.model === undefined ? undefined : legacyEntry(readModel(file, root.model));
   const { models, selectedModel } = readModels(file, root, BUILTIN_PLUGINS, legacy);
   const agents = readAgentExtras(file, root, BUILTIN_PLUGINS);
-  return { models, selectedModel, approval: readApproval(file, root.approval), ...(agents === undefined ? {} : { agents }) };
+  const maxSteps = readMaxSteps(file, root.agent);
+  return {
+    models, selectedModel, approval: readApproval(file, root.approval),
+    ...(agents === undefined ? {} : { agents }),
+    ...(maxSteps === undefined ? {} : { maxSteps }),
+  };
 };
 
 /** Environment variables override fields of the selected model, so one-off runs need no file edit. */

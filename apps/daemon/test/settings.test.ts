@@ -28,6 +28,11 @@ describe('settings.toml', () => {
       selectedModel: 'default',
       approval: { mode: 'allow-all', allowTools: [], denyTools: ['shell'] },
     });
+    // No [agent] table: the loop runs without a step limit.
+    expect(defaultProfile('/data', settings).find((entry) => entry.plugin.name === 'loop-default')?.config).toBeUndefined();
+    const limited = parse(`${MODEL}\n[agent]\nmax_steps = 200\n`);
+    expect(limited.maxSteps).toBe(200);
+    expect(defaultProfile('/data', limited).find((entry) => entry.plugin.name === 'loop-default')?.config).toEqual({ maxSteps: 200 });
     const model = defaultProfile('/data', settings).find((entry) => entry.plugin.name === 'model-openai-compat');
     const config = model?.plugin.resolveConfig(model.config) as Record<string, unknown>;
     expect(config).toMatchObject({ apiKey: 'sk-secret', thinking: 'enabled', reasoningEffort: 'max', headers: { 'x-team': 'a' } });
@@ -46,6 +51,7 @@ describe('settings.toml', () => {
     expect(() => parse(`${MODEL}context_window = 10\n`)).toThrow(/model.context_window must be an integer/);
     expect(() => parse(`${MODEL}thinking = "maybe"\n`)).toThrow(/model.thinking must be/);
     expect(() => parse(`${MODEL}web_search = "yes"\n`)).toThrow(/model.web_search must be true or false/);
+    expect(() => parse(`${MODEL}\n[agent]\nmax_steps = 0\n`)).toThrow(/agent.max_steps must be a positive integer/);
     expect(() => parse(`${MODEL}[approval]\nmode = "everything"\n`)).toThrow(/approval.mode must be one of ask, read-only, allow-all/);
     expect(() => parse(`${MODEL}[approval]\ndeny_tools = "shell"\n`)).toThrow(/approval.deny_tools must be a list of tool names/);
     expect(() => parse('model = "flat"\n')).toThrow(/\[model\] must be a table/);

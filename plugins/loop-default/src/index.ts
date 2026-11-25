@@ -1,8 +1,11 @@
 import { HarnessError, configNumber, configObject, definePlugin, type AgentLoop, type TurnHandle, type TurnOutcome } from '@unagent/contracts';
 
 export interface LoopDefaultConfig {
-  /** Model requests per turn before the turn fails. */
-  maxSteps: number;
+  /**
+   * Model requests per turn; null (the default) means no limit, like Claude Code and Codex.
+   * Interrupts and the context limit still end a runaway turn.
+   */
+  maxSteps: number | null;
   /** Run the tool calls of one model message at the same time (the kernel still logs results in issue order). */
   parallelTools: boolean;
 }
@@ -16,7 +19,7 @@ export interface LoopDefaultConfig {
 export const createDefaultLoop = (config: LoopDefaultConfig): AgentLoop => ({
   contract: 'agent-loop@1',
   async runTurn(turn: TurnHandle): Promise<TurnOutcome> {
-    for (let step = 0; step < config.maxSteps; step += 1) {
+    for (let step = 0; config.maxSteps === null || step < config.maxSteps; step += 1) {
       const result = await turn.callModel();
       if (result.kind === 'interrupted') return { status: 'interrupted', reason: 'user' };
       if (result.kind === 'failed') return { status: 'failed', error: result.error };
@@ -37,7 +40,9 @@ export const loopDefault = definePlugin<LoopDefaultConfig>({
     if (config.parallelTools !== undefined && typeof config.parallelTools !== 'boolean') {
       throw new HarnessError('config_invalid', 'loop-default: "parallelTools" must be a boolean');
     }
-    return { maxSteps: configNumber('loop-default', config, 'maxSteps', 50), parallelTools: config.parallelTools !== false };
+    const maxSteps = config.maxSteps === undefined || config.maxSteps === null ? null : configNumber('loop-default', config, 'maxSteps', 1);
+    if (maxSteps !== null && !Number.isInteger(maxSteps)) throw new HarnessError('config_invalid', 'loop-default: "maxSteps" must be a positive integer');
+    return { maxSteps, parallelTools: config.parallelTools !== false };
   },
   apply(ctx, config) {
     ctx.provide('agentLoop', createDefaultLoop(config));
