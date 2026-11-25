@@ -62,6 +62,22 @@ const menuRows = (menu: NonNullable<ViewState['menu']>, style: Style, width: num
   return rows;
 };
 
+const SCRIPT_LINES = 40;
+
+/** A run_script approval shows what the script is for, which tools it may call, and its source. */
+const scriptRows = (name: string, args: JsonValue, style: Style, width: number): string[] => {
+  const input = args as { purpose?: unknown; tools?: unknown; source?: unknown } | null;
+  if (name !== 'run_script' || typeof input?.source !== 'string') return [];
+  const tools = Array.isArray(input.tools) ? input.tools.map(String).join(', ') : '';
+  const lines = input.source.split('\n');
+  return [
+    ...wrap(`  ${style.bold('purpose')} ${sanitize(String(input.purpose ?? ''))}`, width),
+    ...wrap(`  ${style.bold('tools')}   ${sanitize(tools)}`, width),
+    ...lines.slice(0, SCRIPT_LINES).map((line) => style.dim(truncate(`  │ ${sanitize(line)}`, width))),
+    ...(lines.length > SCRIPT_LINES ? [style.dim(truncate(`  │ … ${lines.length - SCRIPT_LINES} more lines`, width))] : []),
+  ];
+};
+
 /**
  * The redrawable bottom region: activity or approval, then the input box and
  * a footer. Every row fits in `width`, so the row count the screen erases
@@ -73,6 +89,7 @@ export const buildView = (state: ViewState, style: Style, width: number): Layout
     const { name, args, selected, subagent, waiting } = state.approval;
     if (subagent !== undefined && subagent !== null) rows.push(...wrap(`${style.magenta('⏺')} ${style.magenta(style.bold(describeSubagent(subagent)))} asks for permission`, width));
     rows.push(...wrap(`${style.yellow('?')} Allow ${style.bold(sanitize(name))} ${style.dim(preview(args, 300))}`, width));
+    rows.push(...scriptRows(name, args, style, width));
     APPROVAL_OPTIONS.forEach((option, index) => {
       const active = index === selected;
       const label = `${active ? '❯' : ' '} ${index + 1}. ${option.label}`;

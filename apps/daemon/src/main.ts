@@ -29,7 +29,7 @@ const dataDir = resolve(values['data-dir'] ?? home);
 const socketPath = resolve(values.socket ?? defaultSocketPath(dataDir));
 
 /** Kernel session settings; only settings.toml can change them (profile files configure plugins only). */
-let sessionConfig: { maxContextTokens?: number } = {};
+let sessionConfig: { maxContextTokens?: number; maxScriptCalls?: number } = {};
 /** Subagent catalog from settings.toml; profile files do not define one. */
 let subagents: AgentCatalog | undefined;
 /** Settings file this daemon runs with, reported to clients so they can spot later edits. */
@@ -45,7 +45,10 @@ const buildPlugins = async () => {
   for (const warning of loaded.warnings) console.warn(`unagent-daemon: warning: ${warning}`);
   loadedSettings = { path: file, hash: hashText(await readFile(file, 'utf8')) };
   const settings = applyEnvOverrides(loaded.settings, process.env);
-  sessionConfig = { maxContextTokens: selectedModel(settings).contextWindow };
+  sessionConfig = {
+    maxContextTokens: selectedModel(settings).contextWindow,
+    ...(settings.maxScriptCalls === undefined ? {} : { maxScriptCalls: settings.maxScriptCalls }),
+  };
   subagents = agentCatalog(settings, BUILTIN_PLUGINS);
   return defaultProfile(dataDir, settings);
 };

@@ -15,6 +15,8 @@ export const findOpenCalls = (events: readonly SessionEvent[], turnId: TurnId): 
   const done = new Set<CallId>();
   for (const event of events) {
     if (event.type === 'model/message' && event.turnId === turnId) issued.push(...event.message.toolCalls.map((call) => call.id));
+    // Calls a script made come before its own result, so they are closed first.
+    else if (event.type === 'tool/requested' && event.turnId === turnId && event.parent !== undefined) issued.splice(issued.indexOf(event.parent), 0, event.callId);
     else if (event.type === 'tool/started') started.add(event.callId);
     else if (event.type === 'tool/result') done.add(event.callId);
   }

@@ -5,7 +5,8 @@ import { newInputId } from '../ids.ts';
 import type { EventLog } from '../log/event-log.ts';
 import { EMPTY_MOUNTS, type MountRegistry } from '../mounts/registry.ts';
 import { MountTable, type MountRef } from '../mounts/table.ts';
-import { ToolPipeline } from '../tools/pipeline.ts';
+import { ToolPipeline, type ScriptHost } from '../tools/pipeline.ts';
+import { createScriptHost } from '../scripts/host.ts';
 import { latestPolicy, normalizePolicy } from '../tools/session-policy.ts';
 import { runTurn } from './turn.ts';
 
@@ -14,12 +15,15 @@ export interface SessionConfig {
   spillChars: number;
   /** Requests estimated above this size fail the turn instead of being sent (no compaction before S6). */
   maxContextTokens: number;
+  /** Calls one run_script may make; null means no limit. */
+  maxScriptCalls: number | null;
 }
 
 export const DEFAULT_SESSION_CONFIG: SessionConfig = {
   approvalTimeoutMs: 5 * 60_000,
   spillChars: 30_000,
   maxContextTokens: 200_000,
+  maxScriptCalls: null,
 };
 
 export type SessionState = 'idle' | 'running' | 'closed';
@@ -52,6 +56,8 @@ export interface SessionInit {
   /** Plugins this agent may load at runtime, and the kernel tools that load them. */
   mountable?: MountRegistry;
   mountTools?: ReadonlySet<string>;
+  /** `[agent] max_script_calls`; null or absent means no limit. */
+  maxScriptCalls?: number | null;
 }
 
 const NO_SPAWN = (): SpawnHandle => {
@@ -100,11 +106,19 @@ export class Session {
       spawnRisk: init.spawnRisk ?? (() => 'low'),
       mounts: this.mounts,
       mountTools: init.mountTools ?? new Set(),
+      ...this.scriptHost(init),
     });
     init.log.subscribe((event) => {
       runEmit(init.scope, 'session/event', event, () => undefined);
       this.publish({ kind: 'event', event });
     });
+  }
+
+  /** run_script support when the profile has a runner that can run scripts. */
+  private scriptHost(init: SessionInit): { scripts?: ScriptHost } {
+    const runner = init.scope.tryGet('pluginRunner');
+    if (runner?.runScript === undefined) return {};
+    return { scripts: createScriptHost({ runner, log: init.log, pipeline: () => this.pipeline, maxCalls: init.maxScriptCalls ?? null }) };
   }
 
   get state(): SessionState {

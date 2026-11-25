@@ -11,7 +11,10 @@ export const renderToolResult = (result: ToolResult): string => {
 export const deriveMessages = (events: readonly SessionEvent[]): ChatMessage[] => {
   const inputs = new Map<InputId, string>();
   const messages: ChatMessage[] = [];
+  // Calls a run_script made stay in the log but out of history; only the script's own result is model-visible.
+  const scriptCalls = new Set(events.flatMap((event) => (event.type === 'tool/requested' && event.parent !== undefined ? [event.callId] : [])));
   for (const event of events) {
+    if (event.type === 'tool/result' && scriptCalls.has(event.callId)) continue;
     switch (event.type) {
       case 'input/accepted':
         inputs.set(event.inputId, event.text);

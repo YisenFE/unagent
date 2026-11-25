@@ -1,4 +1,4 @@
-import { MULTIAGENT_CONTRACTS, type MountablePlugin, type PluginEntry } from '@unagent/contracts';
+import { MULTIAGENT_CONTRACTS, type MountablePlugin, type PluginEntry, type ToolDefinition } from '@unagent/contracts';
 import { requireContract } from './host/contracts.ts';
 import { CommandBus } from './bus/command-bus.ts';
 import { createCommandRegistry } from './commands/registry.ts';
@@ -11,6 +11,7 @@ import { DEFAULT_SESSION_CONFIG, type SessionConfig } from './session/session.ts
 import { createToolRegistry } from './tools/registry.ts';
 import { EMPTY_MOUNTS, prepareMounts, type MountRegistry } from './mounts/registry.ts';
 import { MOUNT_TOOLS, STORE_TOOLS } from './mounts/tools.ts';
+import { runScriptTool } from './scripts/tool.ts';
 import { PLUGIN_RUNNER_CONTRACTS, PLUGIN_STORE_CONTRACTS } from '@unagent/contracts';
 
 export type { CatalogCapability, CatalogModel, CatalogPreset, AgentCatalog } from './session/catalog.ts';
@@ -33,6 +34,24 @@ export interface Kernel {
   events: PluginEventRegistry;
   dispose(): Promise<void>;
 }
+
+/**
+ * The plugin and script tools the kernel registers itself: mount tools with a
+ * registry or a store plus runner, store tools with a store, and run_script
+ * with a runner that can run scripts.
+ */
+const kernelToolsFor = (profile: Scope, hasMountable: boolean): ToolDefinition[] => {
+  const store = profile.tryGet('pluginStore');
+  if (store !== undefined) requireContract('pluginStore', store, PLUGIN_STORE_CONTRACTS, ['list', 'get', 'save', 'read'], '');
+  // Saved plugins can be loaded only through a runner; without one the store is search and save only.
+  const runner = profile.tryGet('pluginRunner');
+  if (runner !== undefined) requireContract('pluginRunner', runner, PLUGIN_RUNNER_CONTRACTS, ['start'], '');
+  return [
+    ...(hasMountable || (store !== undefined && runner !== undefined) ? MOUNT_TOOLS : []),
+    ...(store !== undefined ? STORE_TOOLS : []),
+    ...(runner?.runScript !== undefined ? [runScriptTool] : []),
+  ];
+};
 
 /**
  * root (commands) -> profile (plugins, tool table) -> session. Every capability,
@@ -61,20 +80,12 @@ export const createKernel = async (options: KernelOptions): Promise<Kernel> => {
         teamTools.add(tool.name);
       }
     }
-    const kernelTools = [];
-    const store = profile.tryGet('pluginStore');
-    if (store !== undefined) requireContract('pluginStore', store, PLUGIN_STORE_CONTRACTS, ['list', 'get', 'save', 'read'], '');
     if ((options.mountable ?? []).length > 0) {
       const modelVisible = options.plugins.flatMap(({ plugin }) => (plugin.events ?? []).filter((spec) => spec.modelVisible).map((spec) => spec.name));
       mounts = await prepareMounts(profile, options.mountable ?? [], modelVisible);
     }
-    // Saved plugins can be loaded only through a runner; without one the store is search and save only.
-    const runner = profile.tryGet('pluginRunner');
-    if (runner !== undefined) requireContract('pluginRunner', runner, PLUGIN_RUNNER_CONTRACTS, ['start'], '');
-    if ((options.mountable ?? []).length > 0 || (store !== undefined && runner !== undefined)) kernelTools.push(...MOUNT_TOOLS);
-    if (store !== undefined) kernelTools.push(...STORE_TOOLS);
     // Registered by the kernel, and only these receive a MountHandle.
-    for (const tool of kernelTools) {
+    for (const tool of kernelToolsFor(profile, (options.mountable ?? []).length > 0)) {
       profile.defer(profile.get('tools').register(tool));
       mountTools.add(tool.name);
     }

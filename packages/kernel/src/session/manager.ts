@@ -217,6 +217,7 @@ export class SessionManager {
       spawnHandle: (callId, signal, args) => this.tree.handle(session, callId, signal, args),
       mountable: this.mounts.registry,
       mountTools: this.mounts.tools,
+      maxScriptCalls: this.config.maxScriptCalls,
     });
     this.live.set(id, session);
     this.compositions.set(id, lineage.composition ?? null);

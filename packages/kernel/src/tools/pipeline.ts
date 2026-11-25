@@ -4,6 +4,7 @@ import type { Scope } from '../host/scope.ts';
 import type { EventLog } from '../log/event-log.ts';
 import type { MountTable } from '../mounts/table.ts';
 import { PLUGIN_CALL, PLUGIN_LOAD } from '../mounts/tools.ts';
+import { RUN_SCRIPT } from '../scripts/tool.ts';
 import { requestApproval } from './approval.ts';
 import { runAfterExecute, runBeforeApproval } from './stages.ts';
 
@@ -27,6 +28,19 @@ export interface PipelineOptions {
   /** This agent's runtime plugins; the kernel's plugin_* tools (`mountTools`) act on it. */
   mounts: MountTable;
   mountTools: ReadonlySet<string>;
+  /** Runs an approved script for run_script; absent without a plugin runner. */
+  scripts?: ScriptHost;
+}
+
+/** What one approved script may do: the tools it declared. Read-only ones run without asking; others still ask. */
+export interface ScriptGrant {
+  parent: CallId;
+  tools: ReadonlySet<string>;
+}
+
+/** Runs a run_script call; each `call` it makes comes back through `runScriptCall`. */
+export interface ScriptHost {
+  run(call: ToolCall, turnId: TurnId, signal: AbortSignal): Promise<ToolResult>;
 }
 
 const error = (code: Extract<ToolResult, { status: 'error' }>['code'], message: string): ToolResult => ({ status: 'error', code, message });
@@ -52,15 +66,26 @@ export class ToolPipeline {
   }
 
   /** Logs tool/requested. Called for every call of a model message, in issue order, before any call runs. */
-  async request(call: ToolCall, turnId: TurnId): Promise<void> {
-    await this.options.log.append({ type: 'tool/requested', turnId, callId: call.id, name: call.name, args: call.args });
+  async request(call: ToolCall, turnId: TurnId, parent?: CallId): Promise<void> {
+    await this.options.log.append({ type: 'tool/requested', turnId, callId: call.id, name: call.name, args: call.args, ...(parent === undefined ? {} : { parent }) });
+  }
+
+  /**
+   * One call a script made: the same fixed stages as a model's call, under the
+   * script's grant. An undeclared tool is refused, run_script cannot nest,
+   * a declared read-only tool skips the approver; everything else still asks.
+   */
+  async decideForScript(call: ToolCall, turnId: TurnId, signal: AbortSignal, grant: ScriptGrant): Promise<ToolResult> {
+    if (call.name === RUN_SCRIPT) return error('denied', 'a script cannot start another script');
+    if (!grant.tools.has(call.name)) return error('denied', `"${call.name}" is not in the script's declared tools; the call was not executed`);
+    return this.decide(call, turnId, signal, grant);
   }
 
   /**
    * Runs the fixed stages after tool/requested and returns the result. The
    * caller logs tool/result, so results of parallel calls keep issue order.
    */
-  async decide(call: ToolCall, turnId: TurnId, signal: AbortSignal): Promise<ToolResult> {
+  async decide(call: ToolCall, turnId: TurnId, signal: AbortSignal, grant?: ScriptGrant): Promise<ToolResult> {
     if (signal.aborted) return NOT_EXECUTED;
     const { scope } = this.options;
     const found = scope.get('tools').get(call.name);
@@ -73,7 +98,7 @@ export class ToolPipeline {
     if ('status' in resolved) return resolved;
     const pinned = await this.pinSavedLoad(resolved.tool, resolved.call);
     if ('status' in pinned) return pinned;
-    return this.decideResolved(pinned.call, resolved.tool, turnId, signal, pinned.widens);
+    return this.decideResolved(pinned.call, resolved.tool, turnId, signal, pinned.widens, grant);
   }
 
   /**
@@ -113,7 +138,9 @@ export class ToolPipeline {
     return invalid === null ? { tool: resolved, call: { ...call, name: resolved.name, args: args.input } } : error('invalid_input', invalid);
   }
 
-  private async decideResolved(call: ToolCall, tool: ToolDefinition, turnId: TurnId, signal: AbortSignal, loadsSaved = false): Promise<ToolResult> {
+  private async decideResolved(
+    call: ToolCall, tool: ToolDefinition, turnId: TurnId, signal: AbortSignal, loadsSaved = false, grant?: ScriptGrant,
+  ): Promise<ToolResult> {
     const { scope } = this.options;
     // A tool the user denied for this session is refused by the kernel itself, whatever the approver does.
     if (this.options.sessionPolicy()?.denyTools.includes(tool.name) === true) {
@@ -123,7 +150,9 @@ export class ToolPipeline {
     if (gate.deny !== null) return error('denied', `${gate.deny}; the call was not executed`);
     // Delegating to a child with another model or more tools always asks, even when `agent` is allowed for the session.
     const widens = loadsSaved || (this.options.teamTools.has(tool.name) && this.options.spawnRisk(call.args) === 'high');
-    const denied = await this.approve(call, tool, widens ? 'high' : gate.risk, signal, widens);
+    // A script's declared read-only tool runs without asking, unless a gate raised its risk.
+    const granted = grant !== undefined && tool.annotations.readOnly === true && gate.risk === 'low' && !widens;
+    const denied = granted ? null : await this.approve(call, this.approvalTool(tool), widens ? 'high' : gate.risk, signal, widens);
     if (denied !== null) return denied;
     if (signal.aborted) return NOT_EXECUTED;
     await this.options.log.append({ type: 'tool/started', callId: call.id });
@@ -150,6 +179,11 @@ export class ToolPipeline {
     return error('denied', `${reason}; the call was not executed`);
   }
 
+  /** run_script asks as a high-risk tool whose "allow for this session" key is the script's source hash. */
+  private approvalTool(tool: ToolDefinition): ToolDefinition {
+    return tool.name === RUN_SCRIPT ? { ...tool, annotations: { ...tool.annotations, readOnly: false } } : tool;
+  }
+
   /** What "allow for this session" remembers: the tool's own key (e.g. a domain), else its name. A failing key never allows. */
   private allowKeyOf(tool: ToolDefinition, call: ToolCall): string {
     if (tool.sessionAllowKey === undefined) return tool.name;
@@ -174,6 +208,10 @@ export class ToolPipeline {
     const ctx: ExecContext = { sessionId, turnId, callId: call.id, cwd, signal, fs: workspace.fs, shell };
     if (this.options.teamTools.has(tool.name)) ctx.spawn = this.options.spawnHandle(call.id, signal, call.args);
     if (this.options.mountTools.has(tool.name)) ctx.mounts = this.options.mounts.handle();
+    if (tool.name === RUN_SCRIPT && this.options.scripts !== undefined) {
+      // Only the kernel's own run_script is run by the script host; a plugin tool with that name is refused at registration.
+      return this.finishScript(call, await this.options.scripts.run(call, turnId, signal));
+    }
     let settled = false;
     const running = runWaterfall(scope, 'tool/execute', { tool, input: call.args, ctx }, (value) => value.tool.execute(value.input, value.ctx))
       .catch((cause: unknown) => error('failed', cause instanceof Error ? cause.message : String(cause)))
@@ -189,6 +227,11 @@ export class ToolPipeline {
     const result = await Promise.race([running, interrupted]);
     settled = true;
     const rewritten = await runAfterExecute(scope, { sessionId, callId: call.id, tool: tool.name, args: call.args, result });
+    return this.spill(rewritten);
+  }
+
+  private async finishScript(call: ToolCall, result: ToolResult): Promise<ToolResult> {
+    const rewritten = await runAfterExecute(this.options.scope, { sessionId: this.options.sessionId, callId: call.id, tool: call.name, args: call.args, result });
     return this.spill(rewritten);
   }
 

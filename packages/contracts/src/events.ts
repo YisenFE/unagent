@@ -37,7 +37,8 @@ export interface SessionEventMap {
   'model/attempt': { turnId: TurnId; step: number; error: string; partialText: string };
   /** Token usage the provider reported for one model request. Not model-visible; drives cost and context displays. */
   'model/usage': { turnId: TurnId; step: number; usage: TokenUsage };
-  'tool/requested': { turnId: TurnId; callId: CallId; name: string; args: JsonValue };
+  /** `parent`: the run_script call that made this call; such calls stay out of model history. */
+  'tool/requested': { turnId: TurnId; callId: CallId; name: string; args: JsonValue; parent?: CallId };
   'approval/requested': { requestId: RequestId; callId: CallId; name: string; args: JsonValue; risk: Risk; expiresAt: number };
   'approval/resolved': { requestId: RequestId; callId: CallId; decision: ApprovalDecision; scope: ApprovalScope; by: string };
   /** The session's approval override changed; `null` resets it and clears tools allowed for the session. */

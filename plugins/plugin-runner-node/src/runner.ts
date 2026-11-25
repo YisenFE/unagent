@@ -8,6 +8,8 @@ import {
   type PluginRunner,
   type RunnerToolSpec,
   type RunningPlugin,
+  type ScriptOutcome,
+  type ScriptRun,
   type StoredPluginKind,
   type ToolResult,
   type TurnHandle,
@@ -187,16 +189,68 @@ class PluginProcess implements RunningPlugin {
   }
 }
 
-/** Starts each model-written plugin in its own sandboxed Node process. */
+/** Only PATH-free basics reach the child; API keys and other secrets in the daemon's environment do not. */
+const spawnChild = (limits: RunnerLimits): ChildProcess => {
+  const { file, args } = launchArgs(limits);
+  const child = spawn(file, args, { stdio: ['ignore', 'ignore', 'pipe', 'ipc'], env: { NODE_OPTIONS: '' }, serialization: 'advanced' });
+  child.stderr?.resume();
+  return child;
+};
+
+type ScriptMessage =
+  | { type: 'ready' }
+  | { type: 'script-call'; id: number; name: string; args: JsonValue }
+  | { type: 'script-done'; value?: JsonValue; error?: string };
+
+/** Runs one call of the script through `onCall` and sends the result back; a thrown error becomes a failed result. */
+const answerCall = (child: ChildProcess, run: ScriptRun, message: Extract<ScriptMessage, { type: 'script-call' }>): void => {
+  const reply = (result: ToolResult): void => {
+    if (child.connected) child.send({ type: 'script-call-result', id: message.id, result });
+  };
+  run.onCall(message.name, message.args).then(reply, (error: unknown) => reply(failed(error instanceof Error ? error.message : String(error))));
+};
+
+/**
+ * One script in its own process, run to completion. Its calls are answered
+ * by `onCall`; an abort tells the script, then kills the process after a
+ * short grace so a script that ignores its signal still stops.
+ */
+const runScriptProcess = (limits: RunnerLimits, run: ScriptRun): Promise<ScriptOutcome> => new Promise((resolve) => {
+  const child = spawnChild(limits);
+  let done = false;
+  let killTimer: NodeJS.Timeout | undefined;
+  const finish = (outcome: ScriptOutcome): void => {
+    if (done) return;
+    done = true;
+    clearTimeout(killTimer);
+    run.signal.removeEventListener('abort', onAbort);
+    child.kill('SIGKILL');
+    resolve(outcome);
+  };
+  const onAbort = (): void => {
+    if (child.connected) child.send({ type: 'script-abort' });
+    killTimer = setTimeout(() => finish({ status: 'error', message: 'the script was interrupted' }), 2_000);
+  };
+  if (run.signal.aborted) return finish({ status: 'error', message: 'the script was interrupted' });
+  run.signal.addEventListener('abort', onAbort, { once: true });
+  child.on('message', (raw) => {
+    const message = raw as ScriptMessage;
+    if (message.type === 'ready') child.send({ type: 'script', source: run.source });
+    else if (message.type === 'script-call') answerCall(child, run, message);
+    else if (message.type === 'script-done') {
+      finish(message.error === undefined ? { status: 'ok', value: message.value ?? null } : { status: 'error', message: message.error });
+    }
+  });
+  child.on('exit', (code, signal) => finish({ status: 'error', message: `script ${run.label} stopped (${signal ?? `exit ${code}`})` }));
+});
+
+/** Starts each model-written plugin, and each script, in its own sandboxed Node process. */
 export const createNodeRunner = (limits: RunnerLimits = DEFAULT_LIMITS): PluginRunner => ({
   contract: 'plugin-runner@1',
   async start(source, kind, label) {
-    const { file, args } = launchArgs(limits);
-    // Only PATH-free basics reach the child; API keys and other secrets in the daemon's environment do not.
-    const child = spawn(file, args, { stdio: ['ignore', 'ignore', 'pipe', 'ipc'], env: { NODE_OPTIONS: '' }, serialization: 'advanced' });
-    child.stderr?.resume();
-    const running = new PluginProcess(child, label, limits);
+    const running = new PluginProcess(spawnChild(limits), label, limits);
     await running.load(source, kind);
     return running;
   },
+  runScript: (run) => runScriptProcess(limits, run),
 });

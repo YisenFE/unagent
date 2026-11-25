@@ -18,6 +18,8 @@ export interface Settings {
   agents?: AgentExtras;
   /** `[agent] max_steps`: model requests per turn for every agent; absent means no limit. */
   maxSteps?: number;
+  /** `[agent] max_script_calls`: calls one run_script may make; absent means no limit. */
+  maxScriptCalls?: number;
 }
 
 export interface ModelSettings {
@@ -209,13 +211,14 @@ const legacyEntry = (model: ModelSettings): ModelEntry => {
   return { name: 'default', plugin: 'model-openai-compat', description: '', contextWindow, config: { ...config } };
 };
 
-/** `[agent] max_steps`: optional; without it turns have no step limit. */
-const readMaxSteps = (file: string, raw: unknown): number | undefined => {
+/** One optional positive integer of `[agent]`; absent means no limit. */
+const readAgentLimit = (file: string, raw: unknown, key: 'max_steps' | 'max_script_calls'): number | undefined => {
   if (raw === undefined) return undefined;
   const agent = readTable(file, raw, 'agent');
-  if (agent.max_steps === undefined) return undefined;
-  if (typeof agent.max_steps !== 'number' || !Number.isInteger(agent.max_steps) || agent.max_steps < 1) fail(file, 'agent.max_steps must be a positive integer');
-  return agent.max_steps as number;
+  const value = agent[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) fail(file, `agent.${key} must be a positive integer`);
+  return value as number;
 };
 
 export const parseSettings = (file: string, text: string): Settings => {
@@ -224,11 +227,13 @@ export const parseSettings = (file: string, text: string): Settings => {
   const legacy = root.model === undefined ? undefined : legacyEntry(readModel(file, root.model));
   const { models, selectedModel } = readModels(file, root, BUILTIN_PLUGINS, legacy);
   const agents = readAgentExtras(file, root, BUILTIN_PLUGINS);
-  const maxSteps = readMaxSteps(file, root.agent);
+  const maxSteps = readAgentLimit(file, root.agent, 'max_steps');
+  const maxScriptCalls = readAgentLimit(file, root.agent, 'max_script_calls');
   return {
     models, selectedModel, approval: readApproval(file, root.approval),
     ...(agents === undefined ? {} : { agents }),
     ...(maxSteps === undefined ? {} : { maxSteps }),
+    ...(maxScriptCalls === undefined ? {} : { maxScriptCalls }),
   };
 };
 
