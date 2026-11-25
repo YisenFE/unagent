@@ -17,8 +17,6 @@ export interface ModelAnthropicConfig {
   maxTokens: number;
   effort: Effort | null;
   fallbacks: boolean;
-  /** Server-run web searches per request; 0 turns web search off. Each costs about $0.01 on the Claude API. */
-  webSearchMaxUses: number;
 }
 
 const readEffort = (config: Record<string, unknown>): Effort | null => {
@@ -36,12 +34,6 @@ const readOptional = (config: Record<string, unknown>, key: string): string | nu
   return value as string | null;
 };
 
-const readMaxUses = (config: Record<string, unknown>): number => {
-  const value = config.webSearchMaxUses ?? 5;
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 50) throw new HarnessError('config_invalid', `${PLUGIN}: "webSearchMaxUses" must be an integer from 0 to 50`);
-  return value;
-};
-
 /** Claude through the Messages API, with adaptive thinking and signed thinking blocks replayed during tool use. */
 export const modelAnthropic = definePlugin<ModelAnthropicConfig>({
   name: PLUGIN,
@@ -57,7 +49,6 @@ export const modelAnthropic = definePlugin<ModelAnthropicConfig>({
       maxTokens: configNumber(PLUGIN, config, 'maxTokens', 64_000),
       effort: readEffort(config),
       fallbacks: config.fallbacks !== false,
-      webSearchMaxUses: readMaxUses(config),
     };
   },
   apply(ctx, config) {
@@ -68,7 +59,6 @@ export const modelAnthropic = definePlugin<ModelAnthropicConfig>({
     }
     ctx.provide('model', new AnthropicProvider({
       model: config.model, apiKey, baseUrl: config.baseUrl ?? undefined, maxTokens: config.maxTokens, effort: config.effort, fallbacks: config.fallbacks,
-      webSearchMaxUses: config.webSearchMaxUses,
     }));
   },
 });

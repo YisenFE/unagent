@@ -3,7 +3,6 @@ import {
   asCallId,
   type AssistantMessage,
   type ProviderBlocks,
-  type SessionApprovalPolicy,
   type ModelRequest,
   type SessionEvent,
   type SessionEventDraft,
@@ -25,8 +24,6 @@ export interface ModelCallEnv {
   append: (draft: SessionEventDraft) => Promise<unknown>;
   onDelta: (turnId: TurnId, text: string) => void;
   onReasoning: (turnId: TurnId, text: string) => void;
-  /** The session's approval override; provider-run tools it denies are not offered. */
-  sessionPolicy?: () => SessionApprovalPolicy | null;
 }
 
 export type StepOutcome =
@@ -52,31 +49,14 @@ const withRaw = (message: AssistantMessage, raw: ProviderBlocks | undefined): As
 
 const errorText = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause));
 
-/**
- * Provider-run tools for this request. They skip the tool pipeline, so the
- * kernel drops one the user denied for the session (or that approval-mode
- * read-only rules out) and one a client tool of the same name replaces.
- */
-const allowedServerTools = (env: ModelCallEnv, clientTools: readonly string[]): string[] => {
-  const offered = env.scope.tryGet('model')?.serverTools ?? [];
-  const policy = env.sessionPolicy?.() ?? null;
-  const mode = policy?.mode ?? env.scope.tryGet('approver')?.describe?.().mode;
-  if (mode === 'read-only') return [];
-  const denied = new Set([...(policy?.denyTools ?? []), ...(env.scope.tryGet('approver')?.describe?.().denyTools ?? [])]);
-  return offered.filter((name) => !denied.has(name) && !clientTools.includes(name));
-};
-
 /** Model-visible input comes only from the log ("model-visible means logged"), the prompt and the registered tools. */
 const buildRequest = async (env: ModelCallEnv): Promise<ModelRequest> => {
   const configured = env.scope.tryGet('prompt');
   const prompt = configured === undefined ? undefined : requireContract('prompt', configured, PROMPT_CONTRACTS, ['build'], '');
-  const tools = env.scope.get('tools').list().map(({ name, description, input }) => ({ name, description, input }));
-  const serverTools = allowedServerTools(env, tools.map((tool) => tool.name));
   return {
     system: prompt === undefined ? '' : await prompt.build(env.cwd),
     messages: requireContext(env.scope).project(env.events()),
-    tools,
-    ...(serverTools.length === 0 ? {} : { serverTools }),
+    tools: env.scope.get('tools').list().map(({ name, description, input }) => ({ name, description, input })),
   };
 };
 

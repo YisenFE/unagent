@@ -11,12 +11,6 @@ export interface ModelRequest {
   system: string;
   messages: ChatMessage[];
   tools: ToolSpec[];
-  /**
-   * Provider-run tools (`ModelProvider.serverTools`) the kernel allows for this request:
-   * not denied for the session and not shadowed by a client tool of the same name.
-   * Absent means none.
-   */
-  serverTools?: string[];
 }
 
 export type FinishReason = 'stop' | 'tool_use' | 'length' | 'filtered';
@@ -47,11 +41,5 @@ export interface ModelProvider {
   readonly displayName?: string;
   /** Thinking setting for status displays, e.g. "high", "off"; absent when the provider default applies. */
   readonly reasoning?: string;
-  /**
-   * Tools the provider runs itself during a request, e.g. `web_search`. They bypass the
-   * kernel's tool pipeline (no tool/requested, gates or approval), so the kernel offers
-   * one only when the request lists it and the user has not denied that name.
-   */
-  readonly serverTools?: readonly string[];
   stream(request: ModelRequest, signal: AbortSignal): AsyncIterable<ModelEvent>;
 }

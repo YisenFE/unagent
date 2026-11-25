@@ -2,7 +2,6 @@ import {
   HarnessError,
   type CallId,
   type ModelCallResult,
-  type SessionApprovalPolicy,
   type SessionEventDraft,
   type ToolCall,
   type ToolResult,
@@ -27,7 +26,6 @@ export interface TurnControllerEnv {
   signal: AbortSignal;
   onDelta: (turnId: TurnId, text: string) => void;
   onReasoning: (turnId: TurnId, text: string) => void;
-  sessionPolicy?: () => SessionApprovalPolicy | null;
 }
 
 /** How the turn ended, used in the result of calls the kernel closes. */
@@ -165,11 +163,8 @@ export class TurnController {
   }
 
   private modelEnv(): ModelCallEnv {
-    const { scope, cwd, maxContextTokens, turnId, log, onDelta, onReasoning, sessionPolicy } = this.env;
-    return {
-      scope, cwd, maxContextTokens, turnId, onDelta, onReasoning, events: () => log.events, append: (draft) => this.append(draft),
-      ...(sessionPolicy === undefined ? {} : { sessionPolicy }),
-    };
+    const { scope, cwd, maxContextTokens, turnId, log, onDelta, onReasoning } = this.env;
+    return { scope, cwd, maxContextTokens, turnId, onDelta, onReasoning, events: () => log.events, append: (draft) => this.append(draft) };
   }
 
   private append(draft: SessionEventDraft): Promise<unknown> {

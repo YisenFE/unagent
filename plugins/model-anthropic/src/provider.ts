@@ -14,14 +14,9 @@ export interface AnthropicOptions {
   effort: Effort | null;
   /** Server-side refusal fallbacks; only the Claude API accepts them. */
   fallbacks: boolean;
-  /** Searches per request with the server-run web search tool; 0 does not offer it. */
-  webSearchMaxUses: number;
   /** For tests. */
   client?: Anthropic;
 }
-
-/** The server-run tool's name; the kernel offers it only when the session allows it (ModelRequest.serverTools). */
-export const WEB_SEARCH = 'web_search';
 
 const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 
@@ -43,7 +38,6 @@ export class AnthropicProvider implements ModelProvider {
   readonly id: string;
   readonly displayName: string;
   readonly reasoning: string;
-  readonly serverTools: readonly string[];
   private readonly options: AnthropicOptions;
   private readonly client: Anthropic;
 
@@ -52,7 +46,6 @@ export class AnthropicProvider implements ModelProvider {
     this.id = `anthropic:${options.model}`;
     this.displayName = options.model;
     this.reasoning = options.effort ?? 'default';
-    this.serverTools = options.webSearchMaxUses > 0 ? [WEB_SEARCH] : [];
     this.client = options.client ?? new Anthropic({
       ...(options.apiKey === undefined ? {} : { apiKey: options.apiKey }),
       ...(options.baseUrl === undefined ? {} : { baseURL: options.baseUrl }),
@@ -60,12 +53,7 @@ export class AnthropicProvider implements ModelProvider {
   }
 
   private body(request: ModelRequest): StreamParams {
-    const { model, maxTokens, effort, fallbacks, webSearchMaxUses } = this.options;
-    // Basic search runs on the API without code execution, so its results stay plain blocks in the log.
-    const search: Anthropic.Beta.BetaToolUnion[] = request.serverTools?.includes(WEB_SEARCH) === true && webSearchMaxUses > 0
-      ? [{ type: 'web_search_20250305', name: WEB_SEARCH, max_uses: webSearchMaxUses }]
-      : [];
-    const tools: Anthropic.Beta.BetaToolUnion[] = [...toTools(request.tools), ...search];
+    const { model, maxTokens, effort, fallbacks } = this.options;
     return {
       model,
       max_tokens: maxTokens,
@@ -73,7 +61,7 @@ export class AnthropicProvider implements ModelProvider {
       cache_control: { type: 'ephemeral' },
       ...(request.system === '' ? {} : { system: request.system }),
       messages: toMessages(request.messages),
-      ...(tools.length === 0 ? {} : { tools }),
+      ...(request.tools.length === 0 ? {} : { tools: toTools(request.tools) }),
       thinking: { type: 'adaptive', display: 'summarized' },
       ...(effort === null ? {} : { output_config: { effort } }),
       ...(fallbacks ? { betas: [FALLBACK_BETA], fallbacks: 'default' as const } : {}),
