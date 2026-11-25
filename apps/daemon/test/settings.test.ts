@@ -31,6 +31,7 @@ describe('settings.toml', () => {
     const model = defaultProfile('/data', settings).find((entry) => entry.plugin.name === 'model-openai-compat');
     const config = model?.plugin.resolveConfig(model.config) as Record<string, unknown>;
     expect(config).toMatchObject({ apiKey: 'sk-secret', thinking: 'enabled', reasoningEffort: 'max', headers: { 'x-team': 'a' } });
+    expect(parse(`${MODEL}web_search = true\n`).models[0]?.config).toMatchObject({ webSearch: true });
     expect(config).not.toHaveProperty('contextWindow');
     expect(parse(MODEL)).toEqual({
       models: [{ name: 'default', plugin: 'model-openai-compat', description: '', contextWindow: 200_000, config: { baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash', apiKey: 'sk-secret' } }],
@@ -44,6 +45,7 @@ describe('settings.toml', () => {
     expect(() => parse('[model]\nbase_url = "x"\nmodel = "m"\n')).toThrow(/set model.api_key or model.api_key_env/);
     expect(() => parse(`${MODEL}context_window = 10\n`)).toThrow(/model.context_window must be an integer/);
     expect(() => parse(`${MODEL}thinking = "maybe"\n`)).toThrow(/model.thinking must be/);
+    expect(() => parse(`${MODEL}web_search = "yes"\n`)).toThrow(/model.web_search must be true or false/);
     expect(() => parse(`${MODEL}[approval]\nmode = "everything"\n`)).toThrow(/approval.mode must be one of ask, read-only, allow-all/);
     expect(() => parse(`${MODEL}[approval]\ndeny_tools = "shell"\n`)).toThrow(/approval.deny_tools must be a list of tool names/);
     expect(() => parse('model = "flat"\n')).toThrow(/\[model\] must be a table/);

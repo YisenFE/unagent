@@ -1,5 +1,5 @@
-import type { FinishReason, ModelEvent, ModelProvider, ModelRequest } from '@unagent/contracts';
-import { buildBody, mapFinish, parseArguments, type ThinkingOptions } from './mapping.ts';
+import type { FinishReason, JsonValue, ModelEvent, ModelProvider, ModelRequest } from '@unagent/contracts';
+import { DEEPSEEK_SERVER_TOOLS, WEB_SEARCH, buildBody, mapFinish, parseArguments, type ThinkingOptions } from './mapping.ts';
 import { readSseData } from './sse.ts';
 
 export interface OpenAiCompatOptions {
@@ -10,6 +10,8 @@ export interface OpenAiCompatOptions {
   includeUsage: boolean;
   thinking?: ThinkingOptions['thinking'];
   reasoningEffort?: string | null;
+  /** DeepSeek's server web tools (deepseek_web_search, deepseek_read_url); only DeepSeek's API accepts them. */
+  webSearch?: boolean;
   fetch?: typeof fetch;
 }
 
@@ -22,7 +24,7 @@ const reasoningLabel = (options: OpenAiCompatOptions): string | undefined => {
 interface Chunk {
   choices?: {
     /** `reasoning_content` is DeepSeek's thinking stream; some servers (vLLM) call it `reasoning`. */
-    delta?: { content?: string | null; reasoning_content?: string | null; reasoning?: string | null; tool_calls?: DeltaToolCall[] };
+    delta?: { content?: string | null; reasoning_content?: string | null; reasoning?: string | null; tool_calls?: DeltaToolCall[]; server_tool_calls?: JsonValue };
     finish_reason?: string | null;
   }[];
   usage?: {
@@ -66,6 +68,8 @@ const errorText = async (response: Response): Promise<string> => {
 interface StreamState {
   pending: Map<number, PendingCall>;
   finish: FinishReason | undefined;
+  /** DeepSeek's server tool steps; they arrive whole in the final chunk. */
+  server: JsonValue | undefined;
 }
 
 const usageEvent = (usage: NonNullable<Chunk['usage']>): ModelEvent => {
@@ -83,15 +87,21 @@ const usageEvent = (usage: NonNullable<Chunk['usage']>): ModelEvent => {
 type Choice = NonNullable<Chunk['choices']>[number];
 
 /** Text and thinking deltas of one choice; tool call fragments are merged into `state`. */
-const choiceEvents = (choice: Choice, state: StreamState): ModelEvent[] => {
+/** Thinking and text deltas, in that order; empty strings are skipped. */
+const textEvents = (delta: NonNullable<Choice['delta']>): ModelEvent[] => {
   const events: ModelEvent[] = [];
-  const thinking = choice.delta?.reasoning_content ?? choice.delta?.reasoning;
+  const thinking = delta.reasoning_content ?? delta.reasoning;
   if (typeof thinking === 'string' && thinking !== '') events.push({ type: 'reasoning.delta', text: thinking });
-  const content = choice.delta?.content;
-  if (typeof content === 'string' && content !== '') events.push({ type: 'text.delta', text: content });
-  for (const call of choice.delta?.tool_calls ?? []) mergeToolCall(state.pending, call);
-  state.finish = mapFinish(choice.finish_reason) ?? state.finish;
+  if (typeof delta.content === 'string' && delta.content !== '') events.push({ type: 'text.delta', text: delta.content });
   return events;
+};
+
+const choiceEvents = (choice: Choice, state: StreamState): ModelEvent[] => {
+  const delta = choice.delta ?? {};
+  for (const call of delta.tool_calls ?? []) mergeToolCall(state.pending, call);
+  if (Array.isArray(delta.server_tool_calls) && delta.server_tool_calls.length > 0) state.server = delta.server_tool_calls;
+  state.finish = mapFinish(choice.finish_reason) ?? state.finish;
+  return textEvents(delta);
 };
 
 /** Events carried by one chunk; tool call fragments are buffered in `state` until the stream ends. */
@@ -106,6 +116,8 @@ const closingEvents = (state: StreamState): ModelEvent[] => [
   ...[...state.pending.entries()]
     .sort(([a], [b]) => a - b)
     .map(([, call]): ModelEvent => ({ type: 'tool.call', id: call.id, name: call.name, args: parseArguments(call.args) })),
+  // Logged with the message so the next request can send the steps back unchanged.
+  ...(state.server === undefined ? [] : [{ type: 'message.raw', provider: DEEPSEEK_SERVER_TOOLS, content: state.server } as const]),
   { type: 'finish', reason: state.finish ?? (state.pending.size > 0 ? 'tool_use' : 'stop') },
 ];
 
@@ -114,6 +126,7 @@ export class OpenAiCompatProvider implements ModelProvider {
   readonly id: string;
   readonly displayName: string;
   readonly reasoning: string | undefined;
+  readonly serverTools: readonly string[];
   private readonly options: OpenAiCompatOptions;
 
   constructor(options: OpenAiCompatOptions) {
@@ -121,11 +134,12 @@ export class OpenAiCompatProvider implements ModelProvider {
     this.id = `openai-compat:${options.model}`;
     this.displayName = options.model;
     this.reasoning = reasoningLabel(options);
+    this.serverTools = options.webSearch === true ? [WEB_SEARCH] : [];
   }
 
   async *stream(request: ModelRequest, signal: AbortSignal): AsyncIterable<ModelEvent> {
     const body = await this.open(request, signal);
-    const state: StreamState = { pending: new Map(), finish: undefined };
+    const state: StreamState = { pending: new Map(), finish: undefined, server: undefined };
     for await (const data of readSseData(body, signal)) {
       if (data.trim() === '[DONE]') break;
       yield* chunkEvents(JSON.parse(data) as Chunk, state);
@@ -141,7 +155,7 @@ export class OpenAiCompatProvider implements ModelProvider {
       method: 'POST',
       signal,
       headers: { 'content-type': 'application/json', ...auth, ...headers },
-      body: JSON.stringify(buildBody(request, model, includeUsage, thinking)),
+      body: JSON.stringify(buildBody(request, model, includeUsage, thinking, this.options.webSearch === true)),
     });
     if (!response.ok || response.body === null) throw new Error(await errorText(response));
     return response.body;

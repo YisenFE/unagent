@@ -31,6 +31,8 @@ export interface ModelSettings {
   thinking?: 'enabled' | 'disabled';
   /** e.g. "low" | "high" | "max" for DeepSeek; omitted leaves the provider default. */
   reasoningEffort?: string;
+  /** Server web search where the provider has one (DeepSeek's api.deepseek.com); off unless set. */
+  webSearch?: boolean;
 }
 
 export { DEFAULT_CONTEXT_WINDOW };
@@ -153,6 +155,12 @@ const readThinking = (file: string, model: Record<string, unknown>): Pick<ModelS
   };
 };
 
+const readWebSearch = (file: string, model: Record<string, unknown>): Pick<ModelSettings, 'webSearch'> => {
+  if (model.web_search === undefined) return {};
+  if (typeof model.web_search !== 'boolean') fail(file, 'model.web_search must be true or false');
+  return { webSearch: model.web_search as boolean };
+};
+
 const readModel = (file: string, raw: unknown): ModelSettings => {
   const model = readTable(file, raw, 'model');
   const baseUrl = readOptionalString(file, model, 'base_url', 'model') ?? fail(file, 'model.base_url is required');
@@ -165,6 +173,7 @@ const readModel = (file: string, raw: unknown): ModelSettings => {
     ...(headers === undefined ? {} : { headers }),
     contextWindow: readContextWindow(file, model),
     ...readThinking(file, model),
+    ...readWebSearch(file, model),
   };
 };
 

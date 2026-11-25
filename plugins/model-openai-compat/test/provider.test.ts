@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import type { ModelEvent, ModelRequest } from '@unagent/contracts';
 import { afterEach, describe, expect, it } from 'vitest';
 import { OpenAiCompatProvider } from '../src/index.ts';
-import { BROKEN_ARGS, DEEPSEEK_THINKING, DEEPSEEK_USAGE, OPENAI_STYLE, VLLM_STYLE } from './fixtures.ts';
+import { BROKEN_ARGS, DEEPSEEK_SEARCH, DEEPSEEK_SERVER_STEPS, DEEPSEEK_THINKING, DEEPSEEK_USAGE, OPENAI_STYLE, VLLM_STYLE } from './fixtures.ts';
 
 let server: Server | undefined;
 afterEach(() => new Promise<void>((resolve) => (server === undefined ? resolve() : server.close(() => resolve()))));
@@ -120,5 +120,33 @@ describe('OpenAiCompatProvider', () => {
     expect(messages[2]).toMatchObject({ role: 'assistant', content: null, reasoning_content: 'Plan: glob.' });
     expect(messages[4]).toEqual({ role: 'assistant', content: 'Done.', reasoning_content: 'Answer now.' });
     expect(messages[1]).not.toHaveProperty('reasoning_content');
+  });
+
+  it('declares DeepSeek web tools only when enabled and listed, logs the steps and sends them back', async () => {
+    const { url, received } = await serve(DEEPSEEK_SEARCH);
+    const deepseek = new OpenAiCompatProvider({ baseUrl: url, model: 'deepseek-flash', apiKey: 'k', headers: {}, includeUsage: true, webSearch: true });
+    expect(deepseek.serverTools).toEqual(['web_search']);
+    const events: ModelEvent[] = [];
+    for await (const event of deepseek.stream({ ...request, serverTools: ['web_search'] }, new AbortController().signal)) events.push(event);
+    expect(received[0]?.tools).toEqual(expect.arrayContaining([{ type: 'deepseek_web_search' }, { type: 'deepseek_read_url' }]));
+    expect(events).toContainEqual({ type: 'message.raw', provider: 'deepseek-server-tools', content: DEEPSEEK_SERVER_STEPS });
+    expect(events.at(-1)).toEqual({ type: 'finish', reason: 'stop' });
+
+    const again = await serve(DEEPSEEK_SEARCH);
+    const next = new OpenAiCompatProvider({ baseUrl: again.url, model: 'deepseek-flash', apiKey: 'k', headers: {}, includeUsage: true, webSearch: true });
+    const history: ModelRequest = {
+      ...request,
+      messages: [
+        { role: 'user', content: 'look it up' },
+        { role: 'assistant', content: 'Found it.', toolCalls: [], raw: { provider: 'deepseek-server-tools', content: DEEPSEEK_SERVER_STEPS as never } },
+        { role: 'user', content: 'more' },
+      ],
+    };
+    for await (const _event of next.stream(history, new AbortController().signal)) void _event;
+    const sent = again.received[0];
+    expect((sent?.messages as Record<string, unknown>[]).find((m) => m.role === 'assistant')).toEqual({ role: 'assistant', content: 'Found it.', server_tool_calls: DEEPSEEK_SERVER_STEPS });
+    // Not listed by the kernel (denied for the session): not declared.
+    expect(sent?.tools).not.toEqual(expect.arrayContaining([{ type: 'deepseek_web_search' }]));
+    expect(new OpenAiCompatProvider({ baseUrl: url, model: 'm', apiKey: 'k', headers: {}, includeUsage: true }).serverTools).toEqual([]);
   });
 });

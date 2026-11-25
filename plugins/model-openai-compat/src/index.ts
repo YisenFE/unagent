@@ -17,6 +17,8 @@ export interface ModelOpenAiCompatConfig {
   thinking: 'enabled' | 'disabled' | null;
   /** Sent as `reasoning_effort`, e.g. "low" | "high" | "max" (DeepSeek); `null` leaves the provider default. */
   reasoningEffort: string | null;
+  /** DeepSeek's server web search and URL reading (free; model tokens only). Only api.deepseek.com accepts it. */
+  webSearch: boolean;
 }
 
 const readThinking = (config: Record<string, unknown>): ModelOpenAiCompatConfig['thinking'] => {
@@ -54,6 +56,9 @@ export const modelOpenAiCompat = definePlugin<ModelOpenAiCompatConfig>({
     }
     const apiKey = typeof config.apiKey === 'string' ? config.apiKey : null;
     const apiKeyEnv = apiKey !== null || config.apiKeyEnv === null ? null : configString('model-openai-compat', config, 'apiKeyEnv', 'OPENAI_API_KEY');
+    if (config.webSearch !== undefined && typeof config.webSearch !== 'boolean') {
+      throw new HarnessError('config_invalid', 'model-openai-compat: "webSearch" must be a boolean');
+    }
     if (config.includeUsage !== undefined && typeof config.includeUsage !== 'boolean') {
       throw new HarnessError('config_invalid', 'model-openai-compat: "includeUsage" must be a boolean');
     }
@@ -66,6 +71,7 @@ export const modelOpenAiCompat = definePlugin<ModelOpenAiCompatConfig>({
       includeUsage: config.includeUsage !== false,
       thinking: readThinking(config),
       reasoningEffort: readEffort(config),
+      webSearch: config.webSearch === true,
     };
   },
   apply(ctx, config) {
@@ -73,7 +79,7 @@ export const modelOpenAiCompat = definePlugin<ModelOpenAiCompatConfig>({
     if (config.apiKeyEnv !== null && (apiKey === undefined || apiKey === '')) {
       throw new HarnessError('config_invalid', `model-openai-compat: environment variable ${config.apiKeyEnv} is not set`);
     }
-    const { baseUrl, model, headers, includeUsage, thinking, reasoningEffort } = config;
-    ctx.provide('model', new OpenAiCompatProvider({ baseUrl, model, headers, includeUsage, apiKey, thinking, reasoningEffort }));
+    const { baseUrl, model, headers, includeUsage, thinking, reasoningEffort, webSearch } = config;
+    ctx.provide('model', new OpenAiCompatProvider({ baseUrl, model, headers, includeUsage, apiKey, thinking, reasoningEffort, webSearch }));
   },
 });

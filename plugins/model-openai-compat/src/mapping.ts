@@ -1,8 +1,13 @@
 import type { ChatMessage, FinishReason, JsonValue, ModelRequest } from '@unagent/contracts';
 
+/** Provider tag on raw blocks this plugin logs: DeepSeek's server tool steps of one reply. */
+export const DEEPSEEK_SERVER_TOOLS = 'deepseek-server-tools';
+/** The kernel-facing name of DeepSeek's server web tools (deepseek_web_search plus deepseek_read_url). */
+export const WEB_SEARCH = 'web_search';
+
 type WireMessage =
   | { role: 'system' | 'user'; content: string }
-  | { role: 'assistant'; content: string | null; tool_calls?: WireToolCall[]; reasoning_content?: string }
+  | { role: 'assistant'; content: string | null; tool_calls?: WireToolCall[]; reasoning_content?: string; server_tool_calls?: JsonValue }
   | { role: 'tool'; tool_call_id: string; content: string };
 
 interface WireToolCall {
@@ -21,9 +26,11 @@ const toWire = (message: ChatMessage): WireMessage => {
   }));
   // DeepSeek requires earlier reasoning to be sent back whenever the request carries tools.
   const reasoning = message.reasoning === undefined ? {} : { reasoning_content: message.reasoning };
+  // DeepSeek restores pages read with deepseek_read_url from the steps sent back unchanged (each call's kind and signature).
+  const server = message.raw?.provider === DEEPSEEK_SERVER_TOOLS ? { server_tool_calls: message.raw.content } : {};
   return toolCalls.length === 0
-    ? { role: 'assistant', content: message.content, ...reasoning }
-    : { role: 'assistant', content: message.content === '' ? null : message.content, tool_calls: toolCalls, ...reasoning };
+    ? { role: 'assistant', content: message.content, ...reasoning, ...server }
+    : { role: 'assistant', content: message.content === '' ? null : message.content, tool_calls: toolCalls, ...reasoning, ...server };
 };
 
 /** Provider-specific request fields; only sent when configured, so other endpoints never see them. */
@@ -32,17 +39,27 @@ export interface ThinkingOptions {
   reasoningEffort: string | null;
 }
 
-export const buildBody = (request: ModelRequest, model: string, includeUsage: boolean, options: ThinkingOptions = { thinking: null, reasoningEffort: null }): Record<string, unknown> => ({
+const functionTools = (request: ModelRequest): object[] =>
+  request.tools.map((tool) => ({ type: 'function', function: { name: tool.name, description: tool.description, parameters: tool.input } }));
+
+/** DeepSeek's server web tools, declared only when the kernel lists web_search for this request. */
+const serverTools = (request: ModelRequest, webSearch: boolean): object[] =>
+  webSearch && request.serverTools?.includes(WEB_SEARCH) === true ? [{ type: 'deepseek_web_search' }, { type: 'deepseek_read_url' }] : [];
+
+export const buildBody = (
+  request: ModelRequest, model: string, includeUsage: boolean, options: ThinkingOptions = { thinking: null, reasoningEffort: null }, webSearch = false,
+): Record<string, unknown> => {
+  const tools = [...functionTools(request), ...serverTools(request, webSearch)];
+  return {
   model,
   stream: true,
   ...(options.thinking === null ? {} : { thinking: { type: options.thinking } }),
   ...(options.reasoningEffort === null ? {} : { reasoning_effort: options.reasoningEffort }),
   ...(includeUsage ? { stream_options: { include_usage: true } } : {}),
   messages: [...(request.system === '' ? [] : [{ role: 'system', content: request.system }]), ...request.messages.map(toWire)],
-  ...(request.tools.length === 0
-    ? {}
-    : { tools: request.tools.map((tool) => ({ type: 'function', function: { name: tool.name, description: tool.description, parameters: tool.input } })) }),
-});
+  ...(tools.length === 0 ? {} : { tools }),
+  };
+};
 
 export const mapFinish = (reason: string | null | undefined): FinishReason | undefined => {
   switch (reason) {

@@ -58,3 +58,15 @@ export const DEEPSEEK_THINKING = [
   event(delta({}, 'tool_calls')),
   event('[DONE]'),
 ].join('');
+
+/** DeepSeek web tools: one search step, server_tool_calls and annotations whole in the final chunk (per its docs). */
+export const DEEPSEEK_SERVER_STEPS = [
+  { index: 0, calls: [{ index: 0, id: 'srvtoolu_01', type: 'deepseek_web_search', kind: 'search', action: { type: 'search', queries: ['unagent'] }, status: 'completed', sources: [{ type: 'web', url: 'https://example.com/a', title: 'A' }] }] },
+  { index: 1, calls: [{ index: 0, id: 'srvtoolu_rl_02', type: 'deepseek_read_url', kind: 'read_link', action: { type: 'read_link', url: 'https://example.com/post' }, status: 'completed', page: { url: 'https://example.com/post', title: 'Post' }, signature: 'sig-abc' }] },
+];
+export const DEEPSEEK_SEARCH = [
+  event({ choices: [{ index: 0, delta: {}, finish_reason: null, server_tool_event: { type: 'call_started', step: 0, call: 0 } }] }),
+  event(delta({ content: 'Found it.' })),
+  event({ ...delta({ server_tool_calls: DEEPSEEK_SERVER_STEPS, annotations: [] }, 'stop'), usage: { prompt_tokens: 40, completion_tokens: 5 } }),
+  event('[DONE]'),
+].join('');
