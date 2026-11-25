@@ -3,6 +3,13 @@ import type { ToolResult } from './messages.ts';
 import type { MountHandle } from './mount.ts';
 import type { SpawnHandle } from './multiagent.ts';
 
+export interface DirEntry {
+  name: string;
+  type: 'file' | 'dir' | 'symlink' | 'other';
+  /** Bytes, for files. */
+  size?: number;
+}
+
 export interface FsCapability {
   /** Resolves a path against the workspace; throws WorkspaceEscapeError when it leaves the workspace. */
   resolve(path: string): Promise<string>;
@@ -10,6 +17,8 @@ export interface FsCapability {
   writeText(path: string, text: string): Promise<void>;
   /** Lists files (relative to the workspace root) whose path matches a glob pattern. */
   glob(pattern: string): Promise<string[]>;
+  /** One directory level inside the workspace; optional, so simple workspaces need not provide it. */
+  list?(path: string): Promise<DirEntry[]>;
 }
 
 export interface ShellResult {

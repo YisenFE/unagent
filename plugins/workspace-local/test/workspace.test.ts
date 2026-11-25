@@ -40,6 +40,15 @@ describe('local workspace boundary', () => {
     expect(await escapes(workspace.fs.readText(path))).toBe(true);
   });
 
+  it('lists one level, marks symlinks without following them, and refuses outside directories', async () => {
+    expect(await workspace.fs.list?.('.')).toEqual(expect.arrayContaining([
+      { name: 'src', type: 'dir' }, { name: 'link-file', type: 'symlink' }, { name: 'link-dir', type: 'symlink' },
+    ]));
+    expect(await workspace.fs.list?.('src')).toEqual([{ name: 'a.ts', type: 'file', size: 20 }]);
+    expect(await escapes(workspace.fs.list?.('link-dir') ?? Promise.resolve())).toBe(true);
+    expect(await escapes(workspace.fs.list?.('..') ?? Promise.resolve())).toBe(true);
+  });
+
   it('leaves outside files untouched and rejects escaping glob patterns', async () => {
     await workspace.fs.writeText('link-file', 'pwned').catch(() => undefined);
     expect(await readFile(join(outside, 'secret.txt'), 'utf8')).toBe('secret');

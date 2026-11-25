@@ -92,6 +92,26 @@ export const editFileTool: ToolDefinition = {
   }),
 };
 
+const MAX_DIR_ENTRIES = 1_000;
+const TYPE_ORDER = { dir: 0, symlink: 1, file: 2, other: 3 } as const;
+
+export const listDirTool: ToolDefinition = {
+  name: 'list_dir',
+  description: 'List one directory level: subdirectories end with "/", files show their size in bytes, symlinks are marked "@". Use glob to search recursively.',
+  input: { type: 'object', properties: { path: { type: 'string', description: 'Directory relative to the workspace; default ".".' } }, additionalProperties: false },
+  annotations: { readOnly: true },
+  execute: guarded(async (input, ctx) => {
+    const path = field<string | undefined>(input, 'path') ?? '.';
+    if (ctx.fs.list === undefined) return failed('this workspace cannot list directories; use glob');
+    const entries = (await ctx.fs.list(path)).sort((a, b) => TYPE_ORDER[a.type] - TYPE_ORDER[b.type] || a.name.localeCompare(b.name));
+    if (entries.length === 0) return ok(`${path} is empty`);
+    const lines = entries.slice(0, MAX_DIR_ENTRIES).map((entry) =>
+      entry.type === 'dir' ? `${entry.name}/` : entry.type === 'symlink' ? `${entry.name}@` : entry.size === undefined ? entry.name : `${entry.name}  ${entry.size}`);
+    if (entries.length > MAX_DIR_ENTRIES) lines.push(`... ${entries.length - MAX_DIR_ENTRIES} more`);
+    return ok(lines.join('\n'));
+  }),
+};
+
 const MAX_GLOB_RESULTS = 500;
 const MAX_GREP_MATCHES = 200;
 
@@ -132,4 +152,4 @@ export const grepTool: ToolDefinition = {
   }),
 };
 
-export const FS_TOOLS: readonly ToolDefinition[] = [readFileTool, writeFileTool, editFileTool, globTool, grepTool];
+export const FS_TOOLS: readonly ToolDefinition[] = [readFileTool, writeFileTool, editFileTool, listDirTool, globTool, grepTool];
