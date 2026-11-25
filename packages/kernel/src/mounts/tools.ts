@@ -97,6 +97,7 @@ const pluginSave: ToolDefinition = {
   description: [
     'Saves a plugin you wrote as a new version in the plugin store, so later agents can find it with plugin_search. Saving does not load or run it.',
     'Search first; save only when nothing fits. `source` is one self-contained ES module that may import only node: built-ins (no import(), no require()) and default-exports the plugin.',
+    'A loop takes over from the turn after it is loaded, never the turn that loads it, so do not write a loop that must act in that turn.',
     'The user sees the full source when approving.',
   ].join(' '),
   input: {
