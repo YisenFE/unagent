@@ -28,12 +28,33 @@ export interface ShellResult {
   timedOut: boolean;
 }
 
+/** A command running in the background; output is kept up to a cap, newest kept. */
+export interface BackgroundProcess {
+  readonly id: string;
+  readonly command: string;
+  /** Output since the last read (stdout and stderr interleaved), and whether bytes were dropped. */
+  read(): { output: string; dropped: number };
+  /** null while running. */
+  exitCode(): number | null | undefined;
+  readonly running: boolean;
+  kill(): void;
+}
+
 export interface ShellCapability {
   /**
    * `sandbox: 'off'` runs with the user's full access; the kernel sets it only
    * when the approval mode is allow-all ("full access"). Default: sandboxed.
    */
   exec(command: string, options: { timeoutMs: number; signal: AbortSignal; sandbox?: 'on' | 'off' }): Promise<ShellResult>;
+  /**
+   * Starts a command and returns at once; optional. It keeps running across
+   * tool calls and turns until it exits, is killed, or the session closes.
+   */
+  spawn?(command: string, options: { sandbox?: 'on' | 'off' }): BackgroundProcess;
+  /** Processes started with spawn that have not been removed; for the shell tools of one session. */
+  background?(): BackgroundProcess[];
+  /** Kills every background process; the kernel calls it when the session closes. */
+  killAll?(): void;
 }
 
 /** Capability view handed to a tool; tools never touch the OS directly. */

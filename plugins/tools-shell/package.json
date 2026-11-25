@@ -11,6 +11,7 @@
   },
   "devDependencies": {
     "@unagent/kernel": "workspace:*",
-    "@unagent/testkit": "workspace:*"
+    "@unagent/testkit": "workspace:*",
+    "@unagent/plugin-workspace-local": "workspace:*"
   }
 }

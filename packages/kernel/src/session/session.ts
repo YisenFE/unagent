@@ -241,6 +241,8 @@ export class Session {
     this.interrupt();
     await this.loop;
     this.stateValue = 'closed';
+    // Background commands belong to the session; none outlive it.
+    this.init.workspace.shell.killAll?.();
     await this.log.close();
     await this.init.scope.dispose();
   }

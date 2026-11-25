@@ -1,4 +1,4 @@
-import type { CallId, ExecContext, Risk, SessionApprovalPolicy, SessionId, SpawnHandle, ToolCall, ToolDefinition, ToolResult, TurnId, Workspace } from '@unagent/contracts';
+import type { CallId, ExecContext, ShellCapability, Risk, SessionApprovalPolicy, SessionId, SpawnHandle, ToolCall, ToolDefinition, ToolResult, TurnId, Workspace } from '@unagent/contracts';
 import { runWaterfall } from '../host/hooks.ts';
 import type { Scope } from '../host/scope.ts';
 import type { EventLog } from '../log/event-log.ts';
@@ -164,7 +164,13 @@ export class ToolPipeline {
     const { scope, log, sessionId, cwd, workspace } = this.options;
     // Full access (allow-all) also lifts the OS sandbox, like Codex's full-access mode; every other mode keeps it.
     const fullAccess = (this.options.sessionPolicy()?.mode ?? scope.tryGet('approver')?.describe?.().mode) === 'allow-all';
-    const shell = { exec: (command: string, options: { timeoutMs: number; signal: AbortSignal }) => workspace.shell.exec(command, { ...options, sandbox: fullAccess ? 'off' as const : 'on' as const }) };
+    const sandbox = fullAccess ? 'off' as const : 'on' as const;
+    const base = workspace.shell;
+    const shell: ShellCapability = {
+      exec: (command, options) => base.exec(command, { ...options, sandbox }),
+      ...(base.spawn === undefined ? {} : { spawn: (command: string) => base.spawn!(command, { sandbox }) }),
+      ...(base.background === undefined ? {} : { background: () => base.background!() }),
+    };
     const ctx: ExecContext = { sessionId, turnId, callId: call.id, cwd, signal, fs: workspace.fs, shell };
     if (this.options.teamTools.has(tool.name)) ctx.spawn = this.options.spawnHandle(call.id, signal, call.args);
     if (this.options.mountTools.has(tool.name)) ctx.mounts = this.options.mounts.handle();
