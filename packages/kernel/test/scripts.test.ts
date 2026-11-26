@@ -191,4 +191,25 @@ describe.skipIf(!sandboxed)('run_script', () => {
     expect(resumed.workflowMode()).toBe(false);
     expect(resumed.info().workflow).toBe(false);
   });
+
+  it('gives a child started in workflow mode run_script even when its launcher listed only other tools', async () => {
+    const store = new MemorySessionStore();
+    const model = new FakeModel([callTool('subagent', { task: 'look', name: 'scout', tools: ['echo'] }, 'c1'), say('seen'), say('done')]);
+    const { kernel } = await boot(model, { agents: true, store });
+    const session = await run(kernel, true);
+    const childId = (await store.list()).find((id) => id !== session.id);
+    const created = store.events(childId as never).find((event) => event.type === 'session/created');
+    expect(created).toMatchObject({ tools: ['echo', 'run_script'] });
+    expect(model.requests[1]?.tools.map((tool) => tool.name)).toEqual(['echo', 'run_script']);
+    expect(model.requests[1]?.system).toContain('# Workflow mode');
+  });
+
+  it('does not add run_script to a child outside workflow mode', async () => {
+    const store = new MemorySessionStore();
+    const model = new FakeModel([callTool('subagent', { task: 'look', name: 'scout', tools: ['echo'] }, 'c1'), say('seen'), say('done')]);
+    const { kernel } = await boot(model, { agents: true, store });
+    const session = await run(kernel, false);
+    const childId = (await store.list()).find((id) => id !== session.id);
+    expect(store.events(childId as never).find((event) => event.type === 'session/created')).toMatchObject({ tools: ['echo'] });
+  });
 });

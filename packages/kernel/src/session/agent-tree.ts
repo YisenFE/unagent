@@ -46,7 +46,8 @@ export const planChild = async (
   const depth = parent.depth + 1;
   if (depth > MAX_AGENT_DEPTH) throw violation(`agents may nest at most ${MAX_AGENT_DEPTH} levels deep`);
   if (typeof spec.task !== 'string' || spec.task.trim() === '') throw violation('an agent needs a non-empty task');
-  const tools = childTools(spec.tools, available ?? parent.toolNames(), kind);
+  const pool = available ?? parent.toolNames();
+  const tools = withWorkflowTools(parent, childTools(spec.tools, pool, kind), pool);
   const name = childName(spec.name, taken);
   // Reserved before the first await, so agents started in parallel never pick the same name.
   reserve(name);
@@ -54,6 +55,14 @@ export const planChild = async (
   const cwd = await parent.resolvePath(spec.cwd ?? '.');
   return { task: spec.task, name, tools, cwd, depth, kind, composition };
 };
+
+/**
+ * In workflow mode a child must be able to orchestrate too, so run_script is
+ * added to the tools it was given when the launcher may hand it out. It only
+ * runs the child's own tools, so this never widens what the child can do.
+ */
+const withWorkflowTools = (parent: Session, tools: string[], available: readonly string[]): string[] =>
+  parent.workflowMode?.() === true && available.includes('run_script') && !tools.includes('run_script') ? [...tools, 'run_script'] : tools;
 
 const childName = (requested: string | undefined, taken: ReadonlySet<string>): string => {
   let name = requested;
