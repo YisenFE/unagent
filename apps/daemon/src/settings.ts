@@ -20,6 +20,8 @@ export interface Settings {
   maxSteps?: number;
   /** `[agent] max_script_calls`: calls one run_script may make; absent means no limit. */
   maxScriptCalls?: number;
+  /** `[agent] script_hint_after`: direct read-only calls in a turn before a result suggests run_script; 0 turns it off. */
+  scriptHintAfter?: number;
 }
 
 export interface ModelSettings {
@@ -221,6 +223,15 @@ const readAgentLimit = (file: string, raw: unknown, key: 'max_steps' | 'max_scri
   return value as number;
 };
 
+/** `[agent] script_hint_after`: a non-negative integer; 0 turns the run_script hint off. */
+const readHintAfter = (file: string, raw: unknown): number | undefined => {
+  if (raw === undefined) return undefined;
+  const value = readTable(file, raw, 'agent').script_hint_after;
+  if (value === undefined) return undefined;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) fail(file, 'agent.script_hint_after must be 0 or a positive integer');
+  return value as number;
+};
+
 export const parseSettings = (file: string, text: string): Settings => {
   const root = parseToml(file, text);
   rejectOldSubagents(file, root.subagents);
@@ -229,11 +240,13 @@ export const parseSettings = (file: string, text: string): Settings => {
   const agents = readAgentExtras(file, root, BUILTIN_PLUGINS);
   const maxSteps = readAgentLimit(file, root.agent, 'max_steps');
   const maxScriptCalls = readAgentLimit(file, root.agent, 'max_script_calls');
+  const scriptHintAfter = readHintAfter(file, root.agent);
   return {
     models, selectedModel, approval: readApproval(file, root.approval),
     ...(agents === undefined ? {} : { agents }),
     ...(maxSteps === undefined ? {} : { maxSteps }),
     ...(maxScriptCalls === undefined ? {} : { maxScriptCalls }),
+    ...(scriptHintAfter === undefined ? {} : { scriptHintAfter }),
   };
 };
 

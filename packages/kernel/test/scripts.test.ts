@@ -21,7 +21,7 @@ const writeTool: ToolDefinition = {
   },
 };
 
-const boot = async (model: FakeModel, options: { deny?: (request: ApprovalRequest) => boolean; maxScriptCalls?: number; store?: MemorySessionStore; agents?: boolean } = {}) => {
+const boot = async (model: FakeModel, options: { deny?: (request: ApprovalRequest) => boolean; maxScriptCalls?: number; store?: MemorySessionStore; agents?: boolean; hintEvery?: number } = {}) => {
   const asked: ApprovalRequest[] = [];
   const { plugins, store } = testProfile({ model, tools: [echoTool, writeTool], ...(options.store === undefined ? {} : { store: options.store }), approver: async (request) => {
     asked.push(request);
@@ -34,7 +34,7 @@ const boot = async (model: FakeModel, options: { deny?: (request: ApprovalReques
   }) });
   const extra = options.agents === true ? [workspace, { plugin: multiagentDefault }] : [];
   const base = options.agents === true ? plugins.filter((entry) => entry.plugin.name !== 'test-workspace') : plugins;
-  const kernel = await createKernel({ plugins: [...base, ...extra, runner], ...(options.maxScriptCalls === undefined ? {} : { session: { maxScriptCalls: options.maxScriptCalls } }) });
+  const kernel = await createKernel({ plugins: [...base, ...extra, runner], session: { ...(options.maxScriptCalls === undefined ? {} : { maxScriptCalls: options.maxScriptCalls }), scriptHintEvery: options.hintEvery ?? 0 } });
   kernels.push(kernel);
   return { kernel, asked, store: store as MemorySessionStore };
 };
@@ -60,7 +60,7 @@ describe.skipIf(!sandboxed)('run_script', () => {
     ]);
     const { kernel, asked } = await boot(model);
     const session = await run(kernel);
-    expect(resultOf(session.log.events, 's1')).toEqual({ status: 'ok', output: 'abc' });
+    expect(resultOf(session.log.events, 's1')).toEqual({ status: 'ok', output: { result: 'abc', note: expect.stringContaining('3 tool calls ran inside this script') } });
     const children = eventsOfType(session.log.events, 'tool/requested').filter((event) => event.parent === 's1');
     expect(children.map((event) => (event.args as { text: string }).text)).toEqual(['a', 'b', 'c']);
     // Child results are written in issue order, before the script's own result.
@@ -73,7 +73,7 @@ describe.skipIf(!sandboxed)('run_script', () => {
     expect(model.requests[0]?.system).toContain('write one run_script');
     // The model saw the script's result, not the three echo results.
     const history = model.requests[1]?.messages ?? [];
-    expect(history.filter((message) => message.role === 'tool')).toEqual([{ role: 'tool', callId: 's1', content: 'abc' }]);
+    expect(history.filter((message) => message.role === 'tool')).toEqual([{ role: 'tool', callId: 's1', content: expect.stringContaining('"result":"abc"') }]);
   });
 
   it('asks per call for tools that change things, and refuses undeclared tools and nesting', async () => {
@@ -89,7 +89,7 @@ describe.skipIf(!sandboxed)('run_script', () => {
     ]);
     const { kernel, asked } = await boot(model, { deny: (request) => (request.args as { text?: string }).text === 'two' });
     const session = await run(kernel);
-    const output = (resultOf(session.log.events, 's1') as { output: string[] }).output;
+    const output = (resultOf(session.log.events, 's1') as unknown as { output: { result: string[] } }).output.result;
     expect(output[0]).toBe('ok');
     expect(output[1]).toBe('error');
     expect(output[2]).toContain('not in the script\'s declared tools');
@@ -115,7 +115,7 @@ describe.skipIf(!sandboxed)('run_script', () => {
     ]);
     const { kernel } = await boot(model, { maxScriptCalls: 2 });
     const session = await run(kernel);
-    expect(resultOf(session.log.events, 's1')).toEqual({ status: 'ok', output: expect.stringContaining('limit of 2 calls') });
+    expect(resultOf(session.log.events, 's1')).toMatchObject({ status: 'ok', output: { result: expect.stringContaining('limit of 2 calls') } });
     expect(resultOf(session.log.events, 's2')).toMatchObject({ status: 'error', message: expect.stringContaining('boom') });
   });
 
@@ -147,8 +147,26 @@ describe.skipIf(!sandboxed)('run_script', () => {
     ]);
     const { kernel } = await boot(model, { agents: true });
     const session = await run(kernel);
-    const output = (resultOf(session.log.events, 's1') as { output: string }).output;
+    const output = (resultOf(session.log.events, 's1') as unknown as { output: { result: string } }).output.result;
     expect(output.split(' + ').sort()).toEqual(['3', '4']);
-    expect(model.requests.at(-1)?.messages.filter((message) => message.role === 'tool')).toEqual([{ role: 'tool', callId: 's1', content: output }]);
+    expect(model.requests.at(-1)?.messages.filter((message) => message.role === 'tool')).toEqual([{ role: 'tool', callId: 's1', content: expect.stringContaining(output) }]);
+  });
+
+  it('hints at run_script after every Nth direct read-only call of a turn, and stops once a script ran', async () => {
+    const calls = Array.from({ length: 5 }, (_, n) => callTool('echo', { text: String(n) }, `e${n}`));
+    const model = new FakeModel([...calls, say('done')]);
+    const { kernel } = await boot(model, { hintEvery: 2 });
+    const session = await run(kernel);
+    const hinted = eventsOfType(session.log.events, 'tool/result').filter((event) => JSON.stringify(event.result).includes('do the rest in one run_script')).map((event) => event.callId);
+    expect(hinted).toEqual(['e1', 'e3']);
+    // The hint is in the logged result, so the model reads exactly what a replay gives it.
+    expect(model.requests[2]?.messages.at(-1)).toMatchObject({ role: 'tool', callId: 'e1', content: expect.stringContaining('2 direct tool calls') });
+  });
+
+  it('does not hint when the setting is 0', async () => {
+    const model = new FakeModel([...Array.from({ length: 3 }, (_, n) => callTool('echo', { text: String(n) }, `e${n}`)), say('done')]);
+    const { kernel } = await boot(model, { hintEvery: 0 });
+    const session = await run(kernel);
+    expect(JSON.stringify(eventsOfType(session.log.events, 'tool/result'))).not.toContain('run_script');
   });
 });

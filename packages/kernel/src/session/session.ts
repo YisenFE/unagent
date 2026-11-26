@@ -17,6 +17,8 @@ export interface SessionConfig {
   maxContextTokens: number;
   /** Calls one run_script may make; null means no limit. */
   maxScriptCalls: number | null;
+  /** Direct read-only calls in a turn after which a result suggests run_script; 0 turns it off. */
+  scriptHintEvery: number;
 }
 
 export const DEFAULT_SESSION_CONFIG: SessionConfig = {
@@ -24,6 +26,7 @@ export const DEFAULT_SESSION_CONFIG: SessionConfig = {
   spillChars: 30_000,
   maxContextTokens: 200_000,
   maxScriptCalls: null,
+  scriptHintEvery: 8,
 };
 
 export type SessionState = 'idle' | 'running' | 'closed';
@@ -282,6 +285,7 @@ export class Session {
         signal: this.turnAbort.signal, onDelta: (turnId, text) => this.publish({ kind: 'delta', turnId, text }),
         onReasoning: (turnId, text) => this.publish({ kind: 'reasoning', turnId, text }),
         sessionPolicy: () => this.approvalPolicyValue,
+        scriptHintEvery: this.init.config.scriptHintEvery,
       }, inputIds);
       this.turnAbort = undefined;
     }

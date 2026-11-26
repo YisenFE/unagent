@@ -92,6 +92,17 @@ export const SCRIPT_NOTE = [
   'for example reading or grepping many files and keeping only a summary, the same check across many paths, or several agents started with Promise.all.',
   'Only the value the script returns is added to your context, so this saves context and model requests.',
   'For a single call, or when you must read each result before deciding the next step, call the tool directly.',
+  '',
+  'Example: line counts of every .ts file under src, without reading any file into your context.',
+  '',
+  '```js',
+  'export default async ({ call }) => {',
+  "  const files = (await call('glob', { pattern: 'src/**/*.ts' })).output;",
+  "  const sizes = await Promise.all(files.map(async (path) => [path, (await call('read_file', { path })).output.split('\\n').length]));",
+  '  return Object.fromEntries(sizes);',
+  '};',
+  '```',
+  "run_script input: { purpose: 'line counts under src', tools: ['glob', 'read_file'], source: <the module above> }",
 ].join('\n');
 
 const withNote = (system: string, serverTools: readonly string[], toolNames: readonly string[]): string => {

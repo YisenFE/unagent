@@ -14,6 +14,8 @@ import type { EventLog } from '../log/event-log.ts';
 import type { ToolPipeline } from '../tools/pipeline.ts';
 import { requireContext } from './context.ts';
 import { runModelStep, type ModelCallEnv } from './model-call.ts';
+import { HintCounter, withScriptHint } from '../scripts/hints.ts';
+import { RUN_SCRIPT } from '../scripts/tool.ts';
 import { findOpenCalls } from './open-calls.ts';
 
 export interface TurnControllerEnv {
@@ -28,6 +30,8 @@ export interface TurnControllerEnv {
   onDelta: (turnId: TurnId, text: string) => void;
   onReasoning: (turnId: TurnId, text: string) => void;
   sessionPolicy?: () => SessionApprovalPolicy | null;
+  /** Direct read-only calls after which a result suggests run_script; 0 turns it off. Absent: no hints. */
+  scriptHintEvery?: number;
 }
 
 /** How the turn ended, used in the result of calls the kernel closes. */
@@ -64,9 +68,12 @@ export class TurnController {
   private readonly results = new Map<CallId, ToolResult>();
   private readonly waiters = new Map<CallId, Waiter>();
   private writing: Promise<void> = Promise.resolve();
+  private readonly hints: HintCounter;
 
   constructor(env: TurnControllerEnv) {
     this.env = env;
+    // Only a session that offers run_script gets hints about it.
+    this.hints = new HintCounter(env.scope.get('tools').get(RUN_SCRIPT) === undefined ? 0 : (env.scriptHintEvery ?? 0));
     this.signal = AbortSignal.any([env.signal, this.end.signal]);
     this.handle = Object.freeze({
       turnId: env.turnId,
@@ -135,8 +142,10 @@ export class TurnController {
     if (skipped !== undefined) throw violation(`run tool calls in the order the model issued them; ${skipped.id} comes before ${callId}`);
     this.invoked.add(callId);
     const done = new Promise<ToolResult>((resolve, reject) => this.waiters.set(callId, { resolve, reject }));
+    const tool = this.env.scope.get('tools').get(call.name);
+    const hint = this.hints.next(call.name, tool?.annotations.readOnly === true);
     void this.env.pipeline.decide(call, this.env.turnId, this.signal).then(
-      (result) => this.settle(callId, result),
+      (result) => this.settle(callId, hint === null ? result : withScriptHint(result, hint)),
       (cause: unknown) => this.settle(callId, { status: 'error', code: 'failed', message: cause instanceof Error ? cause.message : String(cause) }),
     );
     return done;

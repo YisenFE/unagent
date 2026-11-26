@@ -54,6 +54,8 @@ describe('settings.toml', () => {
     expect(() => parse(`${MODEL}\n[agent]\nmax_steps = 0\n`)).toThrow(/agent.max_steps must be a positive integer/);
     expect(() => parse(`${MODEL}\n[agent]\nmax_script_calls = -1\n`)).toThrow(/agent.max_script_calls must be a positive integer/);
     expect(parse(`${MODEL}\n[agent]\nmax_script_calls = 40\n`).maxScriptCalls).toBe(40);
+    expect(parse(`${MODEL}\n[agent]\nscript_hint_after = 0\n`).scriptHintAfter).toBe(0);
+    expect(() => parse(`${MODEL}\n[agent]\nscript_hint_after = -1\n`)).toThrow(/agent.script_hint_after must be 0 or a positive integer/);
     expect(() => parse(`${MODEL}[approval]\nmode = "everything"\n`)).toThrow(/approval.mode must be one of ask, read-only, allow-all/);
     expect(() => parse(`${MODEL}[approval]\ndeny_tools = "shell"\n`)).toThrow(/approval.deny_tools must be a list of tool names/);
     expect(() => parse('model = "flat"\n')).toThrow(/\[model\] must be a table/);

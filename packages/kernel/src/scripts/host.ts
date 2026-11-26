@@ -2,6 +2,7 @@ import type { CallId, JsonValue, PluginRunner, ToolCall, ToolResult } from '@una
 import type { EventLog } from '../log/event-log.ts';
 import { newCallId } from '../ids.ts';
 import type { ScriptGrant, ScriptHost, ToolPipeline } from '../tools/pipeline.ts';
+import { withScriptSavings } from './hints.ts';
 import type { ScriptInput } from './tool.ts';
 
 export interface ScriptHostOptions {
@@ -40,7 +41,7 @@ export const createScriptHost = (options: ScriptHostOptions): ScriptHost => ({
     if (runScript === undefined) return failed('this plugin runner cannot run scripts');
     const outcome = await runScript({ source: input.source, label: `run_script ${call.id}`, onCall, signal });
     await ledger.closeOpen(signal.aborted ? 'the turn was interrupted' : 'the script ended before this call finished');
-    if (outcome.status === 'ok') return { status: 'ok', output: outcome.value };
+    if (outcome.status === 'ok') return withScriptSavings({ status: 'ok', output: outcome.value }, issued);
     return signal.aborted
       ? { status: 'error', code: 'interrupted', message: `the script was interrupted and may have partially run (${issued} calls made)` }
       : failed(`the script failed after ${issued} calls: ${outcome.message}`);

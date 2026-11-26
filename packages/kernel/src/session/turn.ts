@@ -19,6 +19,7 @@ export interface TurnEnv {
   onDelta: (turnId: TurnId, text: string) => void;
   onReasoning: (turnId: TurnId, text: string) => void;
   sessionPolicy?: () => SessionApprovalPolicy | null;
+  scriptHintEvery?: number;
 }
 
 const INTERRUPTED: TurnOutcome = { status: 'interrupted', reason: 'user' };

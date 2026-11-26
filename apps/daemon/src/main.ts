@@ -29,7 +29,7 @@ const dataDir = resolve(values['data-dir'] ?? home);
 const socketPath = resolve(values.socket ?? defaultSocketPath(dataDir));
 
 /** Kernel session settings; only settings.toml can change them (profile files configure plugins only). */
-let sessionConfig: { maxContextTokens?: number; maxScriptCalls?: number } = {};
+let sessionConfig: { maxContextTokens?: number; maxScriptCalls?: number; scriptHintEvery?: number } = {};
 /** Subagent catalog from settings.toml; profile files do not define one. */
 let subagents: AgentCatalog | undefined;
 /** Settings file this daemon runs with, reported to clients so they can spot later edits. */
@@ -48,6 +48,7 @@ const buildPlugins = async () => {
   sessionConfig = {
     maxContextTokens: selectedModel(settings).contextWindow,
     ...(settings.maxScriptCalls === undefined ? {} : { maxScriptCalls: settings.maxScriptCalls }),
+    ...(settings.scriptHintAfter === undefined ? {} : { scriptHintEvery: settings.scriptHintAfter }),
   };
   subagents = agentCatalog(settings, BUILTIN_PLUGINS);
   return defaultProfile(dataDir, settings);
