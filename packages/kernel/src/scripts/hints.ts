@@ -8,8 +8,8 @@ import { RUN_SCRIPT } from './tool.ts';
 
 /** Appended to the result of the Nth direct read-only call of a turn (and every Nth after). */
 export const scriptHint = (count: number): string =>
-  `[note: ${count} direct tool calls in this turn so far. If more calls of this kind follow and you do not need to read each result, `
-  + `do the rest in one run_script and return only what you need; it keeps those results out of your context.]`;
+  `[note: ${count} direct tool calls in this turn so far. Before the next call, check whether the remaining steps can be combined into one run_script; `
+  + `if they can, do the rest in one run_script and return only what you need; it keeps those results out of your context.]`;
 
 /** Adds the hint to a result the model will read; a non-string output keeps its shape under `output`. */
 export const withScriptHint = (result: ToolResult, count: number): ToolResult => {

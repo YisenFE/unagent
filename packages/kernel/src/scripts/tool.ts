@@ -20,8 +20,8 @@ const sha256 = (text: string): string => createHash('sha256').update(text, 'utf8
 export const runScriptTool: ToolDefinition = {
   name: RUN_SCRIPT,
   description: [
-    'Run a short JavaScript program that calls tools, when a task needs many calls whose intermediate results you do not need to read:',
-    'searching many files, reading and filtering, fanning work out to agents. Only the value it returns comes back to you; the calls it makes are not added to your context.',
+    'Run a short JavaScript program that makes several tool calls as one step. Prefer it whenever the steps you are about to take can be combined:',
+    'chained steps (find, read, extract), branches on results, independent calls in parallel, agents. Only the value it returns comes back to you; the calls it makes are not added to your context.',
     '`source` is one ES module: export default async ({ call, signal }) => { ... return result; }.',
     'call(name, args) runs a tool from `tools` and resolves with its result ({ status: "ok", output } or { status: "error", code, message }); it does not throw.',
     'Calls run in parallel with Promise.all. Agents are tools too (subagent, agent_send). A script cannot call the model of this turn; start a subagent for a model answer.',

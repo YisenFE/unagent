@@ -70,7 +70,7 @@ describe.skipIf(!sandboxed)('run_script', () => {
     expect(asked.map((request) => `${request.toolName} ${request.risk}`)).toEqual(['run_script high']);
     expect(asked[0]?.args).toMatchObject({ source: expect.stringContaining("call('echo'") });
     // The system prompt names run_script and when to use it.
-    expect(model.requests[0]?.system).toContain('write one run_script');
+    expect(model.requests[0]?.system).toContain('Before you call a tool, check whether the steps you are about to take can be combined into one run_script');
     // The model saw the script's result, not the three echo results.
     const history = model.requests[1]?.messages ?? [];
     expect(history.filter((message) => message.role === 'tool')).toEqual([{ role: 'tool', callId: 's1', content: expect.stringContaining('"result":"abc"') }]);
