@@ -51,6 +51,6 @@ describe('token usage', () => {
     const { plugins } = testProfile({ model: new FakeModel(), approver: null });
     kernel = await createKernel({ plugins, session: { maxContextTokens: 64_000 } });
     const session = await kernel.sessions.create({ cwd: '/w' });
-    expect(session.info()).toEqual({ model: 'fake', reasoning: null, approval: null, sessionApproval: null, contextLimit: 64_000 });
+    expect(session.info()).toEqual({ model: 'fake', reasoning: null, approval: null, sessionApproval: null, workflow: false, contextLimit: 64_000 });
   });
 });

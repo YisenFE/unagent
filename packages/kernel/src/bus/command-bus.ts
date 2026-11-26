@@ -97,6 +97,14 @@ export class CommandBus {
         this.require(principal, 'session.approve');
         await session.setApprovalPolicy(policy, principal.id);
       },
+      workflowMode: () => {
+        live();
+        return session.workflowMode();
+      },
+      setWorkflowMode: async (on) => {
+        live();
+        await session.setWorkflowMode(on, principal.id);
+      },
       appendEvent: async (name, payload) => {
         live();
         await appendPluginEvent(session.log, session.scope, this.events, owner, name, payload);

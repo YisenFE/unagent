@@ -41,6 +41,11 @@ export interface SessionEventMap {
   'tool/requested': { turnId: TurnId; callId: CallId; name: string; args: JsonValue; parent?: CallId };
   'approval/requested': { requestId: RequestId; callId: CallId; name: string; args: JsonValue; risk: Risk; expiresAt: number };
   'approval/resolved': { requestId: RequestId; callId: CallId; decision: ApprovalDecision; scope: ApprovalScope; by: string };
+  /**
+   * Workflow mode turned on or off (/workflow). While on, the model is told to orchestrate agents and
+   * tools with run_script; an agent started meanwhile starts with it on (`by: "kernel:launcher"`).
+   */
+  'session/workflow-mode': { on: boolean; by: string };
   /** The session's approval override changed; `null` resets it and clears tools allowed for the session. */
   'approval/policy-changed': { policy: SessionApprovalPolicy | null; by: string };
   'tool/started': { callId: CallId };
@@ -89,6 +94,7 @@ export const DURABLE_EVENTS: ReadonlySet<SessionEventType> = new Set<SessionEven
   'tool/started',
   'approval/resolved',
   'approval/policy-changed',
+  'session/workflow-mode',
   'turn/completed',
   'log/repaired',
   'plugin/event',

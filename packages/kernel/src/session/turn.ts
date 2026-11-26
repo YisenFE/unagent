@@ -19,6 +19,8 @@ export interface TurnEnv {
   onDelta: (turnId: TurnId, text: string) => void;
   onReasoning: (turnId: TurnId, text: string) => void;
   sessionPolicy?: () => SessionApprovalPolicy | null;
+  /** Workflow mode: run_script guidance in the prompt and in-turn hints. Absent: off. */
+  workflowMode?: () => boolean;
   scriptHintEvery?: number;
 }
 

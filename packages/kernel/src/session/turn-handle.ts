@@ -30,6 +30,8 @@ export interface TurnControllerEnv {
   onDelta: (turnId: TurnId, text: string) => void;
   onReasoning: (turnId: TurnId, text: string) => void;
   sessionPolicy?: () => SessionApprovalPolicy | null;
+  /** Workflow mode: run_script guidance in the prompt and in-turn hints. Absent: off. */
+  workflowMode?: () => boolean;
   /** Direct read-only calls after which a result suggests run_script; 0 turns it off. Absent: no hints. */
   scriptHintEvery?: number;
 }
@@ -73,7 +75,9 @@ export class TurnController {
   constructor(env: TurnControllerEnv) {
     this.env = env;
     // Only a session that offers run_script gets hints about it.
-    this.hints = new HintCounter(env.scope.get('tools').get(RUN_SCRIPT) === undefined ? 0 : (env.scriptHintEvery ?? 0));
+    // Hints only in workflow mode, and only in a session that offers run_script.
+    const hinting = env.workflowMode?.() === true && env.scope.get('tools').get(RUN_SCRIPT) !== undefined;
+    this.hints = new HintCounter(hinting ? (env.scriptHintEvery ?? 0) : 0);
     this.signal = AbortSignal.any([env.signal, this.end.signal]);
     this.handle = Object.freeze({
       turnId: env.turnId,
@@ -174,10 +178,11 @@ export class TurnController {
   }
 
   private modelEnv(): ModelCallEnv {
-    const { scope, cwd, maxContextTokens, turnId, log, onDelta, onReasoning, sessionPolicy } = this.env;
+    const { scope, cwd, maxContextTokens, turnId, log, onDelta, onReasoning, sessionPolicy, workflowMode } = this.env;
     return {
       scope, cwd, maxContextTokens, turnId, onDelta, onReasoning, events: () => log.events, append: (draft) => this.append(draft),
       ...(sessionPolicy === undefined ? {} : { sessionPolicy }),
+      ...(workflowMode === undefined ? {} : { workflowMode }),
     };
   }
 

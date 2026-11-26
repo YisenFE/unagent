@@ -39,8 +39,9 @@ const boot = async (model: FakeModel, options: { deny?: (request: ApprovalReques
   return { kernel, asked, store: store as MemorySessionStore };
 };
 
-const run = async (kernel: Kernel) => {
+const run = async (kernel: Kernel, workflow = false) => {
   const session = await kernel.sessions.create({ cwd: '/w' });
+  if (workflow) await session.setWorkflowMode(true, 'test');
   await session.submit('go', 'test');
   await session.whenIdle();
   return session;
@@ -69,8 +70,8 @@ describe.skipIf(!sandboxed)('run_script', () => {
     // The script asked once (high risk, with its source); the read-only echo calls did not ask.
     expect(asked.map((request) => `${request.toolName} ${request.risk}`)).toEqual(['run_script high']);
     expect(asked[0]?.args).toMatchObject({ source: expect.stringContaining("call('echo'") });
-    // The system prompt names run_script and when to use it.
-    expect(model.requests[0]?.system).toContain('Before you call a tool, check whether the steps you are about to take can be combined into one run_script');
+    // Outside workflow mode the model only has the tool; the prompt does not push it.
+    expect(model.requests[0]?.system ?? '').not.toContain('Workflow mode');
     // The model saw the script's result, not the three echo results.
     const history = model.requests[1]?.messages ?? [];
     expect(history.filter((message) => message.role === 'tool')).toEqual([{ role: 'tool', callId: 's1', content: expect.stringContaining('"result":"abc"') }]);
@@ -156,17 +157,38 @@ describe.skipIf(!sandboxed)('run_script', () => {
     const calls = Array.from({ length: 5 }, (_, n) => callTool('echo', { text: String(n) }, `e${n}`));
     const model = new FakeModel([...calls, say('done')]);
     const { kernel } = await boot(model, { hintEvery: 2 });
-    const session = await run(kernel);
+    const session = await run(kernel, true);
     const hinted = eventsOfType(session.log.events, 'tool/result').filter((event) => JSON.stringify(event.result).includes('do the rest in one run_script')).map((event) => event.callId);
     expect(hinted).toEqual(['e1', 'e3']);
     // The hint is in the logged result, so the model reads exactly what a replay gives it.
     expect(model.requests[2]?.messages.at(-1)).toMatchObject({ role: 'tool', callId: 'e1', content: expect.stringContaining('2 direct tool calls') });
   });
 
-  it('does not hint when the setting is 0', async () => {
-    const model = new FakeModel([...Array.from({ length: 3 }, (_, n) => callTool('echo', { text: String(n) }, `e${n}`)), say('done')]);
-    const { kernel } = await boot(model, { hintEvery: 0 });
-    const session = await run(kernel);
-    expect(JSON.stringify(eventsOfType(session.log.events, 'tool/result'))).not.toContain('run_script');
+  it('does not hint when the setting is 0 or workflow mode is off', async () => {
+    const calls = () => [...Array.from({ length: 3 }, (_, n) => callTool('echo', { text: String(n) }, `e${n}`)), say('done')];
+    const zero = await run((await boot(new FakeModel(calls()), { hintEvery: 0 })).kernel, true);
+    expect(JSON.stringify(eventsOfType(zero.log.events, 'tool/result'))).not.toContain('run_script');
+    const off = await run((await boot(new FakeModel(calls()), { hintEvery: 1 })).kernel, false);
+    expect(JSON.stringify(eventsOfType(off.log.events, 'tool/result'))).not.toContain('run_script');
+  });
+
+  it('workflow mode adds the orchestration note, is logged, survives resume and passes to agents', async () => {
+    const store = new MemorySessionStore();
+    const model = new FakeModel([callTool('subagent', { task: 'look', name: 'scout', tools: ['run_script', 'echo'] }, 'c1'), say('seen'), say('done')]);
+    const { kernel } = await boot(model, { agents: true, store });
+    const session = await run(kernel, true);
+    expect(model.requests[0]?.system).toContain('# Workflow mode');
+    expect(eventsOfType(session.log.events, 'session/workflow-mode')).toMatchObject([{ on: true, by: 'test' }]);
+    const childId = (await store.list()).find((id) => id !== session.id);
+    expect(eventsOfType(store.events(childId as never), 'session/workflow-mode')).toMatchObject([{ on: true, by: 'kernel:launcher' }]);
+    // The child's own request carries the note too.
+    expect(model.requests[1]?.system).toContain('# Workflow mode');
+    await session.setWorkflowMode(false, 'test');
+    await kernel.dispose();
+    kernels.splice(kernels.indexOf(kernel), 1);
+    const again = await boot(new FakeModel([]), { agents: true, store });
+    const { session: resumed } = await again.kernel.sessions.resume(session.id);
+    expect(resumed.workflowMode()).toBe(false);
+    expect(resumed.info().workflow).toBe(false);
   });
 });

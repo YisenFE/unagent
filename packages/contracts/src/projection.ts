@@ -60,6 +60,8 @@ export interface SessionInfo {
   approval: { mode: string; allowTools: string[]; denyTools: string[] } | null;
   /** The user's override for this session; optional so older daemons still parse. */
   sessionApproval?: SessionApprovalPolicy | null;
+  /** Workflow mode (/workflow); optional so older daemons still parse. */
+  workflow?: boolean;
   contextLimit: number;
 }
 

@@ -8,6 +8,7 @@ import { MountTable, type MountRef } from '../mounts/table.ts';
 import { ToolPipeline, type ScriptHost } from '../tools/pipeline.ts';
 import { createScriptHost } from '../scripts/host.ts';
 import { latestPolicy, normalizePolicy } from '../tools/session-policy.ts';
+import { latestWorkflowMode } from '../scripts/workflow.ts';
 import { runTurn } from './turn.ts';
 
 export interface SessionConfig {
@@ -88,6 +89,7 @@ export class Session {
   private loop: Promise<void> = Promise.resolve();
   private failure: unknown = undefined;
   private approvalPolicyValue: SessionApprovalPolicy | null;
+  private workflowValue: boolean;
 
   constructor(init: SessionInit) {
     this.init = init;
@@ -97,6 +99,7 @@ export class Session {
     this.depth = init.depth ?? 0;
     this.allowedTools = init.tools ?? null;
     this.approvalPolicyValue = latestPolicy(init.log.events);
+    this.workflowValue = latestWorkflowMode(init.log.events);
     const store = init.scope.tryGet('pluginStore');
     this.mounts = new MountTable(init.scope, init.mountable ?? EMPTY_MOUNTS, init.log,
       store === undefined ? undefined : { store, createdBy: { sessionId: init.id, agent: init.name ?? 'main' } });
@@ -142,6 +145,7 @@ export class Session {
       reasoning: model?.reasoning ?? null,
       approval: policy,
       sessionApproval: this.approvalPolicyValue,
+      workflow: this.workflowValue,
       contextLimit: this.init.config.maxContextTokens,
     };
   }
@@ -200,6 +204,19 @@ export class Session {
     if (policy === null) return;
     await this.log.append({ type: 'approval/policy-changed', policy, by: 'kernel:parent' });
     this.approvalPolicyValue = policy;
+  }
+
+  /** Whether workflow mode is on; it shapes what the model is told about run_script from the next model request. */
+  workflowMode(): boolean {
+    return this.workflowValue;
+  }
+
+  /** Logs and applies workflow mode; it survives resume. */
+  async setWorkflowMode(on: boolean, by: string): Promise<void> {
+    this.assertOpen();
+    if (on === this.workflowValue) return;
+    await this.log.append({ type: 'session/workflow-mode', on, by });
+    this.workflowValue = on;
   }
 
   /** The user's approval override for this session, or null when the profile policy applies unchanged. */
@@ -285,6 +302,7 @@ export class Session {
         signal: this.turnAbort.signal, onDelta: (turnId, text) => this.publish({ kind: 'delta', turnId, text }),
         onReasoning: (turnId, text) => this.publish({ kind: 'reasoning', turnId, text }),
         sessionPolicy: () => this.approvalPolicyValue,
+        workflowMode: () => this.workflowValue,
         scriptHintEvery: this.init.config.scriptHintEvery,
       }, inputIds);
       this.turnAbort = undefined;

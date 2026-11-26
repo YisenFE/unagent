@@ -1,7 +1,9 @@
 import { definePlugin, type CommandDefinition } from '@unagent/contracts';
 import { approvalCommand } from './approval.ts';
+import { workflowCommand } from './workflow.ts';
 
 export { approvalCommand } from './approval.ts';
+export { workflowCommand } from './workflow.ts';
 
 /** Closes the client that ran it. The daemon and the session keep running and can be resumed. */
 export const exitCommand: CommandDefinition = {
@@ -11,7 +13,7 @@ export const exitCommand: CommandDefinition = {
   run: async () => ({ actions: [{ type: 'exit' }] }),
 };
 
-export const CORE_COMMANDS: readonly CommandDefinition[] = [exitCommand, approvalCommand];
+export const CORE_COMMANDS: readonly CommandDefinition[] = [exitCommand, approvalCommand, workflowCommand];
 
 /** Built-in slash commands. Other plugins add theirs the same way, through the `commands` service. */
 export const commandsCore = definePlugin<undefined>({

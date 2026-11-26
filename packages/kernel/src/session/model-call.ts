@@ -15,6 +15,7 @@ import { requireContract } from '../host/contracts.ts';
 import type { Scope } from '../host/scope.ts';
 import { newCallId } from '../ids.ts';
 import { requireContext } from './context.ts';
+import { WORKFLOW_NOTE } from '../scripts/workflow.ts';
 
 export interface ModelCallEnv {
   scope: Scope;
@@ -27,6 +28,8 @@ export interface ModelCallEnv {
   onReasoning: (turnId: TurnId, text: string) => void;
   /** The session's approval override; provider-run tools it denies are not offered. */
   sessionPolicy?: () => SessionApprovalPolicy | null;
+  /** Workflow mode: adds the run_script guidance to the system prompt. */
+  workflowMode?: () => boolean;
 }
 
 export type StepOutcome =
@@ -80,35 +83,11 @@ export const SERVER_SEARCH_NOTE = [
   'Do not end a reply by saying you will search; search in the same reply.',
 ].join('\n');
 
-/**
- * The tool description alone rarely makes a model reach for run_script, so
- * it is named in the system prompt too, with when it pays off. Added only
- * while run_script is in the request.
- */
-export const SCRIPT_NOTE = [
-  '# Scripts',
-  '',
-  'Before you call a tool, check whether the steps you are about to take can be combined into one run_script. If they can, prefer run_script.',
-  'This is not only for bulk work: a script can chain steps (find the file, read it, extract what you need), branch on results with ordinary code, run independent steps in parallel with Promise.all, and start agents.',
-  'Only the value the script returns is added to your context, so you spend fewer model requests and less context than calling the tools one at a time.',
-  'Call a tool directly only when it is the one step you need, or when you have to see a result yourself before you can decide what to do next.',
-  '',
-  'Example: line counts of every .ts file under src, without reading any file into your context.',
-  '',
-  '```js',
-  'export default async ({ call }) => {',
-  "  const files = (await call('glob', { pattern: 'src/**/*.ts' })).output;",
-  "  const sizes = await Promise.all(files.map(async (path) => [path, (await call('read_file', { path })).output.split('\\n').length]));",
-  '  return Object.fromEntries(sizes);',
-  '};',
-  '```',
-  "run_script input: { purpose: 'line counts under src', tools: ['glob', 'read_file'], source: <the module above> }",
-].join('\n');
-
-const withNote = (system: string, serverTools: readonly string[], toolNames: readonly string[]): string => {
+/** run_script guidance is added only in workflow mode (/workflow); by default the model just has the tool. */
+const withNote = (system: string, serverTools: readonly string[], toolNames: readonly string[], workflow: boolean): string => {
   const notes = [
     ...(serverTools.includes('web_search') ? [SERVER_SEARCH_NOTE] : []),
-    ...(toolNames.includes('run_script') ? [SCRIPT_NOTE] : []),
+    ...(workflow && toolNames.includes('run_script') ? [WORKFLOW_NOTE] : []),
   ];
   return [system, ...notes].filter((part) => part !== '').join('\n\n');
 };
@@ -120,7 +99,7 @@ const buildRequest = async (env: ModelCallEnv): Promise<ModelRequest> => {
   const tools = env.scope.get('tools').list().map(({ name, description, input }) => ({ name, description, input }));
   const serverTools = allowedServerTools(env, tools.map((tool) => tool.name));
   return {
-    system: withNote(prompt === undefined ? '' : await prompt.build(env.cwd), serverTools, tools.map((tool) => tool.name)),
+    system: withNote(prompt === undefined ? '' : await prompt.build(env.cwd), serverTools, tools.map((tool) => tool.name), env.workflowMode?.() === true),
     messages: requireContext(env.scope).project(env.events()),
     tools,
     ...(serverTools.length === 0 ? {} : { serverTools }),

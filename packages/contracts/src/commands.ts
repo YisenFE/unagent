@@ -23,6 +23,10 @@ export interface SessionHandle {
   approvalPolicy(): SessionApprovalPolicy | null;
   /** Sets or (with null) resets the override. Needs the session.approve grant. */
   setApprovalPolicy(policy: SessionApprovalPolicy | null): Promise<void>;
+  /** Whether workflow mode is on for this session. */
+  workflowMode(): boolean;
+  /** Turns workflow mode on or off; logged, replayed on resume, copied to agents started afterwards. */
+  setWorkflowMode(on: boolean): Promise<void>;
   /** Appends an event the command's plugin declared in its `events`. */
   appendEvent(name: string, payload: JsonValue): Promise<void>;
 }
