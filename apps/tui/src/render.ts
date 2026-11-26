@@ -1,5 +1,6 @@
 import type { EventOf, JsonValue, SessionEvent, SessionSnapshot, AgentRef, ToolResult, TurnOutcome } from '@unagent/contracts';
 import type { Style } from './style.ts';
+import { NO_WRAP } from './layout.ts';
 import { sanitize, truncate } from './text.ts';
 
 const MAX_PREVIEW = 160;
@@ -66,26 +67,30 @@ export const renderToolCall = (name: string, args: JsonValue | string, style: St
 const SCRIPT_INDENT = '    ';
 
 /**
- * Calls made by a script, per session. tool/result carries no parent, so a
- * result is matched to its tool/requested. Old sessions are dropped first.
+ * Calls made by a script, per session, with their tool names. tool/result
+ * carries no parent or name, so a result is matched to its tool/requested.
+ * Old sessions are dropped first.
  */
-const scriptCalls = new Map<string, Set<string>>();
+const scriptCalls = new Map<string, Map<string, string>>();
 const MAX_TRACKED_SESSIONS = 64;
 
-const markScriptCall = (sessionId: string, callId: string): void => {
+const markScriptCall = (sessionId: string, callId: string, name: string): void => {
   let calls = scriptCalls.get(sessionId);
   if (calls === undefined) {
     if (scriptCalls.size >= MAX_TRACKED_SESSIONS) scriptCalls.delete(scriptCalls.keys().next().value as string);
-    calls = new Set();
+    calls = new Map();
     scriptCalls.set(sessionId, calls);
   }
-  calls.add(callId);
+  calls.set(callId, name);
 };
 
-const isScriptCall = (sessionId: string, callId: string): boolean => scriptCalls.get(sessionId)?.has(callId) === true;
+const scriptCallName = (sessionId: string, callId: string): string | undefined => scriptCalls.get(sessionId)?.get(callId);
 
-/** A script's call line: indented, with a gutter mark so the block stands out. */
-const nested = (line: string, style: Style): string => line.split('\n').map((part) => `${SCRIPT_INDENT}${style.dim('│')} ${part}`).join('\n');
+/** Tool lines are cut at the terminal width, never wrapped. */
+const oneLine = (line: string): string => line.split('\n').map((part) => `${NO_WRAP}${part}`).join('\n');
+
+/** A script's call line: indented, with a gutter mark so the block stands out, cut at the width. */
+const nested = (line: string, style: Style): string => line.split('\n').map((part) => `${NO_WRAP}${SCRIPT_INDENT}${style.dim('│')} ${part}`).join('\n');
 
 /**
  * Text (or null) for one event. `streamed` tells whether the assistant text
@@ -100,11 +105,15 @@ export const renderEvent = (event: SessionEvent, streamed: boolean, style: Style
     case 'model/attempt':
       return style.red(`✗ model error: ${sanitize(event.error)}`);
     case 'tool/requested':
-      if (event.parent === undefined) return renderToolCall(event.name, event.args, style);
-      markScriptCall(event.sessionId, event.callId);
+      if (event.parent === undefined) return oneLine(renderToolCall(event.name, event.args, style));
+      markScriptCall(event.sessionId, event.callId, event.name);
       return nested(renderToolCall(event.name, event.args, style), style);
-    case 'tool/result':
-      return isScriptCall(event.sessionId, event.callId) ? nested(renderResult(event.result, style), style) : renderResult(event.result, style);
+    case 'tool/result': {
+      const name = scriptCallName(event.sessionId, event.callId);
+      if (name === undefined) return oneLine(renderResult(event.result, style));
+      // Parallel calls finish out of order, so a script's result line says which tool it belongs to.
+      return nested(renderResult(event.result, style).replace(style.dim('⎿'), `${style.dim('⎿')} ${style.dim(sanitize(name))}`), style);
+    }
     case 'approval/resolved':
       return `${branch(style)} ${style.dim(`${DECISION_LABEL[event.decision]}${event.scope === 'session' ? ' for this session' : ''} by ${sanitize(event.by)}`)}`;
     case 'turn/completed':

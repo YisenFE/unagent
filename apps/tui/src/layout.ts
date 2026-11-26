@@ -1,4 +1,11 @@
-import { displayWidth, graphemeWidth, graphemes, splitAtWidth, stripAnsi } from './text.ts';
+import { displayWidth, graphemeWidth, graphemes, splitAtWidth, stripAnsi, truncate } from './text.ts';
+
+/**
+ * A line that starts with this is cut at the width instead of wrapped (tool
+ * calls and results). sanitize() strips it from untrusted text, so only the
+ * renderer can set it.
+ */
+export const NO_WRAP = '\u001f';
 
 export interface Layout {
   rows: string[];
@@ -10,6 +17,10 @@ export interface Layout {
 export const wrap = (text: string, width: number): string[] => {
   const rows: string[] = [];
   for (const line of text.split('\n')) {
+    if (line.startsWith(NO_WRAP)) {
+      rows.push(truncate(line.slice(NO_WRAP.length), width));
+      continue;
+    }
     let rest = line;
     for (;;) {
       const [head, tail] = splitAtWidth(rest, width);

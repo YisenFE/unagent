@@ -1,5 +1,5 @@
 import type { Writable } from 'node:stream';
-import { wrap, type Layout } from './layout.ts';
+import { NO_WRAP, wrap, type Layout } from './layout.ts';
 
 const CSI = '\u001b[';
 const HIDE_CURSOR = `${CSI}?25l`;
@@ -45,7 +45,8 @@ export class Screen {
   print(text: string): void {
     if (this.closed) return;
     if (!this.interactive) {
-      this.out.write(`${this.atLineStart ? '' : '\n'}${text}\n`);
+      // No width to cut to; the no-wrap markers are just removed.
+      this.out.write(`${this.atLineStart ? '' : '\n'}${text.split(NO_WRAP).join('')}\n`);
       this.atLineStart = true;
       return;
     }
