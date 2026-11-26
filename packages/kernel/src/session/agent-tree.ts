@@ -7,6 +7,7 @@ import {
   type AgentRef,
   type AgentSpec,
   type CallId,
+  type InputMode,
   type ChildInfo,
   type ChildSession,
   type JsonValue,
@@ -63,6 +64,9 @@ export const planChild = async (
  */
 const withWorkflowTools = (parent: Session, tools: string[], available: readonly string[]): string[] =>
   parent.workflowMode?.() === true && available.includes('run_script') && !tools.includes('run_script') ? [...tools, 'run_script'] : tools;
+
+/** The mode a launcher's task carries: workflow while the launcher's own turn is one. */
+const modeOf = (parent: Session): InputMode | undefined => (parent.workflowMode?.() === true ? 'workflow' : undefined);
 
 const childName = (requested: string | undefined, taken: ReadonlySet<string>): string => {
   let name = requested;
@@ -300,8 +304,9 @@ export class AgentTree {
     const child = await this.deps.openChild(parent, callId, plan);
     // Registered now: it counts as open, so its slot is no longer a reservation.
     registered();
-    const handle = this.wrap(child, signal);
-    const first = runTask(child, plan.task, signal);
+    const handle = this.wrap(child, signal, parent);
+    // A task from a launcher in a workflow turn runs as a workflow too.
+    const first = runTask(child, plan.task, signal, modeOf(parent));
     first.catch(() => undefined);
     return { ...handle, result: () => first };
   }
@@ -323,16 +328,16 @@ export class AgentTree {
       const open = children.map((entry) => entry.ref?.name).filter((name) => name !== undefined);
       throw violation(`you have no open agent "${nameOrId}"${open.length === 0 ? '' : `; yours: ${open.join(', ')}`}`);
     }
-    return this.wrap(node.session, signal);
+    return this.wrap(node.session, signal, this.nodes.get(parentId)?.session);
   }
 
-  private wrap(child: Session, signal: AbortSignal): ChildSession {
+  private wrap(child: Session, signal: AbortSignal, parent: Session | undefined): ChildSession {
     const name = child.subagentName() ?? child.id;
     return {
       sessionId: child.id,
       name,
       result: () => Promise.reject(violation(`agent ${name} has no pending first answer; use agent_send`)),
-      send: (task) => runTask(child, task, signal),
+      send: (task) => runTask(child, task, signal, parent === undefined ? undefined : modeOf(parent)),
       close: (reason = 'closed by its launcher') => this.close(child.id, 'parent', reason),
     };
   }

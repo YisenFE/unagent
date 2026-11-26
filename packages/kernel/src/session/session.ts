@@ -1,4 +1,4 @@
-import { HarnessError, type CallId, type InputId, type JsonValue, type InputSource, type SessionApprovalPolicy, type SpawnHandle, type SessionEvent, type SessionId, type SessionInfo, type TurnId, type Workspace } from '@unagent/contracts';
+import { HarnessError, type CallId, type InputId, type JsonValue, type InputMode, type InputSource, type SessionApprovalPolicy, type SpawnHandle, type SessionEvent, type SessionId, type SessionInfo, type TurnId, type Workspace } from '@unagent/contracts';
 import { runEmit } from '../host/hooks.ts';
 import type { Scope } from '../host/scope.ts';
 import { newInputId } from '../ids.ts';
@@ -8,7 +8,7 @@ import { MountTable, type MountRef } from '../mounts/table.ts';
 import { ToolPipeline, type ScriptHost } from '../tools/pipeline.ts';
 import { createScriptHost } from '../scripts/host.ts';
 import { latestPolicy, normalizePolicy } from '../tools/session-policy.ts';
-import { latestWorkflowMode } from '../scripts/workflow.ts';
+import { isWorkflowTurn } from '../scripts/workflow.ts';
 import { runTurn } from './turn.ts';
 
 export interface SessionConfig {
@@ -89,7 +89,8 @@ export class Session {
   private loop: Promise<void> = Promise.resolve();
   private failure: unknown = undefined;
   private approvalPolicyValue: SessionApprovalPolicy | null;
-  private workflowValue: boolean;
+  /** Whether the running turn took an input with mode "workflow". */
+  private workflowTurn = false;
 
   constructor(init: SessionInit) {
     this.init = init;
@@ -99,7 +100,6 @@ export class Session {
     this.depth = init.depth ?? 0;
     this.allowedTools = init.tools ?? null;
     this.approvalPolicyValue = latestPolicy(init.log.events);
-    this.workflowValue = latestWorkflowMode(init.log.events);
     const store = init.scope.tryGet('pluginStore');
     this.mounts = new MountTable(init.scope, init.mountable ?? EMPTY_MOUNTS, init.log,
       store === undefined ? undefined : { store, createdBy: { sessionId: init.id, agent: init.name ?? 'main' } });
@@ -145,7 +145,6 @@ export class Session {
       reasoning: model?.reasoning ?? null,
       approval: policy,
       sessionApproval: this.approvalPolicyValue,
-      workflow: this.workflowValue,
       contextLimit: this.init.config.maxContextTokens,
     };
   }
@@ -206,17 +205,9 @@ export class Session {
     this.approvalPolicyValue = policy;
   }
 
-  /** Whether workflow mode is on; it shapes what the model is told about run_script from the next model request. */
+  /** True while the running turn took a workflow input; agents started now work the same way. */
   workflowMode(): boolean {
-    return this.workflowValue;
-  }
-
-  /** Logs and applies workflow mode; it survives resume. */
-  async setWorkflowMode(on: boolean, by: string): Promise<void> {
-    this.assertOpen();
-    if (on === this.workflowValue) return;
-    await this.log.append({ type: 'session/workflow-mode', on, by });
-    this.workflowValue = on;
+    return this.workflowTurn;
   }
 
   /** The user's approval override for this session, or null when the profile policy applies unchanged. */
@@ -243,10 +234,10 @@ export class Session {
     return () => this.listeners.delete(listener);
   }
 
-  async submit(text: string, source: InputSource): Promise<InputId> {
+  async submit(text: string, source: InputSource, mode?: InputMode): Promise<InputId> {
     this.assertOpen();
     const inputId = newInputId();
-    await this.log.append({ type: 'input/accepted', inputId, text, source });
+    await this.log.append({ type: 'input/accepted', inputId, text, source, ...(mode === undefined ? {} : { mode }) });
     this.enqueue([inputId]);
     return inputId;
   }
@@ -295,6 +286,8 @@ export class Session {
       const inputIds = this.inbox.splice(0);
       // A loop or context loaded during the previous turn takes over now, never mid-turn.
       await this.mounts.applyPending();
+      // The mode comes from the logged inputs, so a resumed turn gets the same guidance.
+      this.workflowTurn = isWorkflowTurn(this.log.events, inputIds);
       this.turnAbort = new AbortController();
       await runTurn({
         scope: this.init.scope, log: this.log, pipeline: this.pipeline, cwd: this.cwd,
@@ -302,10 +295,11 @@ export class Session {
         signal: this.turnAbort.signal, onDelta: (turnId, text) => this.publish({ kind: 'delta', turnId, text }),
         onReasoning: (turnId, text) => this.publish({ kind: 'reasoning', turnId, text }),
         sessionPolicy: () => this.approvalPolicyValue,
-        workflowMode: () => this.workflowValue,
+        workflowMode: () => this.workflowTurn,
         scriptHintEvery: this.init.config.scriptHintEvery,
       }, inputIds);
       this.turnAbort = undefined;
+      this.workflowTurn = false;
     }
     this.stateValue = 'idle';
   }

@@ -41,8 +41,7 @@ const boot = async (model: FakeModel, options: { deny?: (request: ApprovalReques
 
 const run = async (kernel: Kernel, workflow = false) => {
   const session = await kernel.sessions.create({ cwd: '/w' });
-  if (workflow) await session.setWorkflowMode(true, 'test');
-  await session.submit('go', 'test');
+  await session.submit('go', 'test', workflow ? 'workflow' : undefined);
   await session.whenIdle();
   return session;
 };
@@ -172,24 +171,20 @@ describe.skipIf(!sandboxed)('run_script', () => {
     expect(JSON.stringify(eventsOfType(off.log.events, 'tool/result'))).not.toContain('run_script');
   });
 
-  it('workflow mode adds the orchestration note, is logged, survives resume and passes to agents', async () => {
+  it('a workflow input adds the note to that turn only, and its agents get the mode with their task', async () => {
     const store = new MemorySessionStore();
-    const model = new FakeModel([callTool('subagent', { task: 'look', name: 'scout', tools: ['run_script', 'echo'] }, 'c1'), say('seen'), say('done')]);
+    const model = new FakeModel([callTool('subagent', { task: 'look', name: 'scout', tools: ['echo'] }, 'c1'), say('seen'), say('done'), say('plain')]);
     const { kernel } = await boot(model, { agents: true, store });
     const session = await run(kernel, true);
     expect(model.requests[0]?.system).toContain('# Workflow mode');
-    expect(eventsOfType(session.log.events, 'session/workflow-mode')).toMatchObject([{ on: true, by: 'test' }]);
+    expect(eventsOfType(session.log.events, 'input/accepted')).toMatchObject([{ mode: 'workflow' }]);
     const childId = (await store.list()).find((id) => id !== session.id);
-    expect(eventsOfType(store.events(childId as never), 'session/workflow-mode')).toMatchObject([{ on: true, by: 'kernel:launcher' }]);
-    // The child's own request carries the note too.
+    expect(eventsOfType(store.events(childId as never), 'input/accepted')).toMatchObject([{ source: 'parent', mode: 'workflow' }]);
     expect(model.requests[1]?.system).toContain('# Workflow mode');
-    await session.setWorkflowMode(false, 'test');
-    await kernel.dispose();
-    kernels.splice(kernels.indexOf(kernel), 1);
-    const again = await boot(new FakeModel([]), { agents: true, store });
-    const { session: resumed } = await again.kernel.sessions.resume(session.id);
-    expect(resumed.workflowMode()).toBe(false);
-    expect(resumed.info().workflow).toBe(false);
+    // The next plain prompt is a normal turn again.
+    await session.submit('again', 'test');
+    await session.whenIdle();
+    expect(model.requests[3]?.system ?? '').not.toContain('# Workflow mode');
   });
 
   it('gives a child started in workflow mode run_script even when its launcher listed only other tools', async () => {

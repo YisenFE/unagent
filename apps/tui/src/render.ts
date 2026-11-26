@@ -62,6 +62,31 @@ export const renderUserInput = (text: string, style: Style): string => `\n${styl
 export const renderToolCall = (name: string, args: JsonValue | string, style: Style): string =>
   `${style.magenta('⏺')} ${style.bold(sanitize(name))} ${style.dim(preview(args, 100))}`;
 
+/** Indent for a call a run_script made, so its calls read as one block under the script. */
+const SCRIPT_INDENT = '    ';
+
+/**
+ * Calls made by a script, per session. tool/result carries no parent, so a
+ * result is matched to its tool/requested. Old sessions are dropped first.
+ */
+const scriptCalls = new Map<string, Set<string>>();
+const MAX_TRACKED_SESSIONS = 64;
+
+const markScriptCall = (sessionId: string, callId: string): void => {
+  let calls = scriptCalls.get(sessionId);
+  if (calls === undefined) {
+    if (scriptCalls.size >= MAX_TRACKED_SESSIONS) scriptCalls.delete(scriptCalls.keys().next().value as string);
+    calls = new Set();
+    scriptCalls.set(sessionId, calls);
+  }
+  calls.add(callId);
+};
+
+const isScriptCall = (sessionId: string, callId: string): boolean => scriptCalls.get(sessionId)?.has(callId) === true;
+
+/** A script's call line: indented, with a gutter mark so the block stands out. */
+const nested = (line: string, style: Style): string => line.split('\n').map((part) => `${SCRIPT_INDENT}${style.dim('│')} ${part}`).join('\n');
+
 /**
  * Text (or null) for one event. `streamed` tells whether the assistant text
  * was already printed through deltas, so it is not printed twice.
@@ -69,15 +94,17 @@ export const renderToolCall = (name: string, args: JsonValue | string, style: St
 export const renderEvent = (event: SessionEvent, streamed: boolean, style: Style): string | null => {
   switch (event.type) {
     case 'input/accepted':
-      return renderUserInput(event.text, style);
+      return event.mode === 'workflow' ? `${renderUserInput(event.text, style)} ${style.magenta('[workflow]')}` : renderUserInput(event.text, style);
     case 'model/message':
       return renderMessage(event, streamed, style);
     case 'model/attempt':
       return style.red(`✗ model error: ${sanitize(event.error)}`);
     case 'tool/requested':
-      return renderToolCall(event.name, event.args, style);
+      if (event.parent === undefined) return renderToolCall(event.name, event.args, style);
+      markScriptCall(event.sessionId, event.callId);
+      return nested(renderToolCall(event.name, event.args, style), style);
     case 'tool/result':
-      return renderResult(event.result, style);
+      return isScriptCall(event.sessionId, event.callId) ? nested(renderResult(event.result, style), style) : renderResult(event.result, style);
     case 'approval/resolved':
       return `${branch(style)} ${style.dim(`${DECISION_LABEL[event.decision]}${event.scope === 'session' ? ' for this session' : ''} by ${sanitize(event.by)}`)}`;
     case 'turn/completed':

@@ -97,13 +97,10 @@ export class CommandBus {
         this.require(principal, 'session.approve');
         await session.setApprovalPolicy(policy, principal.id);
       },
-      workflowMode: () => {
+      submit: async (text, mode) => {
         live();
-        return session.workflowMode();
-      },
-      setWorkflowMode: async (on) => {
-        live();
-        await session.setWorkflowMode(on, principal.id);
+        this.require(principal, 'session.command');
+        await session.submit(text, 'local', mode);
       },
       appendEvent: async (name, payload) => {
         live();

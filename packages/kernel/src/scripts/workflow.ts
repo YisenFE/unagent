@@ -1,10 +1,9 @@
 import type { SessionEvent } from '@unagent/contracts';
 
-/** Workflow mode after replaying a log: the last session/workflow-mode wins; off by default. */
-export const latestWorkflowMode = (events: readonly SessionEvent[]): boolean => {
-  let on = false;
-  for (const event of events) if (event.type === 'session/workflow-mode') on = event.on;
-  return on;
+/** A turn works in workflow mode when any input it takes asked for it. */
+export const isWorkflowTurn = (events: readonly SessionEvent[], inputIds: readonly string[]): boolean => {
+  const ids = new Set(inputIds);
+  return events.some((event) => event.type === 'input/accepted' && ids.has(event.inputId) && event.mode === 'workflow');
 };
 
 /**
@@ -15,7 +14,7 @@ export const latestWorkflowMode = (events: readonly SessionEvent[]): boolean => 
 export const WORKFLOW_NOTE = [
   '# Workflow mode',
   '',
-  'The user turned on workflow mode: orchestrate the work with run_script instead of calling tools one at a time.',
+  'The user asked for this task to run as a workflow: orchestrate the work with run_script instead of calling tools one at a time.',
   '',
   '- Plan the task as a workflow first: which parts are independent, which depend on others, and what each part must return.',
   '- Hand self-contained parts to agents from a script: subagent for a copy of you, start_agent for a collaborator from the catalog.',
@@ -24,7 +23,9 @@ export const WORKFLOW_NOTE = [
   '  Agents you start in this mode work the same way: they get run_script with the tools you give them and orchestrate their own tool calls.',
   '- Do tool work in scripts too: chain dependent steps (find, read, extract), branch on results in code, run independent calls in parallel, and return only what you need.',
   '- Before every tool call, check whether it and the steps after it can be one run_script. If they can, write the script.',
-  '- Call a tool directly only when it is the single step you need, or when you must read its result yourself before you can decide what to do next.',
+  '- A script must combine at least two calls. For a single call, call the tool directly: a one-call script only adds an approval and a process.',
+  '- Call a tool directly also when you must read its result yourself before you can decide what to do next.',
+  '- Inside a script, start independent calls together with Promise.all; await one after another only when a call needs the previous result.',
   '- A script cannot call the model of this turn; an agent can. Loops and contexts loaded from a script take effect next turn.',
   '',
   'Example: review three modules in parallel and collect the findings.',

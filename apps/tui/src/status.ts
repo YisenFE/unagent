@@ -38,7 +38,6 @@ export class StatusTracker {
     if (event.type === 'model/usage') this.state = { ...this.state, usage: addUsage(this.state.usage, event.usage) };
     else if (event.type === 'approval/requested') this.requestTools.set(event.requestId, event.name);
     else if (event.type === 'approval/resolved') this.onResolved(event.requestId, event.decision === 'allow' && event.scope === 'session');
-    else if (event.type === 'session/workflow-mode' && this.state.info !== null) this.state = { ...this.state, info: { ...this.state.info, workflow: event.on } };
   }
 
   private onResolved(requestId: RequestId, sessionAllow: boolean): void {
@@ -115,7 +114,6 @@ const sessionRow = (status: StatusState, extra: { sessionId: string | undefined;
   join([
     `${style.gray('session')} ${style.gray(extra.sessionId?.slice(0, 8) ?? '--------')}`,
     approvalSegment(status.info, status.sessionAllowed, style),
-    status.info?.workflow === true ? style.magenta('workflow') : '',
     style.gray(sanitize(extra.cwd)),
     style.dim('Enter send · \\+Enter newline · Ctrl-D quit'),
   ], style);

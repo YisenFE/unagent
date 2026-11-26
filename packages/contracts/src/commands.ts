@@ -1,4 +1,5 @@
 import type { SessionApprovalPolicy } from './approval.ts';
+import type { InputMode } from './events.ts';
 import type { Disposer, JsonValue, SessionId } from './ids.ts';
 
 /**
@@ -23,10 +24,11 @@ export interface SessionHandle {
   approvalPolicy(): SessionApprovalPolicy | null;
   /** Sets or (with null) resets the override. Needs the session.approve grant. */
   setApprovalPolicy(policy: SessionApprovalPolicy | null): Promise<void>;
-  /** Whether workflow mode is on for this session. */
-  workflowMode(): boolean;
-  /** Turns workflow mode on or off; logged, replayed on resume, copied to agents started afterwards. */
-  setWorkflowMode(on: boolean): Promise<void>;
+  /**
+   * Submits `text` as the user's input, as if typed, with an optional mode for the turn that takes it.
+   * Needs the session.command grant. Used by commands such as /workflow <prompt>.
+   */
+  submit(text: string, mode?: InputMode): Promise<void>;
   /** Appends an event the command's plugin declared in its `events`. */
   appendEvent(name: string, payload: JsonValue): Promise<void>;
 }

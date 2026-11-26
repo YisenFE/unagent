@@ -1,4 +1,4 @@
-import { HarnessError } from '@unagent/contracts';
+import { type InputMode, HarnessError } from '@unagent/contracts';
 import type { Session } from './session.ts';
 
 const violation = (message: string): HarnessError => new HarnessError('contract_violation', message);
@@ -20,7 +20,7 @@ const busy = new WeakSet<Session>();
  * The input id is taken from the log: turn/started is appended while `submit`
  * is still running, so the id `submit` returns would arrive too late.
  */
-export const runTask = (child: Session, task: string, signal: AbortSignal): Promise<string> =>
+export const runTask = (child: Session, task: string, signal: AbortSignal, mode?: InputMode): Promise<string> =>
   new Promise<string>((resolve, reject) => {
     const name = child.subagentName() ?? child.id;
     // One task from the launcher at a time. A turn started by a team message does not block it: the task queues and the next turn takes it.
@@ -51,7 +51,7 @@ export const runTask = (child: Session, task: string, signal: AbortSignal): Prom
     });
     if (signal.aborted) interrupt();
     else signal.addEventListener('abort', interrupt, { once: true });
-    child.submit(task, 'parent').catch((error: unknown) => {
+    child.submit(task, 'parent', mode).catch((error: unknown) => {
       done();
       reject(error);
     });

@@ -82,8 +82,6 @@ export class SessionManager {
       parent: { sessionId: parent.id, callId }, name: plan.name, depth: plan.depth, tools: plan.tools, kind: plan.kind, composition: plan.composition,
     });
     await child.inheritApprovalPolicy(parent.approvalPolicy());
-    // An agent started in workflow mode orchestrates the same way.
-    if (parent.workflowMode()) await child.setWorkflowMode(true, 'kernel:launcher');
     // A child starts with what its launcher loaded; later changes on either side stay their own.
     await child.inheritMounts(parent.mountRefs());
     return child;
