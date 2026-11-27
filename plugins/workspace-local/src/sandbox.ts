@@ -16,6 +16,8 @@ export interface SandboxConfig {
   writable: string[];
   /** Directories commands may not read; defaults cover credentials and unAgent's own settings. */
   denyRead: string[];
+  /** Read-only exceptions inside denied directories: installed packages, whose skill scripts must run. */
+  allowRead: string[];
 }
 
 /** Credentials and unAgent's settings (it holds API keys); relative to the home directory. */
@@ -23,7 +25,10 @@ const SECRET_DIRS = ['.ssh', '.aws', '.gnupg', '.kube', '.docker', '.config/gclo
 
 export const defaultDenyRead = (home = homedir()): string[] => SECRET_DIRS.map((dir) => join(home, dir));
 
-export const DEFAULT_SANDBOX: SandboxConfig = { mode: 'auto', network: false, writable: [], denyRead: defaultDenyRead() };
+/** Installed plugin packages hold no secrets, so their skill scripts may be read and run. */
+export const defaultAllowRead = (home = homedir()): string[] => [join(home, '.unAgent', 'packages')];
+
+export const DEFAULT_SANDBOX: SandboxConfig = { mode: 'auto', network: false, writable: [], denyRead: defaultDenyRead(), allowRead: defaultAllowRead() };
 
 /** Real path when it exists (macOS /tmp is /private/tmp; the sandbox matches real paths), else as given. */
 const real = (path: string): string => {
@@ -55,6 +60,8 @@ export const seatbeltProfile = (root: string, config: SandboxConfig): string =>
     '(allow pseudo-tty)',
     '(allow file-read*)',
     ...config.denyRead.map((dir) => `(deny file-read* (subpath ${quote(real(dir))}))`),
+    // A later rule wins in Seatbelt, so these reopen read access below a denied directory.
+    ...config.allowRead.map((dir) => `(allow file-read* (subpath ${quote(real(dir))}))`),
     `(allow file-write* ${writableRoots(root, config).map((dir) => `(subpath ${quote(dir)})`).join(' ')})`,
     '(allow file-write* (literal "/dev/null") (literal "/dev/zero") (regex #"^/dev/tty") (regex #"^/dev/fd/"))',
     '(allow file-ioctl (literal "/dev/null") (regex #"^/dev/tty"))',
@@ -72,6 +79,8 @@ export const bwrapArgs = (root: string, config: SandboxConfig, command: string):
   '--proc', '/proc',
   ...writableRoots(root, config).flatMap((dir) => ['--bind', dir, dir]),
   ...config.denyRead.filter((dir) => existsSync(dir)).flatMap((dir) => ['--tmpfs', real(dir)]),
+  // Bound after the tmpfs, so they show through the hidden directory, read-only.
+  ...config.allowRead.filter((dir) => existsSync(dir)).flatMap((dir) => ['--ro-bind', real(dir), real(dir)]),
   '--unshare-user', '--unshare-pid', '--unshare-ipc',
   ...(config.network ? [] : ['--unshare-net']),
   '--die-with-parent', '--new-session',

@@ -1,6 +1,7 @@
 import { HarnessError, type CommandDefinition, type CommandRegistry } from '@unagent/contracts';
 
-const COMMAND_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+/** `name`, or `package:name` for commands an installed package brings. */
+const COMMAND_NAME = /^[a-z][a-z0-9-]{0,63}(?::[a-z0-9][a-z0-9-]{0,63})?$/;
 
 /** Slash commands contributed by plugins. Names and aliases share one namespace. */
 export const createCommandRegistry = (): CommandRegistry => {

@@ -47,6 +47,9 @@ importers:
       '@unagent/plugin-multiagent-default':
         specifier: workspace:*
         version: link:plugins/multiagent-default
+      '@unagent/plugin-packages-local':
+        specifier: workspace:*
+        version: link:plugins/packages-local
       '@unagent/plugin-plugin-runner-node':
         specifier: workspace:*
         version: link:plugins/plugin-runner-node
@@ -128,6 +131,9 @@ importers:
       '@unagent/plugin-multiagent-default':
         specifier: workspace:*
         version: link:../../plugins/multiagent-default
+      '@unagent/plugin-packages-local':
+        specifier: workspace:*
+        version: link:../../plugins/packages-local
       '@unagent/plugin-plugin-runner-node':
         specifier: workspace:*
         version: link:../../plugins/plugin-runner-node
@@ -333,6 +339,19 @@ importers:
       '@unagent/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+
+  plugins/packages-local:
+    dependencies:
+      '@unagent/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+    devDependencies:
+      '@unagent/kernel':
+        specifier: workspace:*
+        version: link:../../packages/kernel
+      '@unagent/testkit':
+        specifier: workspace:*
+        version: link:../../packages/testkit
 
   plugins/plugin-runner-node:
     dependencies:

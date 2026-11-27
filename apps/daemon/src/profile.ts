@@ -7,6 +7,7 @@ import { approvalClient } from '@unagent/plugin-approval-client';
 import { commandsCore } from '@unagent/plugin-commands-core';
 import { contextDefault } from '@unagent/plugin-context-default';
 import { loopDefault } from '@unagent/plugin-loop-default';
+import { packagesLocal } from '@unagent/plugin-packages-local';
 import { pluginRunnerNode } from '@unagent/plugin-plugin-runner-node';
 import { pluginStoreLocal } from '@unagent/plugin-plugin-store-local';
 import { promptDefault } from '@unagent/plugin-prompt-default';
@@ -30,6 +31,7 @@ export const BUILTIN_PLUGINS: Record<string, PluginDefinition<unknown>> = {
   'commands-core': commandsCore,
   'context-default': contextDefault,
   'loop-default': loopDefault,
+  'packages-local': packagesLocal,
   'plugin-runner-node': pluginRunnerNode,
   'plugin-store-local': pluginStoreLocal,
   'prompt-default': promptDefault,
@@ -64,6 +66,7 @@ export const defaultProfile = (dataDir: string, settings: Settings): PluginEntry
   { plugin: toolsWeb },
   { plugin: toolsPlan },
   { plugin: commandsCore },
+  { plugin: packagesLocal, config: { home: dataDir } },
   { plugin: loopDefault, ...(settings.maxSteps === undefined ? {} : { config: { maxSteps: settings.maxSteps } }) },
   { plugin: contextDefault },
   { plugin: workspaceLocal },

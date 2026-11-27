@@ -4,7 +4,7 @@ import { localWorkspaceProvider } from './local.ts';
 export { isInside, resolveInside } from './boundary.ts';
 export { createLocalWorkspace, localWorkspaceProvider } from './local.ts';
 export { localShell } from './shell.ts';
-export { DEFAULT_SANDBOX, bwrapArgs, defaultDenyRead, launchFor, seatbeltProfile, type SandboxConfig } from './sandbox.ts';
+export { DEFAULT_SANDBOX, bwrapArgs, defaultAllowRead, defaultDenyRead, launchFor, seatbeltProfile, type SandboxConfig } from './sandbox.ts';
 
 /**
  * File access confined to the session directory, and a shell sandboxed by the

@@ -12,7 +12,7 @@ export interface SlashCommand {
  */
 export const parseSlashCommand = (text: string): SlashCommand | null => {
   if (text === '/') return { name: '', args: '' };
-  const match = /^\/([A-Za-z][\w-]*)(?:\s+([\s\S]*))?$/.exec(text);
+  const match = /^\/([A-Za-z][\w-]*(?::[\w-]+)?)(?:\s+([\s\S]*))?$/.exec(text);
   if (match === null) return null;
   return { name: (match[1] ?? '').toLowerCase(), args: (match[2] ?? '').trim() };
 };
