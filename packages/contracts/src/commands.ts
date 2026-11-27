@@ -24,7 +24,7 @@ export interface MenuView {
   title: string;
   /** Switching tab runs the tab's command. */
   tabs?: { label: string; command: string; active: boolean }[];
-  /** Text above the items, e.g. a package's details. */
+  /** Text above the items, wrapped to the width, e.g. a package's details. */
   lines?: string[];
   items: MenuItem[];
   /** Shown when there are no items. */
@@ -35,8 +35,10 @@ export interface MenuView {
 
 export interface MenuItem {
   label: string;
-  /** Dimmed text after the label, e.g. a description. */
+  /** Dimmed text after the label, cut at the width, e.g. a category. */
   detail?: string;
+  /** Shown in full, wrapped, under the list while this item is selected, e.g. what a package does. */
+  preview?: string[];
   /** Omitted for an item that only shows information. */
   command?: string;
 }

@@ -43,7 +43,7 @@ export interface InputDriver {
 }
 
 const PANEL_KEYS: Record<string, PanelKey> = {
-  up: 'up', down: 'down', return: 'enter', enter: 'enter', escape: 'escape', left: 'back', backspace: 'backspace', tab: 'tab',
+  up: 'up', down: 'down', left: 'left', right: 'right', return: 'enter', enter: 'enter', escape: 'escape', backspace: 'backspace', tab: 'tab',
 };
 
 const PICKER_KEYS: Record<string, 'up' | 'down' | 'enter' | 'escape'> = { up: 'up', down: 'down', return: 'enter', enter: 'enter', escape: 'escape' };

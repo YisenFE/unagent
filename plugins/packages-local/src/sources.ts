@@ -21,6 +21,8 @@ export interface MarketplaceEntry {
   description: string;
   category?: string;
   version?: string;
+  author?: string;
+  homepage?: string;
   source: PackageSource;
 }
 
@@ -72,12 +74,12 @@ export const readMarketplace = async (root: string): Promise<Marketplace> => {
   const entries = plugins.flatMap((entry): MarketplaceEntry[] => {
     const entryName = str(entry.name);
     if (entryName === undefined || !NAME.test(entryName)) return [];
-    const category = str(entry.category);
-    const version = str(entry.version);
-    return [{
-      name: entryName, description: str(entry.description) ?? '', source: readPackageSource(entry.source),
-      ...(category === undefined ? {} : { category }), ...(version === undefined ? {} : { version }),
-    }];
+    const optional = {
+      category: str(entry.category), version: str(entry.version), homepage: str(entry.homepage),
+      author: typeof entry.author === 'object' && entry.author !== null ? str((entry.author as Record<string, unknown>).name) : str(entry.author),
+    };
+    const present = Object.fromEntries(Object.entries(optional).filter(([, value]) => value !== undefined)) as Partial<MarketplaceEntry>;
+    return [{ name: entryName, description: str(entry.description) ?? '', source: readPackageSource(entry.source), ...present }];
   });
   return { name, description: str(json.description) ?? '', entries };
 };

@@ -27,7 +27,39 @@ export interface Components {
   commands: PackageCommand[];
   /** Components this client does not load, e.g. "hooks", "MCP servers (.mcp.json)". */
   unsupported: string[];
+  /** The README's opening text, without headings, badges or HTML, for the package details. */
+  readme?: string;
 }
+
+const README_CHARS = 450;
+
+/** Markdown links, emphasis and inline code as plain text. */
+const plain = (text: string): string =>
+  text.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/(\*\*|__|\*|_|`)(.+?)\1/g, '$2').replace(/\s+/g, ' ').trim();
+
+/**
+ * The first prose paragraphs of README.md: headings, badges, HTML, code,
+ * lists, tables and "**Label:**" blocks are skipped, and it stops at the
+ * first section heading after some prose, so it stays a short summary.
+ */
+const readmeExcerpt = async (root: string): Promise<string | undefined> => {
+  const file = await within(root, 'README.md');
+  if (file === null) return undefined;
+  const text = (await readFile(file, 'utf8')).replace(/```[\s\S]*?```/g, '').replace(/<[^>]+>/g, '');
+  const picked: string[] = [];
+  for (const raw of text.split(/\n\s*\n/)) {
+    const part = raw.trim();
+    if (part.startsWith('#')) {
+      if (picked.length > 0) break;
+      continue;
+    }
+    if (part === '' || /^(!?\[|[-*+|>]|\d+\.|\*\*[^*]+:\*\*)/.test(part)) continue;
+    picked.push(plain(part));
+    if (picked.join(' ').length >= README_CHARS || picked.length === 2) break;
+  }
+  const out = picked.join(' ');
+  return out === '' ? undefined : (out.length <= README_CHARS ? out : `${out.slice(0, README_CHARS - 1).trimEnd()}…`);
+};
 
 const exists = (path: string): Promise<boolean> => stat(path).then(() => true, () => false);
 
@@ -137,8 +169,10 @@ export const scanPackage = async (root: string, fallbackName: string): Promise<C
   const name = typeof manifest.name === 'string' && manifest.name !== '' ? manifest.name : fallbackName;
   const unsupported: string[] = [];
   for (const [key, path, label] of UNSUPPORTED) if ((key !== '' && manifest[key] !== undefined) || await exists(join(root, path))) unsupported.push(label);
+  const readme = await readmeExcerpt(root);
   return {
     name,
+    ...(readme === undefined ? {} : { readme }),
     description: typeof manifest.description === 'string' ? manifest.description : '',
     ...(typeof manifest.version === 'string' ? { version: manifest.version } : {}),
     skills: await scanSkills(root, name, manifest),

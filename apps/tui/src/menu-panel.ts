@@ -1,11 +1,41 @@
 import type { ClientAction, CommandResult, MenuItem, MenuView } from '@unagent/contracts';
 import type { Style } from './style.ts';
-import { sanitize, truncate } from './text.ts';
+import { wrap } from './layout.ts';
+import { displayWidth, sanitize, truncate } from './text.ts';
 
 /** Item rows shown at once; more scroll into view. */
 const WINDOW = 10;
+/** Rows of text above the list, and of the selected item's preview, before they are cut. */
+const MAX_LINES = 22;
+const MAX_PREVIEW = 8;
 
-export type PanelKey = 'up' | 'down' | 'enter' | 'escape' | 'back' | 'tab' | 'backspace';
+/** Breaks at spaces; a word longer than the width is split by columns. CJK text has no spaces and breaks by columns too. */
+export const wordWrap = (text: string, width: number): string[] => {
+  const rows: string[] = [];
+  let row = '';
+  for (const word of text.split(' ')) {
+    const candidate = row === '' ? word : `${row} ${word}`;
+    if (displayWidth(candidate) <= width) {
+      row = candidate;
+      continue;
+    }
+    if (row !== '') rows.push(row);
+    const pieces = wrap(word, width);
+    row = pieces.pop() ?? '';
+    rows.push(...pieces);
+  }
+  if (row !== '' || rows.length === 0) rows.push(row);
+  return rows;
+};
+
+/** Wraps text lines to the width with an indent, cut to `max` rows. */
+const block = (lines: readonly string[], width: number, max: number, style: Style): string[] => {
+  // Every wrapped row keeps the indent, so a long description reads as one block.
+  const rows = lines.flatMap((line) => (line === '' ? [''] : wordWrap(sanitize(line), Math.max(10, width - 2)).map((row) => `  ${row}`)));
+  return rows.length <= max ? rows : [...rows.slice(0, max - 1), style.dim('  …')];
+};
+
+export type PanelKey = 'up' | 'down' | 'left' | 'right' | 'enter' | 'escape' | 'tab' | 'backspace';
 
 /** What a key did: run a command line (no slash), close the panel, or just redraw. */
 export type PanelOutcome = { type: 'run'; command: string } | { type: 'close' } | { type: 'redraw' };
@@ -50,17 +80,31 @@ export class MenuPanel {
 
   key(key: PanelKey): PanelOutcome {
     const view = this.view;
-    if (view === null) return { type: 'close' };
-    const items = this.items();
-    if (key === 'escape') return { type: 'close' };
-    if (key === 'up' || key === 'down') this.move(key === 'up' ? -1 : 1, items.length);
-    else if (key === 'enter') {
-      const command = items[this.selected]?.command;
+    if (view === null || key === 'escape') return { type: 'close' };
+    if (key === 'up' || key === 'down') {
+      this.move(key === 'up' ? -1 : 1, this.items().length);
+      return { type: 'redraw' };
+    }
+    if (key === 'enter') {
+      const command = this.items()[this.selected]?.command;
       return command === undefined ? { type: 'redraw' } : { type: 'run', command };
-    } else if (key === 'tab') return this.nextTab(view);
-    else if (key === 'backspace' && this.filter !== '') this.setFilter(this.filter.slice(0, -1));
-    else if ((key === 'back' || key === 'backspace') && view.back !== undefined) return { type: 'run', command: view.back };
+    }
+    return this.navigate(view, key);
+  }
+
+  /** Tab and Right: next tab; Left: previous tab, or back on a page without tabs; Backspace: edit the filter, then back. */
+  private navigate(view: MenuView, key: PanelKey): PanelOutcome {
+    const hasTabs = (view.tabs?.length ?? 0) > 0;
+    if (key === 'tab' || key === 'right') return this.switchTab(view, 1);
+    if (key === 'left') return hasTabs ? this.switchTab(view, -1) : this.back(view);
+    if (key !== 'backspace') return { type: 'redraw' };
+    if (this.filter === '') return this.back(view);
+    this.setFilter(this.filter.slice(0, -1));
     return { type: 'redraw' };
+  }
+
+  private back(view: MenuView): PanelOutcome {
+    return view.back === undefined ? { type: 'redraw' } : { type: 'run', command: view.back };
   }
 
   private setFilter(filter: string): void {
@@ -82,11 +126,11 @@ export class MenuPanel {
     return more > 0 ? [...shown, style.dim(`  … ${more} more`)] : shown;
   }
 
-  private nextTab(view: MenuView): PanelOutcome {
+  private switchTab(view: MenuView, delta: 1 | -1): PanelOutcome {
     const tabs = view.tabs ?? [];
     if (tabs.length === 0) return { type: 'redraw' };
     const current = tabs.findIndex((tab) => tab.active);
-    const next = tabs[(current + 1) % tabs.length];
+    const next = tabs[(current + delta + tabs.length) % tabs.length];
     return next === undefined ? { type: 'redraw' } : { type: 'run', command: next.command };
   }
 
@@ -102,10 +146,12 @@ export class MenuPanel {
     if (view === null) return [];
     const tabs = (view.tabs ?? []).map((tab) => (tab.active ? style.bold(style.cyan(`[${sanitize(tab.label)}]`)) : style.dim(sanitize(tab.label)))).join('  ');
     const rows = [truncate(`${style.bold(sanitize(view.title))}${tabs === '' ? '' : `   ${tabs}`}`, width)];
-    for (const line of view.lines ?? []) rows.push(truncate(`  ${sanitize(line)}`, width));
-    rows.push(truncate(style.dim(`  filter: ${sanitize(this.filter)}▏`), width));
+    rows.push(...block(view.lines ?? [], width, MAX_LINES, style));
+    if ((view.items.length > 0 && view.tabs !== undefined) || this.filter !== '') rows.push(truncate(style.dim(`  filter: ${sanitize(this.filter)}▏`), width));
     rows.push(...this.itemRows(style, width));
-    const hints = ['↑/↓ choose', 'Enter open', ...(view.tabs?.length ? ['Tab next tab'] : []), ...(view.back ? ['← back'] : []), 'Esc close', 'type to filter'];
+    const preview = this.items()[this.selected]?.preview ?? [];
+    if (preview.length > 0) rows.push(style.dim(`  ${'─'.repeat(Math.max(0, Math.min(40, width - 4)))}`), ...block(preview, width, MAX_PREVIEW, style));
+    const hints = ['↑/↓ choose', 'Enter open', ...(view.tabs?.length ? ['←/→ switch tab'] : view.back ? ['← back'] : []), 'Esc close', 'type to filter'];
     rows.push(style.dim(truncate(`  ${hints.join(' · ')}`, width)));
     return rows;
   }

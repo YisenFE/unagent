@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { asCallId, asSessionId, asTurnId, type ExecContext, type JsonValue, type ToolResult, type Workspace } from '@unagent/contracts';
@@ -25,11 +25,15 @@ const out = (result: ToolResult): Record<string, unknown> => (result.status === 
 
 describe.skipIf(!sandboxed)('background shell commands', () => {
   it('starts a command, reads new output each time, and reports its exit', async () => {
-    const started = out(await run(shell, { command: 'echo one; sleep 0.3; echo two', background: true }));
+    // `two` waits on a file the test creates, so the first read sees `one` alone however slowly the sandbox starts.
+    const gate = join(workspace.root, 'gate');
+    const started = out(await run(shell, { command: `echo one; while [ ! -f ${gate} ]; do sleep 0.05; done; echo two`, background: true }));
     expect(started).toMatchObject({ id: 'bg1', running: true });
-    const first = out(await run(shellOutput, { id: 'bg1', waitMs: 150 }));
-    expect(first).toMatchObject({ running: true, output: 'one\n' });
-    const second = out(await run(shellOutput, { id: 'bg1', waitMs: 2_000 }));
+    let first = '';
+    for (let tries = 0; tries < 40 && first === ''; tries += 1) first = String(out(await run(shellOutput, { id: 'bg1', waitMs: 100 })).output);
+    expect(first).toBe('one\n');
+    await writeFile(gate, '');
+    const second = out(await run(shellOutput, { id: 'bg1', waitMs: 5_000 }));
     expect(second).toMatchObject({ running: false, exitCode: 0, output: 'two\n' });
   });
 

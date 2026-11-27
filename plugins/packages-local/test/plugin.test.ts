@@ -20,10 +20,13 @@ describe('packages-local through the kernel', () => {
     expect(menuOf(await run('')).empty).toContain('No marketplaces yet');
     const added = menuOf(await run(`marketplace add ${market}`));
     expect(added.lines).toEqual(['✓ Added test-market (3 packages)']);
-    expect(added.items.map((item) => item.label)).toEqual(['○ notes@test-market', '○ lint@test-market', '○ npm-thing@test-market']);
+    expect(added.items.map((item) => item.label)).toEqual(['notes', 'lint', 'npm-thing']);
+    expect(added.items[0]?.preview?.[0]).toBe('Note helpers');
     const details = menuOf(await run('details notes@test-market'));
-    expect(details.lines).toContain('  skills: notes:summarize');
-    expect(details.lines).toContain('Not loaded: hooks (not supported)');
+    expect(details.title).toBe('notes');
+    expect(details.lines).toContain('• skill notes:summarize — Summarizes notes.');
+    expect(details.lines).toContain('• /notes:today <topic> — Notes for today');
+    expect(details.lines).toContain('Not loaded here: hooks (not supported)');
 
     await session.submit('hi', 'test');
     await session.whenIdle();

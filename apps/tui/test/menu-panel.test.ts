@@ -1,7 +1,7 @@
 import type { MenuView } from '@unagent/contracts';
 import { describe, expect, it } from 'vitest';
 import { createStyle } from '../src/index.ts';
-import { MenuPanel, PanelController } from '../src/menu-panel.ts';
+import { MenuPanel, PanelController, wordWrap } from '../src/menu-panel.ts';
 
 const style = createStyle(false);
 const view = (items: string[], extra: Partial<MenuView> = {}): MenuView => ({
@@ -26,8 +26,9 @@ describe('MenuPanel', () => {
     const panel = new MenuPanel();
     const tabs = [{ label: 'Discover', command: 'plugin', active: true }, { label: 'Installed', command: 'plugin installed', active: false }];
     panel.show(view(['x'], { tabs, back: 'plugin' }));
-    expect(panel.key('tab')).toEqual({ type: 'run', command: 'plugin installed' });
-    expect(panel.key('back')).toEqual({ type: 'run', command: 'plugin' });
+    expect(panel.key('right')).toEqual({ type: 'run', command: 'plugin installed' });
+    expect(panel.key('left')).toEqual({ type: 'run', command: 'plugin installed' });
+    expect(panel.key('backspace')).toEqual({ type: 'run', command: 'plugin' });
     expect(panel.key('escape')).toEqual({ type: 'close' });
     const rows = panel.rows(style, 80).join('\n');
     expect(rows).toContain('[Discover]');
@@ -52,5 +53,11 @@ describe('MenuPanel', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(panel.open).toBe(false);
     expect(shown).toEqual(['installed']);
+  });
+
+  it('wraps text at spaces, and splits only words longer than the width', () => {
+    expect(wordWrap('confidence-based scoring to filter', 20)).toEqual(['confidence-based', 'scoring to filter']);
+    expect(wordWrap('abcdefghij', 4)).toEqual(['abcd', 'efgh', 'ij']);
+    expect(wordWrap('', 10)).toEqual(['']);
   });
 });

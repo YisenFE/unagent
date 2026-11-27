@@ -21,19 +21,39 @@ const sourceText = (entry: CatalogEntry): string => {
   return `${where}${source.sha === undefined ? (source.ref === undefined ? '' : ` at ${source.ref}`) : ` pinned to ${source.sha.slice(0, 12)}`}`;
 };
 
+const clip = (text: string, max: number): string => (text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`);
+
+/** One line per skill and command, each with what it is for. */
 const componentLines = (components: Components): string[] => [
-  'Adds:',
-  ...(components.skills.length === 0 ? [] : [`  skills: ${components.skills.map((skill) => skill.id).join(', ')}`]),
-  ...(components.commands.length === 0 ? [] : [`  commands: ${components.commands.map((command) => `/${command.id}`).join(', ')}`]),
-  ...(components.skills.length + components.commands.length === 0 ? ['  nothing this client loads yet'] : []),
-  ...(components.unsupported.length === 0 ? [] : [`Not loaded: ${components.unsupported.join(', ')}`]),
+  'What it adds:',
+  ...components.skills.map((skill) => `• skill ${skill.id}${skill.description === '' ? '' : ` — ${clip(skill.description, 240)}`}`),
+  ...components.commands.map((command) => `• /${command.id}${command.argumentHint === undefined ? '' : ` ${command.argumentHint}`}${command.description === '' ? '' : ` — ${clip(command.description, 160)}`}`),
+  ...(components.skills.length + components.commands.length === 0 ? ['• nothing this client loads yet'] : []),
+  ...(components.unsupported.length === 0 ? [] : [`Not loaded here: ${components.unsupported.join(', ')}`]),
+];
+
+/** Category, version and author on one line, when the marketplace gives them. */
+const metaLine = (entry: CatalogEntry): string =>
+  [entry.category, entry.version === undefined ? undefined : `v${entry.version}`, entry.author === undefined ? undefined : `by ${entry.author}`].filter((part) => part !== undefined).join(' · ');
+
+const status = (entry: CatalogEntry): string => (entry.installed === undefined ? '' : entry.installed.enabled ? '  ✓ installed' : '  ◌ disabled');
+
+/** What the list shows under itself for the selected package. */
+const previewOf = (entry: CatalogEntry): string[] => [
+  entry.description === '' ? '(no description)' : entry.description,
+  ...(metaLine(entry) === '' ? [] : [metaLine(entry)]),
+  `from ${entry.marketplace}${entry.source.source === 'unsupported' ? ' · cannot be installed here' : ''} · Enter for details`,
 ];
 
 const detailLines = (entry: CatalogEntry | undefined, record: PackageRecord | undefined, components: Components | null): string[] => [
   ...(entry?.description === undefined || entry.description === '' ? [] : [entry.description]),
-  ...(entry === undefined ? [] : [`Source: ${sourceText(entry)}`]),
+  ...(entry === undefined || metaLine(entry) === '' ? [] : [metaLine(entry)]),
+  '',
+  ...(components?.readme === undefined ? [] : [clip(components.readme, 700), '']),
+  ...(components === null ? ['What it adds: listed after install (it is fetched from git)'] : componentLines(components)),
+  '',
+  ...(entry === undefined ? [] : [`Source: ${sourceText(entry)}${entry.homepage === undefined ? '' : ` · ${entry.homepage}`}`]),
   record === undefined ? 'Not installed' : `Installed at ${record.commit.slice(0, 12)} · ${record.enabled ? 'enabled' : 'disabled'}`,
-  ...(components === null ? ['Components are listed after install'] : componentLines(components)),
 ];
 
 const detailItems = (id: string, entry: CatalogEntry | undefined, record: PackageRecord | undefined): MenuItem[] => {
@@ -56,8 +76,9 @@ class Views {
   async discover(note?: string): Promise<CommandResult> {
     const catalog = await this.manager.catalog();
     const items: MenuItem[] = catalog.map((entry) => ({
-      label: `${entry.installed === undefined ? '○' : entry.installed.enabled ? '●' : '◌'} ${entry.id}`,
-      detail: entry.description,
+      label: `${entry.name}${status(entry)}`,
+      detail: entry.category ?? entry.marketplace,
+      preview: previewOf(entry),
       command: `plugin details ${entry.id}`,
     }));
     return menu({
@@ -68,11 +89,15 @@ class Views {
 
   async installed(note?: string): Promise<CommandResult> {
     const catalog = await this.manager.catalog();
-    const items = (await this.manager.packages()).map((record) => ({
-      label: `${record.enabled ? '●' : '◌'} ${record.id}${record.enabled ? '' : ' (disabled)'}`,
-      detail: catalog.find((entry) => entry.id === record.id)?.description ?? record.commit.slice(0, 12),
-      command: `plugin details ${record.id}`,
-    }));
+    const items = (await this.manager.packages()).map((record) => {
+      const entry = catalog.find((item) => item.id === record.id);
+      return {
+        label: `${record.name}${record.enabled ? '' : '  ◌ disabled'}`,
+        detail: `${record.marketplace} · ${record.commit.slice(0, 12)}`,
+        ...(entry === undefined ? {} : { preview: previewOf(entry) }),
+        command: `plugin details ${record.id}`,
+      };
+    });
     return menu({ title: 'Plugins', tabs: tabs('installed'), items, empty: 'Nothing installed yet', ...(note === undefined ? {} : { lines: [note] }) });
   }
 
@@ -98,7 +123,7 @@ class Views {
     const components = record !== undefined ? await this.manager.components(record).catch(() => null) : entry === undefined ? null : await this.manager.preview(entry);
     const lines = [...(note === undefined ? [] : [note]), ...detailLines(entry, record, components)];
     const back = record === undefined ? 'plugin' : 'plugin installed';
-    return menu({ title: id, lines, items: [...detailItems(id, entry, record), { label: 'Back', command: back }], back });
+    return menu({ title: entry?.name ?? record?.name ?? id, lines, items: [...detailItems(id, entry, record), { label: 'Back', command: back }], back });
   }
 
   async marketplace(name: string): Promise<CommandResult> {
