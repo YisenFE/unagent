@@ -1,4 +1,4 @@
-import type { ClientAction, CommandInfo, CommandResult } from '@unagent/contracts';
+import type { ClientAction, CommandInfo, CommandResult, MenuView } from '@unagent/contracts';
 import type { MenuAction } from './input.ts';
 
 export interface SlashCommand {
@@ -88,12 +88,15 @@ export interface CommandRunner {
   echo: (typed: string) => string;
   error: (message: string) => string;
   sanitize: (text: string) => string;
+  /** Opens or replaces the interactive list a command returned. */
+  menu: (view: MenuView) => void;
 }
 
 /** Carries out one action. Unknown types come from newer plugins and are skipped, not treated as errors. */
 export const performAction = (runner: CommandRunner, action: ClientAction | { type: string }): void => {
   if (action.type === 'exit') runner.exit();
   else if (action.type === 'print' && 'text' in action && typeof action.text === 'string') runner.print(runner.sanitize(action.text));
+  else if (action.type === 'menu' && 'menu' in action && typeof action.menu === 'object' && action.menu !== null) runner.menu(action.menu as MenuView);
 };
 
 /** Echoes the typed command, rejects unknown names locally, runs it on the daemon and performs the returned actions. */

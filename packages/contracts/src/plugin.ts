@@ -118,7 +118,15 @@ export interface PluginContext {
   /** Registers a handler at a fixed tool pipeline stage; see StageHooks. */
   stage<K extends keyof StageHooks>(name: K, handler: StageHandler<K>): void;
   on<K extends keyof EmitHooks>(name: K, listener: (payload: EmitHooks[K]) => void): void;
+  /**
+   * Adds a section to the system prompt of every model request; `null` or '' adds nothing.
+   * It runs before each request, so it can reflect state that changed at runtime (installed skills).
+   */
+  section(build: PromptSection): void;
 }
+
+/** One system prompt section; `cwd` is the session's workspace. */
+export type PromptSection = (input: { cwd: string }) => Promise<string | null>;
 
 export interface PluginDefinition<C = unknown> {
   name: string;

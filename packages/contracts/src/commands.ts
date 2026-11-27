@@ -10,7 +10,36 @@ export type ClientAction =
   /** Close this client; the daemon and the session keep running. */
   | { type: 'exit' }
   /** Show a line of text in the client's transcript. */
-  | { type: 'print'; text: string };
+  | { type: 'print'; text: string }
+  /** Open (or replace) an interactive list; see MenuView. Clients without it may print the items instead. */
+  | { type: 'menu'; menu: MenuView };
+
+/**
+ * A list a client shows and the user navigates. Choosing an item runs its
+ * `command` (a slash command line without the slash, e.g. "plugin install x@y"),
+ * whose result usually opens the next menu. The client knows nothing about
+ * what the items are; the command that returned the menu does.
+ */
+export interface MenuView {
+  title: string;
+  /** Switching tab runs the tab's command. */
+  tabs?: { label: string; command: string; active: boolean }[];
+  /** Text above the items, e.g. a package's details. */
+  lines?: string[];
+  items: MenuItem[];
+  /** Shown when there are no items. */
+  empty?: string;
+  /** Run on Left or Backspace with an empty filter; Esc closes the menu. */
+  back?: string;
+}
+
+export interface MenuItem {
+  label: string;
+  /** Dimmed text after the label, e.g. a description. */
+  detail?: string;
+  /** Omitted for an item that only shows information. */
+  command?: string;
+}
 
 /**
  * What a command may do to its session. Every change goes through the kernel,

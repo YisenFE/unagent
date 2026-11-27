@@ -2,6 +2,7 @@ import {
   PROMPT_CONTRACTS,
   asCallId,
   type AssistantMessage,
+  type PromptSection,
   type ProviderBlocks,
   type SessionApprovalPolicy,
   type ModelRequest,
@@ -92,6 +93,13 @@ const withNote = (system: string, serverTools: readonly string[], toolNames: rea
   return [system, ...notes].filter((part) => part !== '').join('\n\n');
 };
 
+/** Sections plugins add (ctx.section), in registration order; a failing section is left out rather than failing the request. */
+const withSections = async (env: ModelCallEnv, system: string): Promise<string> => {
+  const builders = env.scope.hooks('prompt:section') as PromptSection[];
+  const parts = await Promise.all(builders.map((build) => build({ cwd: env.cwd }).catch(() => null)));
+  return [system, ...parts.filter((part): part is string => typeof part === 'string' && part !== '')].filter((part) => part !== '').join('\n\n');
+};
+
 /** Model-visible input comes only from the log ("model-visible means logged"), the prompt and the registered tools. */
 const buildRequest = async (env: ModelCallEnv): Promise<ModelRequest> => {
   const configured = env.scope.tryGet('prompt');
@@ -99,7 +107,7 @@ const buildRequest = async (env: ModelCallEnv): Promise<ModelRequest> => {
   const tools = env.scope.get('tools').list().map(({ name, description, input }) => ({ name, description, input }));
   const serverTools = allowedServerTools(env, tools.map((tool) => tool.name));
   return {
-    system: withNote(prompt === undefined ? '' : await prompt.build(env.cwd), serverTools, tools.map((tool) => tool.name), env.workflowMode?.() === true),
+    system: withNote(await withSections(env, prompt === undefined ? '' : await prompt.build(env.cwd)), serverTools, tools.map((tool) => tool.name), env.workflowMode?.() === true),
     messages: requireContext(env.scope).project(env.events()),
     tools,
     ...(serverTools.length === 0 ? {} : { serverTools }),

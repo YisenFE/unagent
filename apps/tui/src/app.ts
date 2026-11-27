@@ -1,6 +1,7 @@
 import type { Readable, Writable } from 'node:stream';
 import type { CommandInfo, SessionEvent, SessionId, SessionSnapshot } from '@unagent/contracts';
-import { CommandMenu, executeSlashCommand, parseSlashCommand, type CommandRunner } from './commands.ts';
+import { CommandMenu, executeSlashCommand, parseSlashCommand, performAction, type CommandRunner } from './commands.ts';
+import { MenuPanel, PanelController } from './menu-panel.ts';
 import { LineInput, RawInput, type InputDriver, type InputHandlers, type MenuAction } from './input.ts';
 import type { Layout } from './layout.ts';
 import { ApprovalQueue, type PendingApproval } from './approvals.ts';
@@ -60,6 +61,8 @@ export class TuiApp {
   private readonly nav: AgentNavigator;
   private readonly answerer: ApprovalAnswerer;
   private readonly menu = new CommandMenu();
+  private readonly panel = new MenuPanel();
+  private readonly panels: PanelController;
   private running = false;
   private streamed = false;
   private thinking = false;
@@ -144,6 +147,8 @@ export class TuiApp {
       approval: (action) => this.answerer.act(action),
       menuOpen: () => (this.menuItems()?.length ?? 0) > 0,
       menu: (action) => this.onMenuAction(action),
+      panelOpen: () => this.panel.open,
+      panel: (input) => this.panels.input(input),
       pickerOpen: () => this.nav.active,
       picker: (action) => this.nav.act(action),
       openPicker: (text) => this.nav.tryOpen(text),
@@ -153,6 +158,11 @@ export class TuiApp {
       },
     };
     this.input = interactive ? new RawInput(options.input, options.output, handlers) : new LineInput(options.input, handlers);
+    this.panels = new PanelController({
+      panel: this.panel, screen: this.screen, client: this.client,
+      perform: (action) => performAction(this.commandRunner, action),
+      error: (message) => this.screen.print(this.style.red(`✗ ${sanitize(message)}`)),
+    });
     this.screen.setLive(() => this.view());
     if (interactive) options.output.on('resize', () => this.screen.refresh());
   }
@@ -201,7 +211,7 @@ export class TuiApp {
       {
         running: this.running, frame: this.indicators.frame, approval, text: editor?.text ?? '', cursor: editor?.cursor ?? 0,
         status: this.status.state, sessionId: this.client.sessionId, cwd: this.cwd, notice: this.indicators.notice,
-        menu: this.menu.view(editor?.text ?? '', this.approval !== null), subagents: this.subagents.entries(), panel: this.nav.panel(), team: this.team.state,
+        menu: this.menu.view(editor?.text ?? '', this.approval !== null), panelRows: this.panel.rows(this.style, this.screen.width), subagents: this.subagents.entries(), panel: this.nav.panel(), team: this.team.state,
       },
       this.style,
       this.screen.width,
@@ -256,7 +266,9 @@ export class TuiApp {
     echo: (typed) => `${this.style.magenta('❯')} ${this.style.bold(sanitize(typed))}`,
     error: (message) => this.style.red(`✗ ${message}`),
     sanitize,
+    menu: (view) => this.panels.show(view),
   };
+
 
   private onEvent(event: SessionEvent): void {
     this.status.apply(event);

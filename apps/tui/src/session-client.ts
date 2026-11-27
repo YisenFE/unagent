@@ -68,6 +68,12 @@ export class SessionClient {
     return this.require().call('command.run', { sessionId: this.requireSession(), name, args });
   }
 
+  /** Fetches the command list again; plugins can add commands at runtime (installed packages). */
+  async refreshCommands(): Promise<void> {
+    const { commands } = await this.require().call('command.list', { sessionId: this.requireSession() });
+    this.options.onCommands?.(commands);
+  }
+
   /** Every logged event of an open agent below the attached session. */
   async agentHistory(agentId: SessionId): Promise<SessionEvent[]> {
     return (await this.require().call('agent.history', { sessionId: this.requireSession(), agentId })).events;

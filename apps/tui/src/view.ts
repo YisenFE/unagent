@@ -38,6 +38,8 @@ export interface ViewState {
   panel?: PanelState;
   /** Task board and channels of the team; shown under the agents. */
   team?: TeamState;
+  /** Rows of an open command menu (MenuPanel), shown instead of the slash-command menu. */
+  panelRows?: string[];
 }
 
 const MENU_LIMIT = 8;
@@ -83,7 +85,8 @@ const scriptRows = (name: string, args: JsonValue, style: Style, width: number):
  * a footer. Every row fits in `width`, so the row count the screen erases
  * matches what the terminal shows.
  */
-export const buildView = (state: ViewState, style: Style, width: number): Layout => {
+/** Approval prompt, notice or spinner: what the agent needs from the user right now. */
+const activityRows = (state: ViewState, style: Style, width: number): string[] => {
   const rows: string[] = [];
   if (state.approval !== null) {
     const { name, args, selected, subagent, waiting } = state.approval;
@@ -102,7 +105,18 @@ export const buildView = (state: ViewState, style: Style, width: number): Layout
   } else if (state.running) {
     rows.push(`${style.cyan(SPINNER[state.frame % SPINNER.length] ?? '·')} ${style.dim(truncate('Working…  Esc or Ctrl-C to interrupt', width - 2))}`);
   }
-  if (state.approval === null && state.menu !== null) rows.push(...menuRows(state.menu, style, width));
+  return rows;
+};
+
+/** An open command menu, else the slash-command completions; neither while an approval waits. */
+const listRows = (state: ViewState, style: Style, width: number): string[] => {
+  if (state.approval !== null) return [];
+  if (state.panelRows !== undefined && state.panelRows.length > 0) return state.panelRows;
+  return state.menu === null ? [] : menuRows(state.menu, style, width);
+};
+
+export const buildView = (state: ViewState, style: Style, width: number): Layout => {
+  const rows: string[] = [...activityRows(state, style, width), ...listRows(state, style, width)];
   const rule = style.dim('─'.repeat(width));
   rows.push(rule);
   const input = layoutInput(style.cyan('❯ '), '  ', state.text, state.cursor, width);

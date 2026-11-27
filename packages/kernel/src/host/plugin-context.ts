@@ -41,6 +41,9 @@ export const createPluginRuntime = (scope: Scope, plugin: PluginDefinition<unkno
     on(name, listener) {
       disposers.push(scope.addHook(`emit:${name}`, listener));
     },
+    section(build) {
+      disposers.push(scope.addHook('prompt:section', build));
+    },
   };
   return {
     ctx,

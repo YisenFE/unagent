@@ -1,6 +1,7 @@
 import { createInterface, emitKeypressEvents, type Interface, type Key } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
 import { LineEditor, applyEditKey } from './line-editor.ts';
+import type { PanelKey } from './menu-panel.ts';
 
 export type ApprovalKey = 'y' | 'a' | 'n';
 
@@ -24,6 +25,9 @@ export interface InputHandlers {
   eof(): void;
   approvalPending(): boolean;
   approval(action: ApprovalAction): void;
+  /** True while a command's interactive list (menu panel) is open; it takes every key. */
+  panelOpen(): boolean;
+  panel(input: PanelKey | { text: string }): void;
   /** True while the agent picker is open. */
   pickerOpen(): boolean;
   picker(action: 'up' | 'down' | 'enter' | 'escape'): void;
@@ -37,6 +41,10 @@ export interface InputDriver {
   readonly editor: LineEditor | null;
   close(): void;
 }
+
+const PANEL_KEYS: Record<string, PanelKey> = {
+  up: 'up', down: 'down', return: 'enter', enter: 'enter', escape: 'escape', left: 'back', backspace: 'backspace', tab: 'tab',
+};
 
 const PICKER_KEYS: Record<string, 'up' | 'down' | 'enter' | 'escape'> = { up: 'up', down: 'down', return: 'enter', enter: 'enter', escape: 'escape' };
 
@@ -109,7 +117,15 @@ export class RawInput implements InputDriver {
     else if (this.pasting) this.handlePasted(str, key);
     else if (key?.ctrl === true && (name === 'c' || name === 'd')) this.handleControl(name);
     else if (this.handlers.approvalPending()) this.handlers.approval(approvalAction(str, key));
+    else if (this.handlers.panelOpen()) this.handlePanelKey(str, key);
     else this.handleTyping(str, key);
+  }
+
+  /** Navigation keys go to the panel; printable text filters it. */
+  private handlePanelKey(str: string | undefined, key: Key | undefined): void {
+    const named = PANEL_KEYS[key?.name ?? ''];
+    if (named !== undefined) this.handlers.panel(named);
+    else if (str !== undefined && key?.ctrl !== true && key?.meta !== true && /^[^\p{C}]+$/u.test(str)) this.handlers.panel({ text: str });
   }
 
   private togglePaste(start: boolean): void {
