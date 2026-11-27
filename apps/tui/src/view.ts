@@ -108,12 +108,11 @@ const activityRows = (state: ViewState, style: Style, width: number): string[] =
   return rows;
 };
 
-/** An open command menu, else the slash-command completions; neither while an approval waits. */
-const listRows = (state: ViewState, style: Style, width: number): string[] => {
-  if (state.approval !== null) return [];
-  if (state.panelRows !== undefined && state.panelRows.length > 0) return state.panelRows;
-  return state.menu === null ? [] : menuRows(state.menu, style, width);
-};
+/** The slash-command completions above the input; hidden while an approval waits or a command panel is open. */
+const listRows = (state: ViewState, style: Style, width: number): string[] =>
+  state.approval !== null || panelOpen(state) || state.menu === null ? [] : menuRows(state.menu, style, width);
+
+const panelOpen = (state: ViewState): boolean => state.approval === null && (state.panelRows?.length ?? 0) > 0;
 
 export const buildView = (state: ViewState, style: Style, width: number): Layout => {
   const rows: string[] = [...activityRows(state, style, width), ...listRows(state, style, width)];
@@ -121,7 +120,10 @@ export const buildView = (state: ViewState, style: Style, width: number): Layout
   rows.push(rule);
   const input = layoutInput(style.cyan('❯ '), '  ', state.text, state.cursor, width);
   const offset = rows.length;
-  rows.push(...input.rows, rule, ...statusRows(state.status, { sessionId: state.sessionId, cwd: state.cwd }, style, width));
+  rows.push(...input.rows, rule);
+  // A command panel (e.g. /plugin) opens under the input box, above the status rows.
+  if (panelOpen(state)) rows.push(...(state.panelRows ?? []), rule);
+  rows.push(...statusRows(state.status, { sessionId: state.sessionId, cwd: state.cwd }, style, width));
   rows.push(...subagentRows(state.subagents ?? [], state.now ?? Date.now(), style, width, state.panel));
   if (state.team !== undefined) rows.push(...teamRows(state.team, style, width));
   return { rows, cursorRow: offset + input.cursorRow, cursorCol: input.cursorCol };

@@ -61,3 +61,24 @@ describe('MenuPanel', () => {
     expect(wordWrap('', 10)).toEqual(['']);
   });
 });
+
+describe('panel placement and package commands', () => {
+  it('draws an open panel under the input box', async () => {
+    const { buildView, emptyStatus } = await import('../src/index.ts');
+    const rows = buildView({
+      running: false, frame: 0, approval: null, text: '', cursor: 0, status: emptyStatus(), menu: null,
+      sessionId: undefined, cwd: '/w', notice: '', panelRows: ['PANEL ROW'],
+    }, style, 60).rows;
+    const input = rows.findIndex((row) => row.startsWith('❯'));
+    expect(rows.indexOf('PANEL ROW')).toBeGreaterThan(input);
+  });
+
+  it('finds package commands by full name and by the name after the package', async () => {
+    const { matchCommands, menuPrefix } = await import('../src/commands.ts');
+    const commands = [{ name: 'notes:today', description: '', aliases: [] }, { name: 'plugin', description: '', aliases: ['plugins'] }];
+    expect(menuPrefix('/notes:to')).toBe('notes:to');
+    expect(matchCommands(commands, 'notes:').map((command) => command.name)).toEqual(['notes:today']);
+    expect(matchCommands(commands, 'to').map((command) => command.name)).toEqual(['notes:today']);
+    expect(matchCommands(commands, 'p').map((command) => command.name)).toEqual(['plugin']);
+  });
+});

@@ -22,15 +22,19 @@ export const findCommand = (commands: readonly CommandInfo[], name: string): Com
 
 /** Prefix the menu filters by: what follows "/" while no space has been typed yet; null when the menu is closed. */
 export const menuPrefix = (text: string): string | null => {
-  const match = /^\/([A-Za-z0-9-]*)$/.exec(text);
+  const match = /^\/([A-Za-z0-9:-]*)$/.exec(text);
   return match === null ? null : (match[1] ?? '').toLowerCase();
 };
 
-/** Commands whose name or alias starts with `prefix`; name matches first, then alphabetical. */
+/** The part after `package:`, so `/today` finds `notes:today`. */
+const shortName = (name: string): string => name.slice(name.indexOf(':') + 1);
+
+/** Commands whose name, alias or package command name starts with `prefix`; full-name matches first. */
 export const matchCommands = (commands: readonly CommandInfo[], prefix: string): CommandInfo[] => {
   const byName = commands.filter((command) => command.name.startsWith(prefix));
-  const byAlias = commands.filter((command) => !command.name.startsWith(prefix) && command.aliases.some((alias) => alias.startsWith(prefix)));
-  return [...byName, ...byAlias];
+  const byShort = commands.filter((command) => !byName.includes(command) && command.name.includes(':') && shortName(command.name).startsWith(prefix));
+  const byAlias = commands.filter((command) => !byName.includes(command) && !byShort.includes(command) && command.aliases.some((alias) => alias.startsWith(prefix)));
+  return [...byName, ...byShort, ...byAlias];
 };
 
 /** What the app does after a menu key. */
@@ -90,6 +94,8 @@ export interface CommandRunner {
   sanitize: (text: string) => string;
   /** Opens or replaces the interactive list a command returned. */
   menu: (view: MenuView) => void;
+  /** Fetches the command list again; a command may have added some (an install). */
+  refreshCommands?: () => Promise<void>;
 }
 
 /** Carries out one action. Unknown types come from newer plugins and are skipped, not treated as errors. */
@@ -111,6 +117,7 @@ export const executeSlashCommand = async (runner: CommandRunner, command: SlashC
   try {
     const result = await runner.run(command.name, command.args);
     for (const action of result.actions) performAction(runner, action);
+    await runner.refreshCommands?.().catch(() => undefined);
   } catch (error) {
     runner.print(runner.error(`/${command.name}: ${runner.sanitize(error instanceof Error ? error.message : String(error))}`));
   }

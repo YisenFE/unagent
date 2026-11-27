@@ -267,6 +267,7 @@ export class TuiApp {
     error: (message) => this.style.red(`✗ ${message}`),
     sanitize,
     menu: (view) => this.panels.show(view),
+    refreshCommands: () => this.client.refreshCommands(),
   };
 
 
