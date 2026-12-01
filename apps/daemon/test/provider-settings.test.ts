@@ -49,6 +49,18 @@ describe('[providers.*] and [selected_model] provider/model', () => {
     expect(defaultProfile('/h', { ...settings, providers: undefined }).some((entry) => entry.plugin.name === 'model-source-http')).toBe(false);
   });
 
+  it('discovers only from the endpoints served by the plugin the session starts on', () => {
+    const settings = parseSettings('/s/settings.toml', `${RELAY}
+[providers.claude]
+base_url = "https://api.anthropic.com"
+plugin = "model-anthropic"
+`);
+    const profile = defaultProfile('/h', settings);
+    const providers = (profile.find((entry) => entry.plugin.name === 'model-source-http')?.config as { providers: { name: string }[] }).providers;
+    // Switching to another plugin is P4: its history would hold that plugin's own message.raw.
+    expect(providers.map((provider) => provider.name)).toEqual(['relay', 'deepseek']);
+  });
+
   it('still reads hand-written [models.x] entries, which win a name clash', () => {
     const settings = parseSettings('/s/settings.toml', `${RELAY}
 [models.example-pro]

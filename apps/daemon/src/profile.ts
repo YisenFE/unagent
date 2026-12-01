@@ -81,7 +81,10 @@ export const modelEntries = (settings: Settings, only?: string): ModelEntrySpec[
  * at most; the key is the endpoint's own, resolved by the plugin from its env var.
  */
 const discovery = (dataDir: string, settings: Settings): PluginEntry[] => {
-  const providers = (settings.providers ?? []).filter((entry) => entry.discover);
+  // Only the plugin the session starts on: a model from another plugin cannot resume a
+  // conversation whose history holds that plugin's `message.raw` (see docs/model-switching.md, P4).
+  const wanted = selectedModel(settings).plugin;
+  const providers = (settings.providers ?? []).filter((entry) => entry.discover && entry.plugin === wanted);
   if (providers.length === 0) return [];
   return [{
     plugin: modelSourceHttp,
