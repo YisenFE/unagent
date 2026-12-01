@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { RemoteError } from '@unagent/protocol';
 import { startTestDaemon, type TestDaemon } from '../../../test/support/daemon.ts';
 import { TuiApp } from '../src/index.ts';
-import { matchCommands, menuPrefix, parseSlashCommand } from '../src/commands.ts';
+import { executeSlashCommand, matchCommands, menuPrefix, parseSlashCommand } from '../src/commands.ts';
 import { VirtualTerminal } from './vt.ts';
 
 let daemon: TestDaemon | undefined;
@@ -108,5 +108,24 @@ describe('slash commands in the TUI', () => {
     expect(await raw.client.call('command.run', { sessionId, name: 'exit', args: '' })).toEqual({ actions: [{ type: 'exit' }] });
     const error = await raw.client.call('command.run', { sessionId, name: 'nope', args: '' }).catch((cause: unknown) => cause);
     expect((error as RemoteError).data).toEqual({ kind: 'command_not_found', retryable: false });
+  });
+});
+
+describe('executeSlashCommand before the command list arrives', () => {
+  it('sends the command to the daemon instead of calling it unknown', async () => {
+    const printed: string[] = [];
+    const ran: string[] = [];
+    await executeSlashCommand({
+      commands: () => [],
+      run: async (name) => { ran.push(name); return { actions: [] }; },
+      print: (line) => printed.push(line),
+      exit: () => undefined,
+      echo: (typed) => typed,
+      error: (message) => message,
+      sanitize: (text) => text,
+      menu: () => undefined,
+    }, parseSlashCommand('/mcp tools demo') ?? { name: 'mcp', args: 'tools demo' }, '/mcp tools demo');
+    expect(ran).toEqual(['mcp']);
+    expect(printed).toEqual(['/mcp tools demo']);
   });
 });

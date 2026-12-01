@@ -92,5 +92,8 @@ describe('mcp settings', () => {
       home: '/home/.unAgent',
       servers: [{ name: 'notes', config: { type: 'stdio', command: 'npx', args: [], env: {} } }],
     });
+    // packages-local hands a package's servers to the hub during its own apply, so the hub must exist first.
+    const order = defaultProfile('/home/.unAgent', settings).map((plugin) => plugin.plugin.name);
+    expect(order.indexOf('mcp-client')).toBeLessThan(order.indexOf('packages-local'));
   });
 });

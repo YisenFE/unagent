@@ -115,7 +115,8 @@ export const performAction = (runner: CommandRunner, action: ClientAction | { ty
 export const executeSlashCommand = async (runner: CommandRunner, command: SlashCommand, typed: string): Promise<void> => {
   runner.print(runner.echo(typed));
   const known = runner.commands();
-  if (command.name === '' || findCommand(known, command.name) === undefined) {
+  // Before the first command list arrives there is nothing to check against, so the daemon decides.
+  if (command.name === '' || (known.length > 0 && findCommand(known, command.name) === undefined)) {
     const list = known.map((entry) => `/${entry.name}`).join(', ');
     runner.print(runner.error(`unknown command ${runner.sanitize(typed)}${list === '' ? '' : `; available: ${list}`}`));
     return;
