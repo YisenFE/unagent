@@ -38,7 +38,8 @@ interface Cached {
 }
 
 const TIMEOUT_MS = 5_000;
-const DENY = [/^experimental_/i, /^auto_model\//i];
+// A router picks a model for you and experiments move under your feet: both are opt-in via `allow`.
+const DENY = [/experimental/i, /^auto_model\//i];
 
 const glob = (pattern: string): RegExp => new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`, 'i');
 

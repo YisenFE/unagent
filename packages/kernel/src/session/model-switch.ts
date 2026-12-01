@@ -98,9 +98,11 @@ export class ModelSwitcher {
   }
 
   private async commit(opened: OpenedModel, by: string): Promise<void> {
-    const undo = this.options.scope.provide('model', opened.provider);
+    // A scope refuses a second `model` of its own, so the old shadow goes first; the
+    // provider is already opened, so nothing can fail between the two calls. This is
+    // what makes a second switch in the same session work.
     this.disposer?.();
-    this.disposer = undo;
+    this.disposer = this.options.scope.provide('model', opened.provider);
     this.value = opened.choice.name;
     this.limit = opened.choice.contextWindow;
     await this.options.log.append({

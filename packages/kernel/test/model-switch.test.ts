@@ -71,6 +71,13 @@ describe('switching the model of a session', () => {
 
     await ask(kernel, session.id, 'hi');
     expect(alpha.requests).toHaveLength(1);
+    // Two more switches in the same session: the old shadow is dropped before the new
+    // one is provided, so the third model really serves the next request.
+    expect(await session.setModel('beta', 'test')).toBe('now');
+    expect(await session.setModel('alpha', 'test')).toBe('now');
+    await ask(kernel, session.id, 'again');
+    expect(alpha.requests).toHaveLength(2);
+    expect(beta.requests).toHaveLength(0);
 
     expect(await session.setModel('beta', 'test')).toBe('now');
     expect(session.modelName()).toBe('beta');
@@ -80,7 +87,8 @@ describe('switching the model of a session', () => {
 
     await ask(kernel, session.id, 'again');
     expect(beta.requests).toHaveLength(1);
-    expect(alpha.requests).toHaveLength(1);
+    // alpha served two turns before the last switch; nothing went to it after.
+    expect(alpha.requests).toHaveLength(2);
   });
 
   it('waits for the turn boundary, so one assistant message never mixes providers', async () => {

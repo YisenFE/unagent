@@ -45,6 +45,7 @@ const DISCOVERED = {
     { id: 'deepseek-flash', context_window: 1_000_000, display_name: 'Flash' },
     { id: 'example-pro', context_length: 128_000, description: 'Slow, thorough.' },
     { id: 'experimental_thing', context_length: 64_000 },
+    { id: 'model_api/experimental_0630', context_length: 256_000 },
     { id: 'auto_model/best', context_length: 64_000 },
     { id: 'model_api/example-chat-flash-20251029', context_length: 32_000 },
   ],
