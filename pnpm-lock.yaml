@@ -134,6 +134,9 @@ importers:
       '@unagent/plugin-model-openai-compat':
         specifier: workspace:*
         version: link:../../plugins/model-openai-compat
+      '@unagent/plugin-model-source-http':
+        specifier: workspace:*
+        version: link:../../plugins/model-source-http
       '@unagent/plugin-multiagent-default':
         specifier: workspace:*
         version: link:../../plugins/multiagent-default
@@ -374,6 +377,12 @@ importers:
       '@unagent/testkit':
         specifier: workspace:*
         version: link:../../packages/testkit
+
+  plugins/model-source-http:
+    dependencies:
+      '@unagent/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
 
   plugins/multiagent-default:
     dependencies:

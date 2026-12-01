@@ -10,6 +10,7 @@ import { compaction } from '@unagent/plugin-compaction';
 import { contextDefault } from '@unagent/plugin-context-default';
 import { loopDefault } from '@unagent/plugin-loop-default';
 import { mcpClient } from '@unagent/plugin-mcp-client';
+import { modelSourceHttp } from '@unagent/plugin-model-source-http';
 import { packagesLocal } from '@unagent/plugin-packages-local';
 import { pluginRunnerNode } from '@unagent/plugin-plugin-runner-node';
 import { pluginStoreLocal } from '@unagent/plugin-plugin-store-local';
@@ -25,7 +26,7 @@ import { toolsWeb } from '@unagent/plugin-tools-web';
 import { validatorAjv } from '@unagent/plugin-validator-ajv';
 import { workspaceLocal } from '@unagent/plugin-workspace-local';
 import type { Settings } from './settings.ts';
-import { selectedModel } from './model-settings.ts';
+import { DEFAULT_CONTEXT_WINDOW, selectedModel } from './model-settings.ts';
 
 /** Plugins a profile file may reference by name. */
 export const BUILTIN_PLUGINS: Record<string, PluginDefinition<unknown>> = {
@@ -74,11 +75,39 @@ export const modelEntries = (settings: Settings, only?: string): ModelEntrySpec[
   config: entry.config,
 }));
 
+/**
+ * The models each `[providers.x]` endpoint serves, for `/model`. The source plugin
+ * does the fetching and keeps a cache, so an endpoint that is down costs a warning
+ * at most; the key is the endpoint's own, resolved by the plugin from its env var.
+ */
+const discovery = (dataDir: string, settings: Settings): PluginEntry[] => {
+  const providers = (settings.providers ?? []).filter((entry) => entry.discover);
+  if (providers.length === 0) return [];
+  return [{
+    plugin: modelSourceHttp,
+    config: {
+      home: dataDir,
+      providers: providers.map((entry) => ({
+        name: entry.name,
+        baseUrl: entry.baseUrl,
+        plugin: BUILTIN_PLUGINS[entry.plugin] as PluginDefinition<unknown>,
+        contextWindow: entry.contextWindow ?? DEFAULT_CONTEXT_WINDOW,
+        ...(entry.apiKey === undefined ? {} : { apiKey: entry.apiKey }),
+        ...(entry.apiKeyEnv === undefined ? {} : { apiKeyEnv: entry.apiKeyEnv }),
+        ...(entry.headers === undefined ? {} : { headers: entry.headers }),
+        ...(entry.allow === undefined ? {} : { allow: entry.allow }),
+        ...(entry.extra === undefined ? {} : { extra: entry.extra }),
+      })),
+    },
+  }];
+};
+
 /** Default profile built from ~/.unAgent/settings.toml: JSONL store under the data dir, client approvals. */
 export const defaultProfile = (dataDir: string, settings: Settings): PluginEntry[] => [
   { plugin: storeJsonl, config: { dir: join(dataDir, 'sessions') } },
   { plugin: pluginStoreLocal, config: { dir: join(dataDir, 'plugins') } },
   { plugin: pluginRunnerNode },
+  ...discovery(dataDir, settings),
   mainModel(settings),
   { plugin: approvalClient, config: settings.approval },
   { plugin: validatorAjv },

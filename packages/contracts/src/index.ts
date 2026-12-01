@@ -8,6 +8,7 @@ export * from './messages.ts';
 export * from './mcp.ts';
 export * from './model.ts';
 export * from './model-directory.ts';
+export * from './model-source.ts';
 export * from './mount.ts';
 export * from './plugin-events.ts';
 export * from './plugin.ts';

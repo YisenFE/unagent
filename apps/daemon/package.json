@@ -22,6 +22,7 @@
     "@unagent/plugin-mcp-client": "workspace:*",
     "@unagent/plugin-model-anthropic": "workspace:*",
     "@unagent/plugin-model-openai-compat": "workspace:*",
+    "@unagent/plugin-model-source-http": "workspace:*",
     "@unagent/plugin-multiagent-default": "workspace:*",
     "@unagent/plugin-packages-local": "workspace:*",
     "@unagent/plugin-plugin-runner-node": "workspace:*",

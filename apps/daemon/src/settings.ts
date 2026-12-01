@@ -6,6 +6,7 @@ import { TomlError, parse } from 'smol-toml';
 import { BUILTIN_PLUGINS } from './profile.ts';
 import { readAgentExtras, rejectOldSubagents, type AgentExtras } from './agent-settings.ts';
 import { readMcpServers, type McpServerEntry } from './mcp-settings.ts';
+import type { ProviderEntry } from './provider-settings.ts';
 import { DEFAULT_CONTEXT_WINDOW, PLACEHOLDER_KEY, hasInlineKey, readModels, type ModelEntry } from './model-settings.ts';
 
 /** ~/.unAgent/settings.toml after validation. Keys are snake_case in the file, camelCase here. */
@@ -25,6 +26,8 @@ export interface Settings {
   scriptHintAfter?: number;
   /** `[mcp.servers.<name>]`: the MCP servers the daemon connects to; see mcp-settings.ts. */
   mcp?: McpServerEntry[];
+  /** `[providers.<name>]`: endpoints `/model` discovers models from; see provider-settings.ts. */
+  providers?: ProviderEntry[];
 }
 
 export interface ModelSettings {
@@ -179,7 +182,7 @@ export const parseSettings = (file: string, text: string, env: NodeJS.ProcessEnv
   const root = parseToml(file, text);
   rejectOldSubagents(file, root.subagents);
   const legacy = root.model === undefined ? undefined : legacyEntry(readModel(file, root.model));
-  const { models, selectedModel } = readModels(file, root, BUILTIN_PLUGINS, legacy);
+  const { models, selectedModel, providers } = readModels(file, root, BUILTIN_PLUGINS, legacy);
   const agents = readAgentExtras(file, root, BUILTIN_PLUGINS);
   const maxSteps = readAgentLimit(file, root.agent, 'max_steps');
   const maxScriptCalls = readAgentLimit(file, root.agent, 'max_script_calls');
@@ -192,6 +195,7 @@ export const parseSettings = (file: string, text: string, env: NodeJS.ProcessEnv
     ...(maxScriptCalls === undefined ? {} : { maxScriptCalls }),
     ...(scriptHintAfter === undefined ? {} : { scriptHintAfter }),
     ...(mcp.length === 0 ? {} : { mcp }),
+    ...(providers.length === 0 ? {} : { providers }),
   };
 };
 

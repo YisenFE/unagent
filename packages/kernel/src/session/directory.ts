@@ -1,4 +1,4 @@
-import { HarnessError, type ModelChoice, type ModelDirectory, type OpenedModel, type PluginDefinition, type SessionEvent } from '@unagent/contracts';
+import { HarnessError, type DiscoveredModel, type ModelChoice, type ModelDirectory, type OpenedModel, type PluginDefinition, type SessionEvent } from '@unagent/contracts';
 import { loadPlugins } from '../host/plugin-host.ts';
 import type { Scope } from '../host/scope.ts';
 
@@ -12,6 +12,24 @@ export interface ModelEntrySpec {
   plugin: PluginDefinition<unknown>;
   config?: unknown;
 }
+
+/**
+ * Explicit `[models.x]` entries first, then what the endpoints serve. An explicit
+ * entry wins a name clash: it is the operator saying which config that name means.
+ */
+export const mergeModelEntries = (explicit: readonly ModelEntrySpec[], discovered: readonly DiscoveredModel[]): ModelEntrySpec[] => {
+  const out = [...explicit];
+  const seen = new Set(explicit.map((entry) => entry.name));
+  for (const model of discovered) {
+    if (seen.has(model.name)) continue;
+    seen.add(model.name);
+    out.push({
+      name: model.name, provider: model.provider, description: model.description,
+      contextWindow: model.contextWindow, plugin: model.plugin, config: model.config,
+    });
+  }
+  return out;
+};
 
 const choiceOf = (entry: ModelEntrySpec): ModelChoice => ({
   name: entry.name,

@@ -6,7 +6,7 @@ import { loadPlugins } from './host/plugin-host.ts';
 import { checkProfile, type PluginEventRegistry } from './host/profile-check.ts';
 import { Scope } from './host/scope.ts';
 import { prepareCatalog, type AgentCatalog } from './session/catalog.ts';
-import { createModelDirectory, type ModelEntrySpec } from './session/directory.ts';
+import { createModelDirectory, mergeModelEntries, type ModelEntrySpec } from './session/directory.ts';
 import { SessionManager } from './session/manager.ts';
 import { DEFAULT_SESSION_CONFIG, type SessionConfig } from './session/session.ts';
 import { createToolRegistry } from './tools/registry.ts';
@@ -101,8 +101,13 @@ export const createKernel = async (options: KernelOptions): Promise<Kernel> => {
     await root.dispose();
     throw error;
   }
+  // What the endpoints serve joins the operator's explicit entries. A source fails
+  // soft, but a broken one must not take the daemon down either.
+  const source = profile.tryGet('modelSource');
+  const discovered = source === undefined ? [] : await source.list().catch(() => []);
+  const entries = mergeModelEntries(options.models ?? [], discovered);
   // Loaded from the profile scope so a provider lives as long as the kernel; a session only shadows it.
-  const models = options.models === undefined || options.models.length === 0 ? undefined : createModelDirectory(profile, options.models);
+  const models = entries.length === 0 ? undefined : createModelDirectory(profile, entries);
   const sessions = new SessionManager(profile, { ...DEFAULT_SESSION_CONFIG, ...options.session }, events, teamTools, catalog, { registry: mounts, tools: mountTools }, models, options.selectedModel, options.now);
   return {
     root,

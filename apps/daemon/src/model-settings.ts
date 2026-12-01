@@ -1,4 +1,5 @@
-import { HarnessError, type PluginDefinition } from '@unagent/contracts';
+import { HarnessError, modelNameFor, type PluginDefinition } from '@unagent/contracts';
+import { readProviders, readSelectedProvider, type ProviderEntry } from './provider-settings.ts';
 
 /** Used only when settings.toml omits context_window; the file's explicit value always wins. */
 export const DEFAULT_CONTEXT_WINDOW = 1_000_000;
@@ -69,6 +70,22 @@ const readSelected = (file: string, raw: unknown): string | undefined => {
   return name as string;
 };
 
+/** The `[models.x]` entry a `[selected_model] provider + model` pair means: the endpoint's config, one model id. */
+export const entryFromProvider = (provider: ProviderEntry, id: string): ModelEntry => ({
+  name: modelNameFor(id),
+  plugin: provider.plugin,
+  description: '',
+  contextWindow: provider.contextWindow ?? DEFAULT_CONTEXT_WINDOW,
+  config: {
+    baseUrl: provider.baseUrl,
+    model: id,
+    ...(provider.extra ?? {}),
+    ...(provider.apiKey === undefined ? {} : { apiKey: provider.apiKey }),
+    ...(provider.apiKeyEnv === undefined ? {} : { apiKeyEnv: provider.apiKeyEnv }),
+    ...(provider.headers === undefined ? {} : { headers: provider.headers }),
+  },
+});
+
 /**
  * `[models.<name>]` tables and `[selected_model]`, the model the main agent
  * runs on. An earlier `[model]` table still works: it is passed in as
@@ -76,20 +93,35 @@ const readSelected = (file: string, raw: unknown): string | undefined => {
  */
 export const readModels = (
   file: string, root: Record<string, unknown>, builtins: Record<string, PluginDefinition<unknown>>, legacy?: ModelEntry,
-): { models: ModelEntry[]; selectedModel: string } => {
+): { models: ModelEntry[]; selectedModel: string; providers: ProviderEntry[] } => {
   const models = Object.entries(root.models === undefined ? {} : table(file, root.models, 'models')).map(([name, raw]) => readEntry(file, name, raw, builtins));
+  const providers = readProviders(file, root.providers, builtins);
   if (legacy !== undefined) {
     if (models.some((model) => model.name === legacy.name)) fail(file, `[model] and [models.${legacy.name}] both define the "${legacy.name}" model; keep one`);
     models.unshift(legacy);
   }
+  // `[selected_model] provider + model` names a model the endpoint serves; its entry is the
+  // endpoint's config, so the main agent can run it without a hand-written [models.x] table.
+  const named = readSelectedProvider(file, root.selected_model);
+  if (named !== null) {
+    const provider = providers.find((item) => item.name === named.provider);
+    if (provider === undefined) {
+      throw new HarnessError('config_invalid', `${file}: selected_model.provider "${named.provider}" is not a [providers.<name>] table`);
+    }
+    const entry = entryFromProvider(provider, named.model);
+    if (!models.some((model) => model.name === entry.name)) models.push(entry);
+    return { models, selectedModel: entry.name, providers };
+  }
   const first = models[0];
-  if (first === undefined) fail(file, 'no model is configured: add [selected_model] name = "<name>" and a [models.<name>] table');
+  if (first === undefined) {
+    fail(file, 'no model is configured: add [providers.<name>] + [selected_model] provider/model, or a [models.<name>] table');
+  }
   const selected = readSelected(file, root.selected_model)
     ?? (models.length === 1 || legacy !== undefined ? (first as ModelEntry).name : fail(file, '[selected_model] name = "<name>" is required when several models are configured'));
   if (!models.some((model) => model.name === selected)) {
     fail(file, `selected_model "${selected}" is not one of the configured models: ${models.map((model) => model.name).join(', ')}`);
   }
-  return { models, selectedModel: selected };
+  return { models, selectedModel: selected, providers };
 };
 
 /** The entry the main agent runs on. */

@@ -8,6 +8,7 @@ import type { ToolResult } from './messages.ts';
 import type { ModelProvider } from './model.ts';
 import type { PluginEventSpec, PluginRecoveryHook } from './plugin-events.ts';
 import type { McpHub } from './mcp.ts';
+import type { ModelSource } from './model-source.ts';
 import type { PluginRunner } from './plugin-runner.ts';
 import type { PluginStore } from './plugin-store.ts';
 import type { SessionStore } from './store.ts';
@@ -33,6 +34,7 @@ export interface Services {
   agentLoop: AgentLoop;
   context: ContextProvider;
   model: ModelProvider;
+  modelSource: ModelSource;
   store: SessionStore;
   multiagent: MultiagentProvider;
   approver: Approver;
