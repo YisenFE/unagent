@@ -7,6 +7,7 @@ import type { CallId, Disposer, JsonValue, SessionId } from './ids.ts';
 import type { ToolResult } from './messages.ts';
 import type { ModelProvider } from './model.ts';
 import type { PluginEventSpec, PluginRecoveryHook } from './plugin-events.ts';
+import type { McpHub } from './mcp.ts';
 import type { PluginRunner } from './plugin-runner.ts';
 import type { PluginStore } from './plugin-store.ts';
 import type { SessionStore } from './store.ts';
@@ -45,6 +46,8 @@ export interface Services {
   pluginStore: PluginStore;
   /** Runs model-written plugins in an isolated process; optional. */
   pluginRunner: PluginRunner;
+  /** MCP servers shared by every session; optional. */
+  mcp: McpHub;
 }
 export type ServiceKey = keyof Services & string;
 

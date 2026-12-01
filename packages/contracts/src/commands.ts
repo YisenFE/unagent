@@ -1,5 +1,5 @@
 import type { SessionApprovalPolicy } from './approval.ts';
-import type { InputMode } from './events.ts';
+import type { InputMode, SessionEvent } from './events.ts';
 import type { Disposer, JsonValue, SessionId } from './ids.ts';
 
 /**
@@ -12,7 +12,9 @@ export type ClientAction =
   /** Show a line of text in the client's transcript. */
   | { type: 'print'; text: string }
   /** Open (or replace) an interactive list; see MenuView. Clients without it may print the items instead. */
-  | { type: 'menu'; menu: MenuView };
+  | { type: 'menu'; menu: MenuView }
+  /** Open a URL in the user's browser, e.g. an OAuth login; a client that cannot should print it. */
+  | { type: 'open-url'; url: string };
 
 /**
  * A list a client shows and the user navigates. Choosing an item runs its
@@ -51,6 +53,12 @@ export interface SessionHandle {
   readonly sessionId: SessionId;
   /** Aborted when the command's handle is revoked. */
   readonly signal: AbortSignal;
+  /**
+   * The session's committed log events, read through the kernel. Commands that
+   * derive state to log their own event (e.g. /compact) use this instead of the
+   * store, whose on-disk log may not yet contain non-durable trailing events.
+   */
+  events(): readonly SessionEvent[];
   /** The session's current approval override, or null when the profile policy applies unchanged. */
   approvalPolicy(): SessionApprovalPolicy | null;
   /** Sets or (with null) resets the override. Needs the session.approve grant. */

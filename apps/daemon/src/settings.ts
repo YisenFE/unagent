@@ -5,6 +5,7 @@ import { resolveApprovalConfig, type ApprovalClientConfig } from '@unagent/plugi
 import { TomlError, parse } from 'smol-toml';
 import { BUILTIN_PLUGINS } from './profile.ts';
 import { readAgentExtras, rejectOldSubagents, type AgentExtras } from './agent-settings.ts';
+import { readMcpServers, type McpServerEntry } from './mcp-settings.ts';
 import { DEFAULT_CONTEXT_WINDOW, PLACEHOLDER_KEY, hasInlineKey, readModels, type ModelEntry } from './model-settings.ts';
 
 /** ~/.unAgent/settings.toml after validation. Keys are snake_case in the file, camelCase here. */
@@ -22,6 +23,8 @@ export interface Settings {
   maxScriptCalls?: number;
   /** `[agent] script_hint_after`: direct read-only calls in a turn before a result suggests run_script; 0 turns it off. */
   scriptHintAfter?: number;
+  /** `[mcp.servers.<name>]`: the MCP servers the daemon connects to; see mcp-settings.ts. */
+  mcp?: McpServerEntry[];
 }
 
 export interface ModelSettings {
@@ -43,74 +46,9 @@ export interface ModelSettings {
 
 export { DEFAULT_CONTEXT_WINDOW };
 
-/** A JSON string literal is a valid TOML basic string. */
-const quote = (value: string): string => JSON.stringify(value);
-const list = (values: readonly string[]): string => `[${values.map(quote).join(', ')}]`;
+import { DEFAULT_VALUES, SETTINGS_TEMPLATE, renderSettings, type TemplateValues } from './settings-template.ts';
 
-interface TemplateValues {
-  baseUrl: string;
-  model: string;
-  apiKey?: string;
-  apiKeyEnv?: string;
-  headers?: Record<string, string>;
-  contextWindow: number;
-  reasoningEffort?: string;
-  thinking?: string;
-  mode: string;
-  allowTools: readonly string[];
-  denyTools: readonly string[];
-}
-
-const DEFAULT_VALUES: TemplateValues = {
-  baseUrl: 'https://api.deepseek.com',
-  model: 'deepseek-flash',
-  apiKey: PLACEHOLDER_KEY,
-  contextWindow: DEFAULT_CONTEXT_WINDOW,
-  reasoningEffort: 'high',
-  mode: 'read-only',
-  allowTools: [],
-  denyTools: [],
-};
-
-const keyLine = (values: TemplateValues): string =>
-  values.apiKeyEnv !== undefined && values.apiKey === undefined
-    ? `api_key_env = ${quote(values.apiKeyEnv)}`
-    : `api_key = ${quote(values.apiKey ?? PLACEHOLDER_KEY)}`;
-
-const optionalLine = (key: string, value: string | undefined, example: string): string =>
-  value === undefined ? `# ${key} = ${quote(example)}` : `${key} = ${quote(value)}`;
-
-/** Commented settings file; also used to convert an earlier settings.json. */
-export const renderSettings = (values: TemplateValues = DEFAULT_VALUES): string => {
-  const headers = Object.entries(values.headers ?? {});
-  return [
-    '# unAgent settings. The daemon reads this file at startup; `pnpm tui` restarts it when the file changes.',
-    '',
-    '[model]',
-    '# Any OpenAI-compatible chat completions endpoint.',
-    `base_url = ${quote(values.baseUrl)}`,
-    `model = ${quote(values.model)}`,
-    '# Put the key here, or replace this line with: api_key_env = "NAME_OF_ENV_VAR"',
-    keyLine(values),
-    '# Requests estimated above this many prompt tokens fail instead of being sent.',
-    `context_window = ${values.contextWindow}`,
-    '# Thinking strength, sent as reasoning_effort (DeepSeek: "low", "high", "max").',
-    optionalLine('reasoning_effort', values.reasoningEffort, 'high'),
-    '# "enabled" or "disabled"; unset uses the provider default (DeepSeek: enabled).',
-    optionalLine('thinking', values.thinking, 'enabled'),
-    ...(headers.length === 0 ? [] : ['', '[model.headers]', ...headers.map(([name, value]) => `${quote(name)} = ${quote(value)}`)]),
-    '',
-    '[approval]',
-    '# "ask": confirm every tool call. "read-only": read tools run without asking. "allow-all": never ask.',
-    `mode = ${quote(values.mode)}`,
-    '# Tools that always run without asking, and tools that are always denied (deny wins).',
-    `allow_tools = ${list(values.allowTools)}`,
-    `deny_tools = ${list(values.denyTools)}`,
-    '',
-  ].join('\n');
-};
-
-export const SETTINGS_TEMPLATE = renderSettings();
+export { SETTINGS_TEMPLATE, renderSettings, type TemplateValues };
 
 const fail = (file: string, message: string): never => {
   throw new HarnessError('config_invalid', `${file}: ${message}`);
@@ -232,7 +170,12 @@ const readHintAfter = (file: string, raw: unknown): number | undefined => {
   return value as number;
 };
 
-export const parseSettings = (file: string, text: string): Settings => {
+/**
+ * Parses and validates settings.toml. `env` supplies the `${VAR}` references an
+ * MCP server's `env`, `headers` and `args` may contain, so a token never has to
+ * be written into the file.
+ */
+export const parseSettings = (file: string, text: string, env: NodeJS.ProcessEnv = process.env): Settings => {
   const root = parseToml(file, text);
   rejectOldSubagents(file, root.subagents);
   const legacy = root.model === undefined ? undefined : legacyEntry(readModel(file, root.model));
@@ -241,12 +184,14 @@ export const parseSettings = (file: string, text: string): Settings => {
   const maxSteps = readAgentLimit(file, root.agent, 'max_steps');
   const maxScriptCalls = readAgentLimit(file, root.agent, 'max_script_calls');
   const scriptHintAfter = readHintAfter(file, root.agent);
+  const mcp = readMcpServers(file, root.mcp, env);
   return {
     models, selectedModel, approval: readApproval(file, root.approval),
     ...(agents === undefined ? {} : { agents }),
     ...(maxSteps === undefined ? {} : { maxSteps }),
     ...(maxScriptCalls === undefined ? {} : { maxScriptCalls }),
     ...(scriptHintAfter === undefined ? {} : { scriptHintAfter }),
+    ...(mcp.length === 0 ? {} : { mcp }),
   };
 };
 

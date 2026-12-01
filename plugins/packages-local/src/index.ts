@@ -1,5 +1,5 @@
 import { resolve } from 'node:path';
-import { configObject, configString, definePlugin } from '@unagent/contracts';
+import { configObject, configString, definePlugin, type McpServerSpec } from '@unagent/contracts';
 import { syncCommands } from './commands.ts';
 import { PackageManager } from './manager.ts';
 import { createPluginCommand } from './menus.ts';
@@ -8,6 +8,7 @@ import { createSkillTool, skillsSection } from './skills.ts';
 export { PackageManager, type CatalogEntry } from './manager.ts';
 export { parseFrontmatter } from './frontmatter.ts';
 export { scanPackage, type Components, type PackageCommand, type Skill } from './scan.ts';
+export { readMcpFile, readPackageMcp, type PackageServer, type PackageServers, type ParseIssue } from './mcp.ts';
 export { fillTemplate } from './commands.ts';
 
 export interface PackagesLocalConfig {
@@ -38,5 +39,50 @@ export const packagesLocal = definePlugin<PackagesLocalConfig>({
     await packageCommands.sync();
     ctx.effect(() => manager.onChange(() => packageCommands.sync()));
     ctx.effect(() => packageCommands.dispose);
+
+    // A package's `.mcp.json` servers belong to that package: enabling it adds them,
+    // disabling or removing it takes them away again, and no other owner is touched.
+    const owners = new Set<string>();
+    let queue: Promise<void> = Promise.resolve();
+    const syncServers = (): void => {
+      queue = queue.then(async () => {
+        const mcp = ctx.tryGet('mcp');
+        if (mcp === undefined) return;
+        const next = new Set<string>();
+        for (const record of await manager.packages()) {
+          if (!record.enabled) continue;
+          const owner = `package:${record.id}`;
+          next.add(owner);
+          let specs: McpServerSpec[] = [];
+          try {
+            const components = await manager.components(record);
+            // The hub rejects a whole owner set when one name belongs to someone else,
+            // so a name another owner already declared is dropped here and reported;
+            // the rest of this package's servers still load.
+            const taken = new Map(mcp.servers().map((server) => [server.name, server.owner]));
+            for (const server of components.mcpServers) {
+              const holder = taken.get(server.name);
+              if (holder !== undefined && holder !== owner) {
+                manager.report(record.id, `MCP server "${server.name}" is already declared by ${holder}`);
+                continue;
+              }
+              specs.push({ ...server, owner });
+            }
+          } catch (error) {
+            specs = [];
+            manager.report(record.id, error);
+          }
+          await mcp.setServers(owner, specs).catch((error: unknown) => manager.report(record.id, error));
+        }
+        for (const owner of [...owners]) {
+          if (next.has(owner)) continue;
+          await mcp.setServers(owner, []).catch(() => undefined);
+        }
+        owners.clear();
+        for (const owner of next) owners.add(owner);
+      }).catch(() => undefined);
+    };
+    syncServers();
+    ctx.effect(() => manager.onChange(syncServers));
   },
 });

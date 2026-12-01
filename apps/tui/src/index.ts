@@ -1,4 +1,5 @@
-export { TuiApp, type TuiOptions } from './app.ts';
+export { TuiApp } from './app.ts';
+export type { TuiOptions } from './options.ts';
 export { LineInput, RawInput, type InputDriver, type InputHandlers } from './input.ts';
 export { layoutInput, wrap, type Layout } from './layout.ts';
 export { LineEditor, applyEditKey } from './line-editor.ts';

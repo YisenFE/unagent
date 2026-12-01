@@ -14,7 +14,7 @@ import { runTurn } from './turn.ts';
 export interface SessionConfig {
   approvalTimeoutMs: number;
   spillChars: number;
-  /** Requests estimated above this size fail the turn instead of being sent (no compaction before S6). */
+  /** Requests estimated above this size fail the turn instead of being sent. The daemon injects the selected model's window. */
   maxContextTokens: number;
   /** Calls one run_script may make; null means no limit. */
   maxScriptCalls: number | null;
@@ -25,7 +25,7 @@ export interface SessionConfig {
 export const DEFAULT_SESSION_CONFIG: SessionConfig = {
   approvalTimeoutMs: 5 * 60_000,
   spillChars: 30_000,
-  maxContextTokens: 200_000,
+  maxContextTokens: 1_000_000,
   maxScriptCalls: null,
   scriptHintEvery: 8,
 };

@@ -1,6 +1,7 @@
 import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { parseFrontmatter, text } from './frontmatter.ts';
+import { readPackageMcp, type PackageServer, type ParseIssue } from './mcp.ts';
 
 export interface Skill {
   /** As the model and slash commands see it: `<package>:<skill>`. */
@@ -25,7 +26,11 @@ export interface Components {
   description: string;
   skills: Skill[];
   commands: PackageCommand[];
-  /** Components this client does not load, e.g. "hooks", "MCP servers (.mcp.json)". */
+  /** `.mcp.json`: MCP servers the package brings, loaded while it is enabled. */
+  mcpServers: PackageServer[];
+  /** Entries of `.mcp.json` that were skipped, and why. */
+  mcpIssues: ParseIssue[];
+  /** Components this client does not load, e.g. "hooks". */
   unsupported: string[];
   /** The README's opening text, without headings, badges or HTML, for the package details. */
   readme?: string;
@@ -152,10 +157,11 @@ const scanCommands = async (root: string, pkg: string, manifest: Record<string, 
   return out;
 };
 
-const UNSUPPORTED: readonly [string, string, string][] = [
+/** A component the client does not load: a manifest key, and/or a path in the package (`null` for none). */
+const UNSUPPORTED: readonly [string, string | null, string][] = [
   ['agents', 'agents', 'agents (coming later)'],
   ['hooks', 'hooks/hooks.json', 'hooks (not supported)'],
-  ['mcpServers', '.mcp.json', 'MCP servers (coming later)'],
+  ['mcpServers', null, 'MCP servers declared in plugin.json (put them in .mcp.json)'],
   ['lspServers', '.lsp.json', 'LSP servers (not supported)'],
   ['outputStyles', 'output-styles', 'output styles (not supported)'],
   ['', 'monitors/monitors.json', 'monitors (not supported)'],
@@ -168,8 +174,13 @@ export const scanPackage = async (root: string, fallbackName: string): Promise<C
   const manifest = (await exists(manifestFile) ? JSON.parse(await readFile(manifestFile, 'utf8')) : {}) as Record<string, unknown>;
   const name = typeof manifest.name === 'string' && manifest.name !== '' ? manifest.name : fallbackName;
   const unsupported: string[] = [];
-  for (const [key, path, label] of UNSUPPORTED) if ((key !== '' && manifest[key] !== undefined) || await exists(join(root, path))) unsupported.push(label);
+  for (const [key, path, label] of UNSUPPORTED) {
+    const declared = key !== '' && manifest[key] !== undefined;
+    const present = path !== null && await exists(join(root, path));
+    if (declared || present) unsupported.push(label);
+  }
   const readme = await readmeExcerpt(root);
+  const mcp = await readPackageMcp(root, process.env);
   return {
     name,
     ...(readme === undefined ? {} : { readme }),
@@ -177,6 +188,8 @@ export const scanPackage = async (root: string, fallbackName: string): Promise<C
     ...(typeof manifest.version === 'string' ? { version: manifest.version } : {}),
     skills: await scanSkills(root, name, manifest),
     commands: await scanCommands(root, name, manifest),
+    mcpServers: mcp.servers,
+    mcpIssues: mcp.issues,
     unsupported,
   };
 };

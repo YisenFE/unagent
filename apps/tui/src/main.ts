@@ -1,21 +1,13 @@
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
-import { parseArgs } from 'node:util';
 import { asSessionId } from '@unagent/contracts';
 import { computeBuildId, defaultSocketPath, unagentHome } from '@unagent/protocol';
 import { TuiApp } from './app.ts';
+import { parseTuiArgs } from './args.ts';
 import { ensureDaemon, type LaunchResult } from './daemon-launcher.ts';
 
-const { values } = parseArgs({
-  options: {
-    socket: { type: 'string' },
-    session: { type: 'string' },
-    cwd: { type: 'string' },
-    plain: { type: 'boolean' },
-    'no-daemon': { type: 'boolean' },
-  },
-});
+const values = parseTuiArgs(process.argv.slice(2));
 const home = unagentHome();
 const socketPath = resolve(values.socket ?? defaultSocketPath(home));
 
@@ -42,7 +34,7 @@ const confirmInterrupt = async (activeTurns: number, reasons: string[]): Promise
   }
 };
 
-if (values['no-daemon'] !== true) {
+if (!values.noDaemon) {
   const logPath = join(home, 'daemon.log');
   try {
     const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
@@ -69,7 +61,7 @@ const app = new TuiApp({
   sessionId: values.session === undefined ? undefined : asSessionId(values.session),
   input: process.stdin,
   output: process.stdout,
-  ...(values.plain === true ? { interactive: false } : {}),
+  ...(values.plain ? { interactive: false } : {}),
 });
 // Raw mode delivers Ctrl-C as a key; this handler only fires in plain (piped) mode.
 process.on('SIGINT', () => void app.onInterruptKey());

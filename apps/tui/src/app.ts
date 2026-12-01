@@ -1,5 +1,5 @@
 import type { Readable, Writable } from 'node:stream';
-import type { CommandInfo, SessionEvent, SessionId, SessionSnapshot } from '@unagent/contracts';
+import type { CommandInfo, SessionEvent, SessionSnapshot } from '@unagent/contracts';
 import { CommandMenu, executeSlashCommand, parseSlashCommand, performAction, type CommandRunner } from './commands.ts';
 import { MenuPanel, PanelController } from './menu-panel.ts';
 import { LineInput, RawInput, type InputDriver, type InputHandlers, type MenuAction } from './input.ts';
@@ -18,20 +18,8 @@ import { ViewManager } from './views.ts';
 import { AgentNavigator } from './agent-nav.ts';
 import { ApprovalAnswerer } from './approval-answer.ts';
 import { buildView } from './view.ts';
-
-export interface TuiOptions {
-  socketPath: string;
-  cwd: string;
-  sessionId?: SessionId;
-  input: Readable;
-  output: Writable;
-  reconnectDelayMs?: number;
-  /** Raw-mode editing with a redrawn input box; defaults to true when both streams are TTYs. */
-  interactive?: boolean;
-  /** Defaults to `interactive` unless NO_COLOR is set. */
-  color?: boolean;
-  columns?: () => number;
-}
+import { isOpenable, openInBrowser } from './open-url.ts';
+import type { TuiOptions } from './options.ts';
 
 const DOUBLE_PRESS_MS = 1500;
 const APPROVAL_PROMPT_DELAY_MS = 150;
@@ -258,6 +246,16 @@ export class TuiApp {
     }
   }
 
+  /** Opens a browser login page; a scheme other than http(s) is refused, an opener that fails prints the URL. */
+  private openUrl(url: string): void {
+    if (!isOpenable(url)) {
+      this.screen.print(this.style.red(`✗ refusing to open ${sanitize(url)}`));
+      return;
+    }
+    this.screen.print(`${this.style.dim('opening')} ${sanitize(url)}`);
+    openInBrowser(url, (target) => this.screen.print(sanitize(target)));
+  }
+
   private readonly commandRunner: CommandRunner = {
     commands: () => this.menu.commands,
     run: (name, args) => this.client.runCommand(name, args),
@@ -267,6 +265,7 @@ export class TuiApp {
     error: (message) => this.style.red(`✗ ${message}`),
     sanitize,
     menu: (view) => this.panels.show(view),
+    openUrl: (url) => this.openUrl(url),
     refreshCommands: () => this.client.refreshCommands(),
   };
 

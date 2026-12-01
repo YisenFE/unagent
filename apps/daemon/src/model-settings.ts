@@ -1,6 +1,7 @@
 import { HarnessError, type PluginDefinition } from '@unagent/contracts';
 
-export const DEFAULT_CONTEXT_WINDOW = 200_000;
+/** Used only when settings.toml omits context_window; the file's explicit value always wins. */
+export const DEFAULT_CONTEXT_WINDOW = 1_000_000;
 export const PLACEHOLDER_KEY = 'replace-with-your-key';
 const DEFAULT_PLUGIN = 'model-openai-compat';
 const NAME = /^[a-z][a-z0-9-]{0,31}$/;

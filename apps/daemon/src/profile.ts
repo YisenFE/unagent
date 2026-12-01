@@ -5,8 +5,10 @@ import { HarnessError, type PluginDefinition, type PluginEntry } from '@unagent/
 import { approvalAuto } from '@unagent/plugin-approval-auto';
 import { approvalClient } from '@unagent/plugin-approval-client';
 import { commandsCore } from '@unagent/plugin-commands-core';
+import { compaction } from '@unagent/plugin-compaction';
 import { contextDefault } from '@unagent/plugin-context-default';
 import { loopDefault } from '@unagent/plugin-loop-default';
+import { mcpClient } from '@unagent/plugin-mcp-client';
 import { packagesLocal } from '@unagent/plugin-packages-local';
 import { pluginRunnerNode } from '@unagent/plugin-plugin-runner-node';
 import { pluginStoreLocal } from '@unagent/plugin-plugin-store-local';
@@ -29,8 +31,10 @@ export const BUILTIN_PLUGINS: Record<string, PluginDefinition<unknown>> = {
   'approval-auto': approvalAuto,
   'approval-client': approvalClient,
   'commands-core': commandsCore,
+  compaction,
   'context-default': contextDefault,
   'loop-default': loopDefault,
+  'mcp-client': mcpClient,
   'packages-local': packagesLocal,
   'plugin-runner-node': pluginRunnerNode,
   'plugin-store-local': pluginStoreLocal,
@@ -66,9 +70,15 @@ export const defaultProfile = (dataDir: string, settings: Settings): PluginEntry
   { plugin: toolsWeb },
   { plugin: toolsPlan },
   { plugin: commandsCore },
+  // Before packages-local: a package's .mcp.json servers are handed to the hub during its apply.
+  {
+    plugin: mcpClient,
+    config: { home: dataDir, ...(settings.mcp === undefined ? {} : { servers: settings.mcp }) },
+  },
   { plugin: packagesLocal, config: { home: dataDir } },
   { plugin: loopDefault, ...(settings.maxSteps === undefined ? {} : { config: { maxSteps: settings.maxSteps } }) },
-  { plugin: contextDefault },
+  // Compaction context: same full-history projection as context-default until /compact writes a checkpoint.
+  { plugin: compaction },
   { plugin: workspaceLocal },
   { plugin: promptDefault },
   { plugin: multiagentDefault },

@@ -94,6 +94,8 @@ export interface CommandRunner {
   sanitize: (text: string) => string;
   /** Opens or replaces the interactive list a command returned. */
   menu: (view: MenuView) => void;
+  /** Opens a URL in the user's browser; a client that cannot prints it instead. */
+  openUrl?: (url: string) => void;
   /** Fetches the command list again; a command may have added some (an install). */
   refreshCommands?: () => Promise<void>;
 }
@@ -103,6 +105,10 @@ export const performAction = (runner: CommandRunner, action: ClientAction | { ty
   if (action.type === 'exit') runner.exit();
   else if (action.type === 'print' && 'text' in action && typeof action.text === 'string') runner.print(runner.sanitize(action.text));
   else if (action.type === 'menu' && 'menu' in action && typeof action.menu === 'object' && action.menu !== null) runner.menu(action.menu as MenuView);
+  else if (action.type === 'open-url' && 'url' in action && typeof action.url === 'string') {
+    if (runner.openUrl === undefined) runner.print(runner.sanitize(action.url));
+    else runner.openUrl(action.url);
+  }
 };
 
 /** Echoes the typed command, rejects unknown names locally, runs it on the daemon and performs the returned actions. */

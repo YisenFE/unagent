@@ -14,7 +14,8 @@ describe('settings.toml', () => {
     expect(await loadSettings(file)).toEqual({ status: 'created', file });
     expect((await stat(file)).mode & 0o777).toBe(0o600);
     expect(await readFile(file, 'utf8')).toBe(SETTINGS_TEMPLATE);
-    expect(SETTINGS_TEMPLATE).toContain('context_window = 200000');
+    expect(SETTINGS_TEMPLATE).toContain('# context_window = 1000000');
+    expect(SETTINGS_TEMPLATE).not.toMatch(/^context_window = /m);
     await expect(loadSettings(file)).rejects.toThrow(/set model.api_key to your API key/);
   });
 
@@ -39,7 +40,7 @@ describe('settings.toml', () => {
     expect(parse(`${MODEL}web_search = true\n`).models[0]?.config).toMatchObject({ webSearch: true });
     expect(config).not.toHaveProperty('contextWindow');
     expect(parse(MODEL)).toEqual({
-      models: [{ name: 'default', plugin: 'model-openai-compat', description: '', contextWindow: 200_000, config: { baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash', apiKey: 'sk-secret' } }],
+      models: [{ name: 'default', plugin: 'model-openai-compat', description: '', contextWindow: 1_000_000, config: { baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash', apiKey: 'sk-secret' } }],
       selectedModel: 'default',
       approval: { mode: 'read-only', allowTools: [], denyTools: [] },
     });

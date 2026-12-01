@@ -23,12 +23,14 @@ const sourceText = (entry: CatalogEntry): string => {
 
 const clip = (text: string, max: number): string => (text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`);
 
-/** One line per skill and command, each with what it is for. */
+/** One line per skill, command and MCP server, each with what it is for. */
 const componentLines = (components: Components): string[] => [
   'What it adds:',
   ...components.skills.map((skill) => `• skill ${skill.id}${skill.description === '' ? '' : ` — ${clip(skill.description, 240)}`}`),
   ...components.commands.map((command) => `• /${command.id}${command.argumentHint === undefined ? '' : ` ${command.argumentHint}`}${command.description === '' ? '' : ` — ${clip(command.description, 160)}`}`),
-  ...(components.skills.length + components.commands.length === 0 ? ['• nothing this client loads yet'] : []),
+  ...components.mcpServers.map((server) => `• mcp ${server.name} — ${server.config.type === 'stdio' ? `local: ${server.config.command}` : `remote: ${server.config.url}`}`),
+  ...(components.skills.length + components.commands.length + components.mcpServers.length === 0 ? ['• nothing this client loads yet'] : []),
+  ...components.mcpIssues.map((issue) => `• mcp ${issue.server === '' ? '.mcp.json' : issue.server} not loaded — ${issue.message}`),
   ...(components.unsupported.length === 0 ? [] : [`Not loaded here: ${components.unsupported.join(', ')}`]),
 ];
 

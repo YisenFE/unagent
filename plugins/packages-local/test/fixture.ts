@@ -36,6 +36,11 @@ export const fixture = async () => {
     'plugins/notes/skills/summarize/SKILL.md': '---\nname: summarize\ndescription: Summarizes notes.\n---\nSummarize.\n',
     'plugins/notes/commands/today.md': '---\ndescription: Notes for today\nargument-hint: <topic>\n---\nWrite notes about $ARGUMENTS.\n',
     'plugins/notes/hooks/hooks.json': '{}',
+    'plugins/notes/.mcp.json': JSON.stringify({ mcpServers: {
+      'notes-mcp': { command: 'npx', args: ['-y', 'notes-server'], env: { LOG: 'debug' } },
+      'notes-http': { type: 'http', url: 'https://example.test/mcp' },
+      'needs-token': { url: 'https://example.test/mcp', headers: { Authorization: 'Bearer ${NOTES_TOKEN}' } },
+    } }),
   });
   return { base, home: join(base, 'home'), market: join(base, 'market'), remoteSha };
 };

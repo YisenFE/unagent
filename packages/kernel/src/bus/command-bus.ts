@@ -88,6 +88,10 @@ export class CommandBus {
     const methods: SessionHandle = {
       sessionId: session.id,
       signal: end.signal,
+      events: () => {
+        live();
+        return session.log.events;
+      },
       approvalPolicy: () => {
         live();
         return session.approvalPolicy();
