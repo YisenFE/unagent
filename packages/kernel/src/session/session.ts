@@ -1,4 +1,4 @@
-import { HarnessError, type CallId, type InputId, type JsonValue, type InputMode, type InputSource, type SessionApprovalPolicy, type SpawnHandle, type SessionEvent, type SessionId, type SessionInfo, type TurnId, type Workspace } from '@unagent/contracts';
+import { HarnessError, type CallId, type InputId, type JsonValue, type InputMode, type InputSource, type ModelChoice, type ModelDirectory, type SessionApprovalPolicy, type SpawnHandle, type SessionEvent, type SessionId, type SessionInfo, type TurnId, type Workspace } from '@unagent/contracts';
 import { runEmit } from '../host/hooks.ts';
 import type { Scope } from '../host/scope.ts';
 import { newInputId } from '../ids.ts';
@@ -10,6 +10,7 @@ import { createScriptHost } from '../scripts/host.ts';
 import { latestPolicy, normalizePolicy } from '../tools/session-policy.ts';
 import { isWorkflowTurn } from '../scripts/workflow.ts';
 import { runTurn } from './turn.ts';
+import { ModelSwitcher } from './model-switch.ts';
 
 export interface SessionConfig {
   approvalTimeoutMs: number;
@@ -62,6 +63,10 @@ export interface SessionInit {
   mountTools?: ReadonlySet<string>;
   /** `[agent] max_script_calls`; null or absent means no limit. */
   maxScriptCalls?: number | null;
+  /** The models this session may switch to; absent means it runs the profile's model only. */
+  models?: ModelDirectory;
+  /** Name of the profile's model, for `/model` to mark: what the session runs until it switches. */
+  defaultModel?: string;
 }
 
 const NO_SPAWN = (): SpawnHandle => {
@@ -91,6 +96,8 @@ export class Session {
   private approvalPolicyValue: SessionApprovalPolicy | null;
   /** Whether the running turn took an input with mode "workflow". */
   private workflowTurn = false;
+  /** The model this session runs and the switch to another one; see model-switch.ts. */
+  private readonly modelSwitch: ModelSwitcher;
 
   constructor(init: SessionInit) {
     this.init = init;
@@ -100,6 +107,11 @@ export class Session {
     this.depth = init.depth ?? 0;
     this.allowedTools = init.tools ?? null;
     this.approvalPolicyValue = latestPolicy(init.log.events);
+    this.modelSwitch = new ModelSwitcher({
+      scope: init.scope, log: init.log, contextLimit: init.config.maxContextTokens,
+      ...(init.models === undefined ? {} : { directory: init.models }),
+      ...(init.defaultModel === undefined ? {} : { defaultModel: init.defaultModel }),
+    });
     const store = init.scope.tryGet('pluginStore');
     this.mounts = new MountTable(init.scope, init.mountable ?? EMPTY_MOUNTS, init.log,
       store === undefined ? undefined : { store, createdBy: { sessionId: init.id, agent: init.name ?? 'main' } });
@@ -145,7 +157,7 @@ export class Session {
       reasoning: model?.reasoning ?? null,
       approval: policy,
       sessionApproval: this.approvalPolicyValue,
-      contextLimit: this.init.config.maxContextTokens,
+      contextLimit: this.modelSwitch.contextLimit(),
     };
   }
 
@@ -229,6 +241,32 @@ export class Session {
     if (next === null) this.pipeline.resetSessionAllows();
   }
 
+  /** The models this session may switch to; empty when the daemon configured none. */
+  models(): readonly ModelChoice[] {
+    return this.modelSwitch.list();
+  }
+
+  /** The model this session runs now; after resume, what its log says it last switched to. */
+  modelName(): string {
+    return this.modelSwitch.name();
+  }
+
+  /**
+   * Switches the model, logging `model/changed`; during a turn it waits for the
+   * next boundary so one assistant message never mixes two providers.
+   */
+  async setModel(name: string, by: string): Promise<'now' | 'next-turn'> {
+    this.assertOpen();
+    // A subagent runs the model its launcher composed for it, and may own `model` already.
+    if (this.depth > 0) throw new HarnessError('contract_violation', 'the model of a subagent session follows its launcher and cannot be changed');
+    return this.modelSwitch.set(name, by, this.stateValue === 'running');
+  }
+
+  /** Restores the model from the log on resume; the manager closes the session when it is gone. */
+  async restoreModel(): Promise<void> {
+    await this.modelSwitch.restore();
+  }
+
   subscribe(listener: (update: SessionUpdate) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -284,14 +322,14 @@ export class Session {
   private async drain(): Promise<void> {
     while (this.inbox.length > 0) {
       const inputIds = this.inbox.splice(0);
-      // A loop or context loaded during the previous turn takes over now, never mid-turn.
+      // A loop or context chosen during the previous turn takes over now, never mid-turn.
       await this.mounts.applyPending();
       // The mode comes from the logged inputs, so a resumed turn gets the same guidance.
       this.workflowTurn = isWorkflowTurn(this.log.events, inputIds);
       this.turnAbort = new AbortController();
       await runTurn({
         scope: this.init.scope, log: this.log, pipeline: this.pipeline, cwd: this.cwd,
-        maxContextTokens: this.init.config.maxContextTokens,
+        maxContextTokens: this.modelSwitch.contextLimit(),
         signal: this.turnAbort.signal, onDelta: (turnId, text) => this.publish({ kind: 'delta', turnId, text }),
         onReasoning: (turnId, text) => this.publish({ kind: 'reasoning', turnId, text }),
         sessionPolicy: () => this.approvalPolicyValue,
@@ -300,7 +338,10 @@ export class Session {
       }, inputIds);
       this.turnAbort = undefined;
       this.workflowTurn = false;
+      // A model chosen during the turn takes over at its boundary, before the next one starts.
+      await this.modelSwitch.applyPending();
     }
+    await this.modelSwitch.applyPending();
     this.stateValue = 'idle';
   }
 

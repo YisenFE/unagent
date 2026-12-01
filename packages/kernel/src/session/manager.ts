@@ -1,4 +1,4 @@
-import { HarnessError, PROMPT_CONTRACTS, SESSION_FORMAT_VERSION, WORKSPACE_CONTRACTS, type AgentKind, type AgentProfileSpec, type CallId, type PromptBuilder, type SessionId } from '@unagent/contracts';
+import { HarnessError, PROMPT_CONTRACTS, SESSION_FORMAT_VERSION, WORKSPACE_CONTRACTS, type AgentKind, type AgentProfileSpec, type CallId, type ModelDirectory, type PromptBuilder, type SessionId } from '@unagent/contracts';
 import { requireContract } from '../host/contracts.ts';
 import { loadPlugins } from '../host/plugin-host.ts';
 import { checkLoggedPluginEvents, runPluginRecovery } from '../host/plugin-events.ts';
@@ -47,6 +47,10 @@ export class SessionManager {
   private readonly teamTools: ReadonlySet<string>;
   private readonly catalog: PreparedCatalog;
   private readonly mounts: { registry: MountRegistry; tools: ReadonlySet<string> };
+  /** Every model a session may switch to; absent when the profile only ever runs one. */
+  private readonly models: ModelDirectory | undefined;
+  /** Name of the profile's model, so `/model` can mark it before the session switches. */
+  private readonly defaultModel: string | undefined;
   /** Open subagents of live sessions. */
   readonly tree: AgentTree;
   protected readonly live = new Map<SessionId, Session>();
@@ -55,9 +59,11 @@ export class SessionManager {
 
   constructor(
     profile: Scope, config: SessionConfig, events: PluginEventRegistry, teamTools: ReadonlySet<string>, catalog: PreparedCatalog,
-    mounts: { registry: MountRegistry; tools: ReadonlySet<string> }, now: () => number = Date.now,
+    mounts: { registry: MountRegistry; tools: ReadonlySet<string> }, models?: ModelDirectory, defaultModel?: string, now: () => number = Date.now,
   ) {
     this.mounts = mounts;
+    this.models = models;
+    this.defaultModel = defaultModel;
     this.profile = profile;
     this.config = config;
     this.events = events;
@@ -145,6 +151,8 @@ export class SessionManager {
     await runPluginRecovery(log, session.scope, this.events, id);
     try {
       await session.restoreMounts();
+      // Same rule for the model: a session that ran on a model the daemon no longer has fails here.
+      await session.restoreModel();
     } catch (error) {
       // Running it without the plugins it loaded would silently change how it behaves.
       await session.close();
@@ -217,6 +225,8 @@ export class SessionManager {
       spawnHandle: (callId, signal, args) => this.tree.handle(session, callId, signal, args),
       mountable: this.mounts.registry,
       mountTools: this.mounts.tools,
+      ...(this.models === undefined ? {} : { models: this.models }),
+      ...(this.defaultModel === undefined ? {} : { defaultModel: this.defaultModel }),
       maxScriptCalls: this.config.maxScriptCalls,
     });
     this.live.set(id, session);

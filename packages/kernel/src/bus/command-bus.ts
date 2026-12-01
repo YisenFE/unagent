@@ -101,6 +101,19 @@ export class CommandBus {
         this.require(principal, 'session.approve');
         await session.setApprovalPolicy(policy, principal.id);
       },
+      models: () => {
+        live();
+        return session.models();
+      },
+      model: () => {
+        live();
+        return session.modelName();
+      },
+      setModel: async (name) => {
+        live();
+        this.require(principal, 'session.command');
+        return session.setModel(name, principal.id);
+      },
       submit: async (text, mode) => {
         live();
         this.require(principal, 'session.command');

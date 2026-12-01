@@ -49,6 +49,11 @@ export interface SessionEventMap {
   'approval/resolved': { requestId: RequestId; callId: CallId; decision: ApprovalDecision; scope: ApprovalScope; by: string };
   /** The session's approval override changed; `null` resets it and clears tools allowed for the session. */
   'approval/policy-changed': { policy: SessionApprovalPolicy | null; by: string };
+  /**
+   * The model this session runs changed, at a turn boundary. Replayed on resume, so a
+   * conversation keeps its model across a daemon restart; `contextWindow` is its limit.
+   */
+  'model/changed': { model: string; provider: string; contextWindow: number; by: string };
   'tool/started': { callId: CallId };
   'tool/result': { callId: CallId; result: ToolResult };
   'tool/late-result': { callId: CallId };
@@ -95,6 +100,7 @@ export const DURABLE_EVENTS: ReadonlySet<SessionEventType> = new Set<SessionEven
   'tool/started',
   'approval/resolved',
   'approval/policy-changed',
+  'model/changed',
   'turn/completed',
   'log/repaired',
   'plugin/event',

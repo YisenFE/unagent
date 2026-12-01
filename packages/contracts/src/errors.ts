@@ -12,6 +12,8 @@ export type HarnessErrorCode =
   | 'unauthorized'
   | 'approval_not_pending'
   | 'command_not_found'
+  /** `/model <name>` named a model the daemon does not have. */
+  | 'model_unknown'
   /** A plugin used a kernel handle against its contract, e.g. ran a tool call twice. */
   | 'contract_violation'
   /** A handle was used after its turn or command ended. */

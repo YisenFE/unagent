@@ -103,7 +103,10 @@ describe('slash commands in the TUI', () => {
     await raw.initialize();
     const { sessionId } = await raw.client.call('session.create', { cwd: '/tmp' });
     expect(await raw.client.call('command.list', { sessionId })).toEqual({
-      commands: [expect.objectContaining({ name: 'approval' }), expect.objectContaining({ name: 'exit', aliases: ['quit'] }), expect.objectContaining({ name: 'workflow' })],
+      commands: [
+        expect.objectContaining({ name: 'approval' }), expect.objectContaining({ name: 'exit', aliases: ['quit'] }),
+        expect.objectContaining({ name: 'model', argumentHint: '[name]' }), expect.objectContaining({ name: 'workflow' }),
+      ],
     });
     expect(await raw.client.call('command.run', { sessionId, name: 'exit', args: '' })).toEqual({ actions: [{ type: 'exit' }] });
     const error = await raw.client.call('command.run', { sessionId, name: 'nope', args: '' }).catch((cause: unknown) => cause);

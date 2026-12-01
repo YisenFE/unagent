@@ -1,0 +1,183 @@
+import { definePlugin, type ModelProvider } from '@unagent/contracts';
+import { FakeModel, callTool, eventsOfType, hang, say, testProfile, type MemorySessionStore } from '@unagent/testkit';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createKernel, localPrincipal, type Kernel, type ModelEntrySpec } from '../src/index.ts';
+import { commandsCore } from '@unagent/plugin-commands-core';
+import { multiagentDefault } from '@unagent/plugin-multiagent-default';
+import type { PluginEntry, Services, SessionId } from '@unagent/contracts';
+
+const me = localPrincipal('test');
+const kernels: Kernel[] = [];
+afterEach(async () => {
+  for (const kernel of kernels.splice(0)) await kernel.dispose();
+});
+
+/** A model plugin standing in for model-openai-compat: it provides the provider it is given. */
+const entry = (name: string, provider: ModelProvider, contextWindow = 128_000, description = ''): ModelEntrySpec => ({
+  name,
+  provider: name,
+  description,
+  contextWindow,
+  plugin: definePlugin({
+    name: `model-${name}`,
+    provides: ['model'],
+    resolveConfig: () => undefined,
+    apply(ctx) {
+      ctx.provide('model', provider);
+    },
+  }),
+});
+
+/** Enough workspace for a subagent to spawn: it resolves a cwd and opens it. */
+const openWorkspace: Services['workspace'] = {
+  contract: 'workspace@1',
+  open: async (cwd) => ({
+    root: cwd,
+    fs: {
+      resolve: async (path) => (path.startsWith('/') ? path : `${cwd}/${path}`),
+      readText: async () => '', writeText: async () => undefined, glob: async () => [],
+    },
+    shell: { exec: async () => ({ exitCode: 0, stdout: '', stderr: '', timedOut: false }) },
+  }),
+};
+
+const boot = async (options: { models: ModelEntrySpec[]; selectedModel?: string; store?: MemorySessionStore; model?: ModelProvider; extra?: PluginEntry[]; workspace?: Services['workspace'] }) => {
+  const { plugins, store } = testProfile({
+    model: options.model ?? new FakeModel([]), store: options.store,
+    ...(options.workspace === undefined ? {} : { workspace: options.workspace }),
+  });
+  const kernel = await createKernel({
+    plugins: [...plugins, { plugin: commandsCore }, ...(options.extra ?? [])],
+    models: options.models,
+    ...(options.selectedModel === undefined ? {} : { selectedModel: options.selectedModel }),
+  });
+  kernels.push(kernel);
+  return { kernel, store: store as MemorySessionStore };
+};
+
+const ask = async (kernel: Kernel, sessionId: Parameters<Kernel['sessions']['require']>[0], text: string): Promise<void> => {
+  await kernel.sessions.require(sessionId).submit(text, 'test');
+  await kernel.sessions.require(sessionId).whenIdle();
+};
+
+describe('switching the model of a session', () => {
+  it('sends the next request to the new provider and follows its context window', async () => {
+    const alpha = new FakeModel([say('from alpha')]);
+    const beta = new FakeModel([say('from beta')]);
+    const { kernel } = await boot({ model: alpha, models: [entry('alpha', alpha, 1_000_000), entry('beta', beta, 128_000)], selectedModel: 'alpha' });
+    const session = await kernel.sessions.create({ cwd: '/w' });
+    expect(session.modelName()).toBe('alpha');
+    expect(session.info().contextLimit).toBe(1_000_000);
+
+    await ask(kernel, session.id, 'hi');
+    expect(alpha.requests).toHaveLength(1);
+
+    expect(await session.setModel('beta', 'test')).toBe('now');
+    expect(session.modelName()).toBe('beta');
+    expect(session.info().contextLimit).toBe(128_000);
+    const changed = eventsOfType(session.log.events, 'model/changed').at(-1);
+    expect(changed).toMatchObject({ model: 'beta', provider: 'beta', contextWindow: 128_000, by: 'test' });
+
+    await ask(kernel, session.id, 'again');
+    expect(beta.requests).toHaveLength(1);
+    expect(alpha.requests).toHaveLength(1);
+  });
+
+  it('waits for the turn boundary, so one assistant message never mixes providers', async () => {
+    const alpha = new FakeModel([hang([{ type: 'text.delta', text: 'thinking' }])]);
+    const beta = new FakeModel([say('from beta')]);
+    const { kernel } = await boot({ model: alpha, models: [entry('alpha', alpha), entry('beta', beta)], selectedModel: 'alpha' });
+    const session = await kernel.sessions.create({ cwd: '/w' });
+    await session.submit('hi', 'test');
+    await alpha.hanging();
+
+    expect(await session.setModel('beta', 'test')).toBe('next-turn');
+    expect(session.modelName()).toBe('alpha');
+    expect(eventsOfType(session.log.events, 'model/changed')).toHaveLength(0);
+
+    session.interrupt();
+    await session.whenIdle();
+    // The boundary came and the pending switch was applied there.
+    expect(session.modelName()).toBe('beta');
+    expect(eventsOfType(session.log.events, 'model/changed')).toHaveLength(1);
+  });
+
+  it('changes nothing for a name it does not have', async () => {
+    const alpha = new FakeModel([say('ok')]);
+    const { kernel } = await boot({ model: alpha, models: [entry('alpha', alpha)], selectedModel: 'alpha' });
+    const session = await kernel.sessions.create({ cwd: '/w' });
+    await expect(session.setModel('nope', 'test')).rejects.toMatchObject({ code: 'model_unknown' });
+    expect(session.modelName()).toBe('alpha');
+    expect(eventsOfType(session.log.events, 'model/changed')).toHaveLength(0);
+  });
+
+  it('keeps the model across a daemon restart', async () => {
+    const alpha = new FakeModel([say('from alpha')]);
+    const beta = new FakeModel([say('from beta'), say('after resume')]);
+    const first = await boot({ model: alpha, models: [entry('alpha', alpha), entry('beta', beta)], selectedModel: 'alpha' });
+    const session = await first.kernel.sessions.create({ cwd: '/w' });
+    await session.setModel('beta', 'test');
+    await ask(first.kernel, session.id, 'before');
+
+    const second = await boot({ model: alpha, models: [entry('alpha', alpha), entry('beta', beta)], selectedModel: 'alpha', store: first.store });
+    const { session: resumed } = await second.kernel.sessions.resume(session.id);
+    expect(resumed.modelName()).toBe('beta');
+    expect(resumed.info().contextLimit).toBe(128_000);
+    await ask(second.kernel, resumed.id, 'after');
+    expect(beta.requests).toHaveLength(2);
+    expect(alpha.requests).toHaveLength(0);
+  });
+
+  it('refuses to resume on a model the daemon no longer has', async () => {
+    const alpha = new FakeModel([say('ok')]);
+    const beta = new FakeModel();
+    const first = await boot({ model: alpha, models: [entry('alpha', alpha), entry('beta', beta)], selectedModel: 'alpha' });
+    const session = await first.kernel.sessions.create({ cwd: '/w' });
+    await session.setModel('beta', 'test');
+
+    const second = await boot({ model: alpha, models: [entry('alpha', alpha)], selectedModel: 'alpha', store: first.store });
+    await expect(second.kernel.sessions.resume(session.id)).rejects.toMatchObject({ code: 'config_invalid' });
+  });
+
+  it('refuses to switch a subagent, whose model is what its launcher composed', async () => {
+    const alpha = new FakeModel([callTool('subagent', { task: 't' }, 'c1'), say('child'), say('parent')]);
+    const beta = new FakeModel();
+    const { kernel, store } = await boot({
+      model: alpha, models: [entry('alpha', alpha), entry('beta', beta)], selectedModel: 'alpha',
+      extra: [{ plugin: multiagentDefault }], workspace: openWorkspace,
+    });
+    const parent = await kernel.sessions.create({ cwd: '/w' });
+    await parent.submit('go', 'test');
+    await parent.whenIdle();
+    const childId = (await store.list()).find((id) => id !== parent.id);
+    const child = childId === undefined ? undefined : kernel.sessions.get(childId as SessionId);
+    expect(child?.depth).toBe(1);
+    await expect(child?.setModel('beta', 'user')).rejects.toThrow(/follows its launcher/);
+  });
+
+  it('lists the models through /model and switches by name', async () => {
+    const alpha = new FakeModel([say('ok')]);
+    const beta = new FakeModel([say('ok')]);
+    const { kernel } = await boot({
+      model: alpha,
+      models: [entry('alpha', alpha, 1_000_000, 'The fast one.'), entry('beta', beta, 128_000, 'The careful one.')],
+      selectedModel: 'alpha',
+    });
+    const session = await kernel.sessions.create({ cwd: '/w' });
+
+    const listed = await kernel.bus.runCommand(me, session.id, 'model', '');
+    const menu = (listed.actions[0] as unknown as { type: string; menu: { title: string; items: { label: string; command?: string; preview?: string[] }[] } });
+    expect(menu.type).toBe('menu');
+    expect(menu.menu.title).toContain('now alpha');
+    expect(menu.menu.items.map((item) => item.label)).toEqual(['alpha  ✓', 'beta']);
+    expect(menu.menu.items[1]).toMatchObject({ command: 'model beta', preview: ['The careful one.'] });
+
+    const switched = await kernel.bus.runCommand(me, session.id, 'model', 'beta');
+    expect(switched.actions).toEqual([{ type: 'print', text: 'model: beta (128k) · switched' }]);
+    expect(session.modelName()).toBe('beta');
+
+    const unknown = await kernel.bus.runCommand(me, session.id, 'model', 'nope');
+    expect(JSON.stringify(unknown.actions)).toContain('there is no model named');
+    expect(JSON.stringify(unknown.actions)).toContain('available: alpha, beta');
+  });
+});

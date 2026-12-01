@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { HarnessError, type PluginDefinition, type PluginEntry } from '@unagent/contracts';
+import type { ModelEntrySpec } from '@unagent/kernel';
 import { approvalAuto } from '@unagent/plugin-approval-auto';
 import { approvalClient } from '@unagent/plugin-approval-client';
 import { commandsCore } from '@unagent/plugin-commands-core';
@@ -56,6 +57,22 @@ const mainModel = (settings: Settings): PluginEntry => {
   const entry = selectedModel(settings);
   return { plugin: BUILTIN_PLUGINS[entry.plugin] as PluginDefinition<unknown>, config: entry.config };
 };
+
+/**
+ * Every configured model `/model` may switch to: the same entries the profile and
+ * the subagent catalog use. `only` keeps those of one plugin, because a switch to
+ * another plugin loses the provider-scoped `raw` blocks in the history (signed
+ * thinking, server-side web search) — cross-provider switching comes later.
+ */
+export const modelEntries = (settings: Settings, only?: string): ModelEntrySpec[] => settings.models.filter((entry) => only === undefined || entry.plugin === only).map((entry) => ({
+  name: entry.name,
+  // An explicit [models.x] entry is its own endpoint: its own base_url, its own key.
+  provider: entry.name,
+  description: entry.description,
+  contextWindow: entry.contextWindow,
+  plugin: BUILTIN_PLUGINS[entry.plugin] as PluginDefinition<unknown>,
+  config: entry.config,
+}));
 
 /** Default profile built from ~/.unAgent/settings.toml: JSONL store under the data dir, client approvals. */
 export const defaultProfile = (dataDir: string, settings: Settings): PluginEntry[] => [

@@ -29,6 +29,15 @@ describe('status rows', () => {
     ]);
   });
 
+  it('follows a /model switch: the name and the context denominator change together', () => {
+    const tracker = new StatusTracker();
+    tracker.attached(info({ contextLimit: 1_000_000 }));
+    tracker.apply(usage(500_000, 1_000));
+    tracker.apply(event({ type: 'model/changed', model: 'deepseek-v4-pro', provider: 'big', contextWindow: 128_000, by: 'user' }));
+    expect(statusRows(tracker.state, extra, plain, 200)[0]).toBe('deepseek-v4-pro · thinking high · context 391% 500k/128k');
+    expect(tracker.state.info?.contextLimit).toBe(128_000);
+  });
+
   it('shows zero tokens instead of "none yet" before the first request, and "connecting" only while detached', () => {
     expect(statusRows(emptyStatus(), extra, plain, 200)[0]).toBe('connecting to daemon…');
     const tracker = new StatusTracker();

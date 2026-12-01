@@ -1,0 +1,33 @@
+import type { ModelProvider } from './model.ts';
+
+/** One model a session may run, as `/model` lists it. */
+export interface ModelChoice {
+  /** The name `/model <name>` takes: lowercase letters, digits and dashes. */
+  name: string;
+  /** The endpoint it comes from, e.g. "deepseek"; the same for every model that endpoint serves. */
+  provider: string;
+  /** What it is good at, shown in the list and read by an agent that picks a model. */
+  description: string;
+  /** Requests estimated above this many prompt tokens fail instead of being sent. */
+  contextWindow: number;
+}
+
+export interface OpenedModel {
+  choice: ModelChoice;
+  provider: ModelProvider;
+}
+
+/**
+ * Every model the daemon may run, and how to get a provider for one. The kernel
+ * builds it from the settings file (and, later, from what each endpoint serves);
+ * plugins see it only through `SessionHandle`.
+ */
+export interface ModelDirectory {
+  list(): ModelChoice[];
+  /**
+   * A provider for `name`. The first call loads it, later calls reuse it; a
+   * failed load is not cached, so it can be retried. Throws `model_unknown`
+   * for a name the directory does not have.
+   */
+  open(name: string): Promise<OpenedModel>;
+}

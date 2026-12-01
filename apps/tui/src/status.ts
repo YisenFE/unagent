@@ -36,8 +36,15 @@ export class StatusTracker {
 
   apply(event: SessionEvent): void {
     if (event.type === 'model/usage') this.state = { ...this.state, usage: addUsage(this.state.usage, event.usage) };
+    else if (event.type === 'model/changed') this.onModel(event.model, event.contextWindow);
     else if (event.type === 'approval/requested') this.requestTools.set(event.requestId, event.name);
     else if (event.type === 'approval/resolved') this.onResolved(event.requestId, event.decision === 'allow' && event.scope === 'session');
+  }
+
+  /** A switch changes both the name and the denominator of the context row, so the bar follows it. */
+  private onModel(model: string, contextLimit: number): void {
+    if (this.state.info === null) return;
+    this.state = { ...this.state, info: { ...this.state.info, model, contextLimit } };
   }
 
   private onResolved(requestId: RequestId, sessionAllow: boolean): void {

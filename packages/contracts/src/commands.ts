@@ -1,4 +1,5 @@
 import type { SessionApprovalPolicy } from './approval.ts';
+import type { ModelChoice } from './model-directory.ts';
 import type { InputMode, SessionEvent } from './events.ts';
 import type { Disposer, JsonValue, SessionId } from './ids.ts';
 
@@ -63,6 +64,16 @@ export interface SessionHandle {
   approvalPolicy(): SessionApprovalPolicy | null;
   /** Sets or (with null) resets the override. Needs the session.approve grant. */
   setApprovalPolicy(policy: SessionApprovalPolicy | null): Promise<void>;
+  /** The models this session may switch to, as `/model` lists them. */
+  models(): readonly ModelChoice[];
+  /** The name of the model this session runs now: the one it switched to, or the profile's. */
+  model(): string;
+  /**
+   * Switches the model, logging `model/changed`; during a turn it waits for the
+   * next boundary so one message never mixes two providers. Needs the
+   * session.command grant. Throws `model_unknown` for a name it does not have.
+   */
+  setModel(name: string): Promise<'now' | 'next-turn'>;
   /**
    * Submits `text` as the user's input, as if typed, with an optional mode for the turn that takes it.
    * Needs the session.command grant. Used by commands such as /workflow <prompt>.
