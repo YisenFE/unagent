@@ -1,0 +1,126 @@
+# Plugins and tools
+
+Scope: every workspace package under `plugins/*` and the plugin runtime contract that wires their tools, commands, services, prompts and hooks into the daemon/kernel. The default built-in wiring lives in `apps/daemon/src/profile.ts`.
+
+## Plugin contract
+
+The identity helper and shape live in `packages/contracts/src/plugin.ts` (`definePlugin`, `PluginDefinition<C>`, `PluginContext`, `Services`, `ServiceKey`).
+
+- `definePlugin({...})` only preserves the config type; a plugin needs `name`, `resolveConfig(raw)` and `apply(ctx, config)`.
+- `resolveConfig` validates untrusted/raw config and fills defaults. Use the `configObject`, `configEnum`, `configString`, `configNumber` helpers from `@unagent/contracts` and throw `HarnessError('config_invalid', ...)` on bad input.
+- `provides` declares `Services` keys the plugin implements; `inject` declares keys that must exist first. Activation is topologically ordered by service key in `packages/kernel/src/host/plugin-host.ts` (`loadPlugins`, `order`). Missing providers fail with `plugin_missing_dependency`, cycles with `plugin_cycle`, duplicate providers with `plugin_duplicate_service`.
+- In `apply`, call `ctx.provide(key, impl)`, `ctx.get(key)`, or `ctx.tryGet(key)`. Available service keys are the `Services` interface in `packages/contracts/src/plugin.ts` (`tools`, `commands`, `model`, `store`, `approver`, `workspace`, `prompt`, `mcp`, `pluginStore`, `pluginRunner`, and others).
+- Registries return disposers. Register through `ctx.effect(() => ctx.get('tools').register(tool))` or the equivalent `commands` registry; effects are undone on unload, and a failed activation rolls already-active plugins back in reverse order.
+- `PluginContext` also offers:
+  - `section(build)`: append a dynamic system-prompt section per request.
+  - `hook('tool/execute', handler)`: waterfall hook; call `next` or short-circuit.
+  - `stage('tool/before-approval' | 'tool/after-execute', handler)`: fixed pipeline gates; approval gates can only tighten.
+  - `on('session/event', listener)`: isolated observer.
+- Tools are `ToolDefinition` objects (input JSON schema, annotations such as `readOnly`, `execute`) from `@unagent/contracts`; `plugins/tools-plan/src/index.ts` is a compact registration example.
+- Optional definition fields: `description` (shown for runtime-loadable plugins), `events` + `recover` for plugin-owned session events, and `modelEffortLevels`.
+
+## Built-in daemon profile
+
+`apps/daemon/src/profile.ts` is the built-in wiring point.
+
+- `BUILTIN_PLUGINS` maps profile names (e.g. `'tools-fs'`, `'plugin-runner-node'`) to plugin factories. Add a new built-in here.
+- `defaultProfile(dataDir, settings)` returns the ordered `PluginEntry[]` used by the settings-based daemon (`apps/daemon/src/main.ts` calls it unless `--profile` is passed). Order still must satisfy `inject`; comments mark deliberate ordering such as `mcp-client` before `packages-local`.
+- The model plugin is not a fixed entry: `mainModel(settings)` looks up `selectedModel(settings).plugin` in `BUILTIN_PLUGINS`, so `model-anthropic` / `model-openai-compat` activate through `[selected_model]` / `[models.x]`.
+- `context-default` and `approval-auto` are in `BUILTIN_PLUGINS` but absent from `defaultProfile`: `compaction` provides `context`, and `approval-client` is the default approver. `approval-auto` exists for tests/trusted automation policies.
+- Operator-authored profiles load via `loadProfileFile` (`apps/daemon/src/profile.ts`) and the daemon `--profile <file>` flag (`apps/daemon/src/main.ts`). JSON shape: `{ "plugins": [{ "use": "./my-plugin.ts", "config": {} }] }`. A non-built-in `use` must start with `.` or `/`, resolves relative to the profile file, and must default-export a `PluginDefinition`. This is trusted operator code, distinct from model-written runtime plugins.
+
+## Dependency boundaries
+
+Enforced by `scripts/check-deps.ts` (`pnpm check:deps`) and `rslint.config.ts` (`pnpm lint`):
+
+- Plugin runtime `dependencies` may contain `@unagent/contracts` (`workspace:*`) and genuine third-party packages only. Existing third-party examples: `ajv` (`plugins/validator-ajv`), `@anthropic-ai/sdk` (`plugins/model-anthropic`), `@modelcontextprotocol/sdk` (`plugins/mcp-client`).
+- Package manifests must not depend on `@unagent/kernel` or any `@unagent/plugin-*`; `check-deps.ts` fails on those dependency entries.
+- Lint bans imports of `@unagent/kernel`, `@unagent/kernel/*`, and `@unagent/plugin-*` in `plugins/*/src/**/*.ts`. Shared plugin-to-plugin code belongs in `@unagent/contracts` (see the rationale comment in `plugins/context-default/src/index.ts`).
+- Plugin tests may import `@unagent/kernel`, `@unagent/testkit`, and `@unagent/conformance`; put those in `devDependencies` (example: `plugins/mcp-client/package.json`). The lint import ban targets `src` only.
+
+## Package catalog
+
+Workspace naming: directory `plugins/<kebab-name>` → package `@unagent/plugin-<kebab-name>`. Trap: `plugins/plugin-store-local` and `plugins/plugin-runner-node` become `@unagent/plugin-plugin-store-local` / `@unagent/plugin-plugin-runner-node` (doubled `plugin-`).
+
+| Plugin directory | Owns |
+| --- | --- |
+| `plugins/commands-core` | Built-in slash commands in `src/index.ts` (`exit`), `init.ts` (`/init [focus]`), `approval.ts`, `model.ts`, `code.ts` (`/code`, alias `/ptc`), `workflow.ts` (`/workflow <prompt>`). Registers via the `commands` service. |
+| `plugins/prompt-default` | `prompt` service; default system prompt (`src/prompt.ts`) and layered `AGENTS.md` discovery (`src/agents-files.ts`). |
+| `plugins/context-default` | `context` provider built on `deriveMessages` from contracts; reference default context projection. |
+| `plugins/compaction` | Provides `context` and `contextCompactor`; `/compact` (`src/index.ts`), checkpoint/project event handling (`src/project.ts`), salvage and summary. |
+| `plugins/loop-default` | `agentLoop` service: turn loop, step/parallel-tool config. |
+| `plugins/multiagent-default` | `multiagent` service, subagent catalog and team/task tools (`src/agents.ts`, `src/team-tools.ts`). |
+| `plugins/validator-ajv` | `validator` service, JSON-schema validation via `ajv`. |
+| `plugins/tools-fs` | File tools: `read_file`, `write_file`, `edit_file`, `list_dir`, `glob`, `grep` (`src/tools.ts`). |
+| `plugins/tools-shell` | `shell` plus background `shell_output` / `shell_kill`; timeout config. |
+| `plugins/tools-web` | Public web page fetch/HTML-to-text (`src/fetch.ts`, `src/html.ts`). |
+| `plugins/tools-plan` | `update_plan` per-agent checklist; minimal definePlugin example. |
+| `plugins/workspace-local` | `workspace` service: workspace root, path boundary (`src/boundary.ts`), sandbox/exec (`src/sandbox.ts`, `src/shell.ts`), background processes. |
+| `plugins/approval-auto` | Scripted `approver` with `policy: allow | deny | read-only`; automation/tests. |
+| `plugins/approval-client` | Default `approver` + `approvalInbox` that prompts through the daemon/TUI client. |
+| `plugins/model-anthropic` | `model` provider for Anthropic Messages; effort ladder and message/tool mapping. |
+| `plugins/model-openai-compat` | `model` provider for OpenAI-compatible chat/SSE endpoints. |
+| `plugins/model-source-http` | `modelSource`: discovers models from configured HTTP endpoints for `/model`. |
+| `plugins/mcp-client` | `mcp` hub for MCP servers; syncs MCP tools/commands, stdio/HTTP, OAuth login (`src/hub.ts`, `src/tools.ts`, `src/oauth.ts`). |
+| `plugins/packages-local` | Runtime package/skill installs from sources/marketplaces; `SKILL.md` loader and `skill` tool confined to the skill directory (`src/skills.ts`), package/MCP wiring (`src/manager.ts`, `src/mcp.ts`). |
+| `plugins/store-jsonl` | `store` service: JSONL session event log under the data directory. |
+| `plugins/plugin-store-local` | `pluginStore`: immutable hashed storage of model-written plugins. |
+| `plugins/plugin-runner-node` | `pluginRunner`: executes model-written plugins in a sandboxed child Node process (`src/child.mjs`). |
+
+## Change scenes
+
+| Scene | Start at |
+| --- | --- |
+| Plugin API, service keys, hook stages, config helpers | `packages/contracts/src/plugin.ts` |
+| Activation order, provide/inject enforcement, unload/rollback | `packages/kernel/src/host/plugin-host.ts` |
+| Built-in registry or default plugin set/order | `apps/daemon/src/profile.ts` |
+| `/init`, `/code`, `/workflow`, other core commands | `plugins/commands-core/src/` |
+| Tool schema/behavior or tool pipeline hooks | the matching `plugins/tools-*` package + `packages/contracts/src/tool.ts` |
+| Workspace escape/symlink/sandbox/background-shell checks | `plugins/workspace-local/src/` |
+| Approval enforcement | `plugins/approval-auto`, `plugins/approval-client` |
+| Model providers, mapping, SSE, discovery | `plugins/model-anthropic`, `plugins/model-openai-compat`, `plugins/model-source-http` |
+| MCP servers/tools/OAuth | `plugins/mcp-client/src/` |
+| Skills `SKILL.md`, package installs, marketplace sources | `plugins/packages-local/src/skills.ts`, `src/manager.ts` |
+| Session persistence/recovery | `plugins/store-jsonl/src/jsonl-store.ts` |
+| Model-written plugin storage/execution | `plugins/plugin-store-local`, `plugins/plugin-runner-node` |
+| Context projection, compaction, loop, multiagent | `plugins/context-default`, `plugins/compaction`, `plugins/loop-default`, `plugins/multiagent-default` |
+| Import/dependency rules | `scripts/check-deps.ts`, `rslint.config.ts` |
+
+## Add a built-in workspace plugin
+
+1. Create `plugins/<kebab-name>/package.json` with `"name": "@unagent/plugin-<kebab-name>"`, `"private": true`, `"type": "module"`, and exports `{ ".": "./src/index.ts" }`; add `"@unagent/contracts": "workspace:*"` under `dependencies`. No build step runs: Node `>=22.18` executes TypeScript sources directly.
+2. Export the factory from `plugins/<kebab-name>/src/index.ts` with `definePlugin`, explicit `resolveConfig`, and registrations inside `apply`; declare `inject`/`provides` service keys and return disposers through `ctx.effect`.
+3. Run `pnpm install` so the workspace symlink exists.
+4. Wire it in `apps/daemon/src/profile.ts`: import the factory and add it to `BUILTIN_PLUGINS`; also append a `defaultProfile` entry when it should load by default, after the services it injects.
+5. Add colocated tests under `plugins/<kebab-name>/test/`; use relative `../src/index.ts` imports for pure unit tests, or `@unagent/testkit` (`testProfile`, `toolsPlugin`, `servicePlugin`, `FakeModel`, `say`) and `@unagent/kernel` in dev dependencies for full-profile flows.
+6. If daemon/TUI/protocol surfaces change, follow the vertical slice in root `AGENTS.md` (contracts → kernel → protocol → daemon → TUI).
+
+For a standalone plugin without a workspace package, point the daemon at a profile file using `--profile` and reference a local `./...` or `/...` module that default-exports the definition.
+
+## Test commands
+
+Vitest includes `plugins/*/test/**/*.test.ts` (`vitest.config.ts`); plugin packages define no separate test script.
+
+```sh
+pnpm vitest run plugins/tools-plan/test/plan.test.ts   # one file
+pnpm vitest run plugins/mcp-client                     # one plugin tree
+pnpm test                                              # all workspace tests once
+pnpm typecheck                                         # tsconfig.json includes plugins/*/src and test
+pnpm lint                                              # includes the plugin import ban
+pnpm check:deps                                        # plugin manifest boundary check
+```
+
+Reusable conformance suites for loops, context providers and MCP live in `packages/conformance/src/`; `plugins/loop-default/test/conformance.test.ts` and `plugins/context-default/test/conformance.test.ts` run them against the defaults.
+
+## Update triggers
+
+Update this index when:
+
+- a package is added, removed, renamed, or its exported factory/plugin `name` changes;
+- a built-in enters or leaves `BUILTIN_PLUGINS` or `defaultProfile`, including ordering changes;
+- `PluginDefinition`, `PluginContext`, `Services`, hook stages or config helpers change in `packages/contracts/src/plugin.ts`;
+- the activation/disposal behavior in `packages/kernel/src/host/plugin-host.ts` changes;
+- the plugin dependency rules in `scripts/check-deps.ts` or `rslint.config.ts` change;
+- core slash commands (`/init`, `/code`, `/workflow`, `/model`, `/approval`) are added or renamed;
+- `SKILL.md` loading/confinement or package/MCP ownership in `plugins/packages-local` changes;
+- plugin test locations, testkit helpers or conformance entry points move.

@@ -20,6 +20,8 @@ export const BASE_PROMPT = [
   'Use the provided tools to read, change and test files. Paths are relative to the workspace root.',
   'Every tool call may be denied by the user; when that happens, choose another approach or ask.',
   'A tool result marked "interrupted" may mean the action partially ran; check state before retrying.',
+  'When the user asks to initialize or maintain repository knowledge, default to a concise root AGENTS.md plus routed .agents/ docs; the /init command starts the full harness workflow.',
+  'When you start subagents or collaborating agents, close each finished one with agent_close once its result is integrated; before your final answer, use agent_list and close leftovers unless the user asked to keep them.',
 ].join('\n');
 
 /** Builds a prompt builder with injectable home paths, useful for tests and daemon config. */

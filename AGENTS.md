@@ -42,13 +42,7 @@ pnpm vitest run plugins/prompt-default/test/prompt.test.ts
 pnpm vitest run apps/tui/test/commands.test.ts
 ```
 
-Useful applications:
-
-```sh
-pnpm tui                  # run the terminal UI
-pnpm daemon               # run the daemon entry point
-pnpm smoke-model          # model smoke script, when model settings exist
-```
+Useful applications are `pnpm tui` for the terminal UI and `pnpm daemon` for the daemon entry point. When model settings exist, run the smoke script directly with `node scripts/smoke-model.ts`.
 
 For small changes, run the targeted test file plus `pnpm typecheck` and
 `pnpm lint`. For cross-package, plugin, daemon/TUI protocol, or session/event
@@ -162,6 +156,15 @@ instruction files unless the project explicitly changes that compatibility polic
 Installed package Skills use `SKILL.md` plus the `skill` tool. Keep skill file
 reads confined to the skill directory and preserve size/link traversal checks.
 
+For knowledge ownership, document templates and size budgets, read
+[`.agents/CONTRIBUTING.md`](.agents/CONTRIBUTING.md) before adding or moving
+durable agent docs. The built-in `/init [focus]` command starts the
+harness-creation workflow. `CLAUDE.md` is a compatibility symlink to this file;
+keep `AGENTS.md` as the source of truth. The path/keyword router in
+[section 9](#9-routing-table-touched-path-first) indexes every domain doc,
+nested package guide and runbook; the harness decision is
+[ADR 0001](.agents/adr/0001-cross-vendor-agent-knowledge-harness.md).
+
 ## 7. Files and git workflow
 
 - `docs/` is intentionally gitignored for local design notes and research.
@@ -191,19 +194,25 @@ reads confined to the skill directory and preserve size/link traversal checks.
 - Background shells, daemon processes, MCP servers, and cloned package processes
   need deterministic cleanup/disposal paths.
 
-## 9. Practical change map
+## 9. Routing table (touched path first)
 
-| Task | Start here |
-| --- | --- |
-| Change system prompt or AGENTS discovery | `plugins/prompt-default/src/` |
-| Add a built-in slash command | `plugins/commands-core/src/`, contracts commands, TUI command handling |
-| Add a model/tool/session event | `packages/contracts/src/events.ts` and kernel emission/projection |
-| Change session lifecycle or subagents | `packages/kernel/src/session/` |
-| Change RPC methods | `packages/protocol/src/methods.ts`, daemon `connection.ts`, TUI client/probe |
-| Change daemon settings/model selection | `apps/daemon/src/settings.ts`, `model-settings.ts`, `profile.ts` |
-| Change markdown/rendering/input | `apps/tui/src/markdown/`, `render.ts`, `screen.ts`, `input.ts` |
-| Add a filesystem/shell/web tool | corresponding `plugins/tools-*` package |
-| Add installable Skill/package behavior | `plugins/packages-local/src/` |
-| Enforce a new architecture rule | `scripts/check-deps.ts` and/or `rslint.config.ts` |
+Start from the path being changed, then match keywords. Each owner document
+carries the verified file map, traps and targeted commands.
 
-When unsure, read the nearest source file and its colocated tests before editing.
+| Touched path | Keywords | Read first |
+| --- | --- | --- |
+| `packages/contracts/src/**` | event, command, tool, `Services`, plugin contract, version constants | [Kernel runtime](.agents/domains/kernel-runtime/index.md) |
+| `packages/kernel/src/**` | session, turn, agent tree/team, command bus, model call, pipeline, script, mounts | [`packages/kernel/AGENTS.md`](packages/kernel/AGENTS.md), then the [domain doc](.agents/domains/kernel-runtime/index.md) |
+| `packages/protocol/src/**` | RPC methods/notifications, peer framing, errors, socket/home paths, build hash | [Daemon RPC](.agents/domains/daemon-rpc/index.md) |
+| `apps/daemon/src/**` | startup, `connection.ts`, profile, `settings.toml`, model entries, attachments, restart/shutdown | [`apps/daemon/AGENTS.md`](apps/daemon/AGENTS.md), then the [domain doc](.agents/domains/daemon-rpc/index.md) |
+| `apps/tui/src/**` | terminal, raw input, screen/layout, markdown, render, menus/pickers, approvals, probe/launcher | [`apps/tui/AGENTS.md`](apps/tui/AGENTS.md), then the [TUI domain](.agents/domains/tui/index.md) |
+| `plugins/*/src/**` | plugin, tool, service key, hook/stage, model provider, MCP, skill/package, workspace sandbox | [Plugins and tools](.agents/domains/plugins-and-tools/index.md) |
+| `plugins/prompt-default/**` | system prompt, `AGENTS.md` discovery, user-global instructions | Section 6 above; `plugins/prompt-default/src/agents-files.ts` |
+| `plugins/commands-core/**` | built-in slash commands such as `/init`, `/code`, `/workflow` | [Plugins and tools catalog](.agents/domains/plugins-and-tools/index.md#package-catalog) |
+| `package.json`, `pnpm-workspace.yaml`, `tsconfig.json`, `scripts/check-deps.ts`, `rslint.config.ts`, `vitest.config.ts` | workspace scripts, layering bans, lint thresholds/rules, test globs/timeouts | [Verification runbook](.agents/runbooks/verification.md) |
+| root `test/**` | acceptance, crash recovery, `check-deps` test, shared daemon support | [Verification runbook](.agents/runbooks/verification.md); [Kernel runtime](.agents/domains/kernel-runtime/index.md) |
+| `AGENTS.md`, `.agents/**` | knowledge harness, routing, ADR, doc templates and budgets | [`.agents/CONTRIBUTING.md`](.agents/CONTRIBUTING.md) |
+
+When unsure, read the nearest source file and its colocated tests before
+editing. Working with cwd inside a package or app also loads its nested
+`AGENTS.md` through the Git-root-to-cwd discovery chain.

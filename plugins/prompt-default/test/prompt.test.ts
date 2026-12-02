@@ -121,6 +121,11 @@ describe('layered AGENTS.md prompt files', () => {
     expect(result.section).not.toContain('ROOT_rrrrrr');
   });
 
+  it('includes agent cleanup hygiene in the base prompt', () => {
+    expect(BASE_PROMPT).toContain('close each finished one with agent_close');
+    expect(BASE_PROMPT).toContain('use agent_list and close leftovers');
+  });
+
   it('returns the base prompt when no AGENTS.md exists and appends the section through the builder', async () => {
     const { crossHome, ownHome, pkg } = await setup();
     const emptyBuilder = createPromptBuilder({ crossAgentHome: crossHome, unagentHome: ownHome });

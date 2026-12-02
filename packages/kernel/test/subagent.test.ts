@@ -49,7 +49,8 @@ describe('multiagent@1', () => {
     const parent = await k.sessions.create({ cwd: ROOT });
     await parent.submit('delegate it', 'test');
     await parent.whenIdle();
-    expect(eventsOfType(parent.log.events, 'tool/result')[0]?.result).toEqual({ status: 'ok', output: { agent: 'agent-1', answer: '42 files' } });
+    expect(eventsOfType(parent.log.events, 'tool/result')[0]?.result).toMatchObject({ status: 'ok', output: { agent: 'agent-1', answer: '42 files', open: true } });
+    expect((eventsOfType(parent.log.events, 'tool/result')[0]?.result as { output?: { cleanup?: string } }).output?.cleanup).toContain('agent_close');
     const [childId] = await children(store, parent.id);
     expect(childId).toBeDefined();
     const created = store.events(childId as SessionId).find((event) => event.type === 'session/created');
@@ -129,7 +130,7 @@ describe('multiagent@1', () => {
     await parent.submit('go', 'test');
     await parent.whenIdle();
     const results = eventsOfType(parent.log.events, 'tool/result').map((event) => event.result);
-    expect(results[0]).toEqual({ status: 'ok', output: { agent: 'helper', answer: 'first answer' } });
+    expect(results[0]).toMatchObject({ status: 'ok', output: { agent: 'helper', answer: 'first answer', open: true } });
     expect(results[1]).toEqual({ status: 'ok', output: { agent: 'helper', answer: 'second answer' } });
     expect(results[2]).toEqual({ status: 'ok', output: [{ name: 'helper', kind: 'subagent', state: 'idle' }] });
     expect(results[3]).toEqual({ status: 'ok', output: 'closed helper' });

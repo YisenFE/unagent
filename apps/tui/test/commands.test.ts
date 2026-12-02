@@ -171,6 +171,7 @@ describe('slash commands in the TUI', () => {
         expect.objectContaining({ name: 'approval', selection: 'run' }),
         expect.objectContaining({ name: 'code', aliases: ['ptc'], selection: 'run' }),
         expect.objectContaining({ name: 'exit', aliases: ['quit'], selection: 'run' }),
+        expect.objectContaining({ name: 'init', aliases: ['knowledge-init'], argumentHint: '[focus]', selection: 'run' }),
         expect.objectContaining({ name: 'model', argumentHint: '[name] [effort]', selection: 'run' }), expect.objectContaining({ name: 'workflow', selection: 'insert' }),
       ],
     });

@@ -7,6 +7,11 @@ const names = (items: readonly { name: string }[]): string[] => items.map((item)
 const choice = (values: string[]): JsonSchema => (values.length === 0 ? { type: 'string' } : { type: 'string', enum: values });
 const isEmpty = (catalog: AgentCatalogView): boolean => catalog.models.length + catalog.capabilities.length + catalog.presets.length === 0;
 
+const openAgentReminder = (name: string): { open: true; cleanup: string } => ({
+  open: true,
+  cleanup: `Agent "${name}" remains open for agent_send. Once its answer is integrated and no follow-up is planned, call agent_close({ name: "${name}", reason: "task complete" }) now. Before your final answer, close every finished agent you started.`,
+});
+
 const startArgs = (input: unknown): { task: string; name?: string; tools?: string[]; cwd?: string } => {
   const { task, name, tools, cwd } = input as { task: string; name?: string; tools?: string[]; cwd?: string };
   return { task, ...(name === undefined ? {} : { name }), ...(tools === undefined ? {} : { tools }), ...(cwd === undefined ? {} : { cwd }) };
@@ -18,14 +23,15 @@ export const subagentTool: ToolDefinition = {
   description:
     'Hand a self-contained part of your own work to a subagent: a copy of you with the same model and tools (you may give it fewer) and a fresh context. '
     + 'Use it to work in parallel or to keep long reading out of your context. Give it everything it needs in `task`; it cannot see this conversation. '
-    + 'Waits for its answer. It stays open for agent_send until you close it with agent_close.',
+    + 'Waits for its answer. It stays open after answering so you can call agent_send. Do not leave finished agents idle: once its answer is integrated and no follow-up is needed, call agent_close immediately. Before your final answer, call agent_list and close every agent you started unless the user asked to keep it open.',
   input: object(COMMON, ['task']),
   // Starting a copy changes nothing outside the session; each of its tool calls is approved on its own.
   annotations: { readOnly: true },
   execute: (input, ctx) =>
     withSpawn(ctx, async (spawn) => {
       const child = await spawn.spawn(startArgs(input));
-      return ok({ agent: child.name, answer: await child.result() });
+      const answer = await child.result();
+      return ok({ agent: child.name, answer, ...openAgentReminder(child.name) });
     }),
 };
 
@@ -54,7 +60,8 @@ export const createStartAgentTool = (catalog: AgentCatalogView): ToolDefinition 
   description:
     'Start a collaborating agent suited to a kind of work you are not the best at: pick a model and capabilities from the catalog and give it a role. '
     + 'Use a subagent instead when a copy of you would do. Unless a preset needs no approval, the user is asked first. Waits for its answer; it stays open '
-    + `for agent_send until you close it. To work with other agents, it can use the task board and channels.\nCatalog:\n${summary(catalog)}`,
+    + 'It remains open after answering so you can call agent_send. Close finished collaborators promptly with agent_close; before your final answer, call agent_list and close every agent you started unless the user asked to keep it open. '
+    + `To work with other agents, it can use the task board and channels.\nCatalog:\n${summary(catalog)}`,
   input: object({ ...COMMON, profile: profileSchema(catalog) }, ['task', 'profile']),
   // Starting it changes nothing outside the session. The kernel raises the risk when the profile widens capabilities,
   // so that still asks; a trusted preset stays low risk and a read-only policy lets it run.
@@ -63,7 +70,8 @@ export const createStartAgentTool = (catalog: AgentCatalogView): ToolDefinition 
     withSpawn(ctx, async (spawn) => {
       const { profile } = input as unknown as { profile: AgentProfileSpec };
       const child = await spawn.start({ ...startArgs(input), profile });
-      return ok({ agent: child.name, answer: await child.result() });
+      const answer = await child.result();
+      return ok({ agent: child.name, answer, ...openAgentReminder(child.name) });
     }),
 });
 
@@ -82,7 +90,7 @@ export const agentSendTool: ToolDefinition = {
 
 export const agentCloseTool: ToolDefinition = {
   name: 'agent_close',
-  description: 'Close an agent you started once its work is done, stopping any task it is running and every agent it started.',
+  description: 'Close an agent you started once its work is done and no agent_send follow-up is needed. This stops any running task and every agent it started. Close finished agents promptly so they do not linger in the session team panel.',
   input: object({ name: TEXT, reason: { type: 'string' } }, ['name']),
   // Closing only ends work the model itself started; it changes nothing outside the session.
   annotations: { readOnly: true },
