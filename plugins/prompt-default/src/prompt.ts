@@ -1,9 +1,19 @@
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import type { PromptBuilder } from '@unagent/contracts';
+import { loadAgentsPrompt, type AgentsPromptOptions } from './agents-files.ts';
 
-const AGENTS_FILE = 'AGENTS.md';
-const AGENTS_MAX_CHARS = 20_000;
+export {
+  AGENTS_FILE,
+  DEFAULT_AGENTS_MAX_CHARS,
+  defaultCrossAgentHome,
+  defaultUnagentHome,
+  discoverAgentsFiles,
+  findProjectChain,
+  loadAgentsPrompt,
+  type AgentsFileReport,
+  type AgentsFileStatus,
+  type AgentsPromptOptions,
+  type AgentsPromptResult,
+} from './agents-files.ts';
 
 export const BASE_PROMPT = [
   'You are a coding agent working inside the user\'s workspace.',
@@ -12,20 +22,15 @@ export const BASE_PROMPT = [
   'A tool result marked "interrupted" may mean the action partially ran; check state before retrying.',
 ].join('\n');
 
-const readAgentsFile = async (cwd: string): Promise<string | null> => {
-  try {
-    return (await readFile(join(cwd, AGENTS_FILE), 'utf8')).slice(0, AGENTS_MAX_CHARS);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw error;
-  }
-};
-
-/** Default system prompt: base instructions plus the workspace AGENTS.md, if present. */
-export const defaultPromptBuilder: PromptBuilder = {
+/** Builds a prompt builder with injectable home paths, useful for tests and daemon config. */
+export const createPromptBuilder = (options: AgentsPromptOptions = {}): PromptBuilder => ({
   contract: 'prompt@1',
   async build(cwd) {
-    const agents = await readAgentsFile(cwd);
-    return agents === null ? BASE_PROMPT : `${BASE_PROMPT}\n\n# ${AGENTS_FILE}\n\n${agents}`;
+    const result = await loadAgentsPrompt(cwd, options);
+    if (result.section === null) return BASE_PROMPT;
+    return BASE_PROMPT + '\n\n' + result.section;
   },
-};
+});
+
+/** Default system prompt: base instructions plus the layered AGENTS.md chain, if present. */
+export const defaultPromptBuilder: PromptBuilder = createPromptBuilder();

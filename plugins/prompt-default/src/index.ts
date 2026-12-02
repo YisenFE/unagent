@@ -1,14 +1,37 @@
-import { definePlugin } from '@unagent/contracts';
-import { defaultPromptBuilder } from './prompt.ts';
+import { configObject, configString, definePlugin } from '@unagent/contracts';
+import { createPromptBuilder, defaultUnagentHome } from './prompt.ts';
 
-export { BASE_PROMPT, defaultPromptBuilder } from './prompt.ts';
+export { BASE_PROMPT, createPromptBuilder, defaultPromptBuilder } from './prompt.ts';
+export {
+  AGENTS_FILE,
+  DEFAULT_AGENTS_MAX_CHARS,
+  defaultCrossAgentHome,
+  defaultUnagentHome,
+  discoverAgentsFiles,
+  findProjectChain,
+  loadAgentsPrompt,
+  type AgentsFileReport,
+  type AgentsFileStatus,
+  type AgentsPromptOptions,
+  type AgentsPromptResult,
+} from './agents-files.ts';
 
-/** Base instructions plus the workspace AGENTS.md. */
-export const promptDefault = definePlugin<undefined>({
+export interface PromptDefaultConfig {
+  /** unAgent state directory used to locate user-level AGENTS.md. */
+  home: string;
+}
+
+/** Base instructions plus vendor-neutral and workspace AGENTS.md files. */
+export const promptDefault = definePlugin<PromptDefaultConfig>({
   name: 'prompt-default',
   provides: ['prompt'],
-  resolveConfig: () => undefined,
-  apply(ctx) {
-    ctx.provide('prompt', defaultPromptBuilder);
+  resolveConfig(raw) {
+    const config = configObject('prompt-default', raw);
+    return {
+      home: configString('prompt-default', config, 'home', defaultUnagentHome()),
+    };
+  },
+  apply(ctx, config) {
+    ctx.provide('prompt', createPromptBuilder({ unagentHome: config.home }));
   },
 });

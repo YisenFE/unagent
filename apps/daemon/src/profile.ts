@@ -163,7 +163,7 @@ export const defaultProfile = (dataDir: string, settings: Settings): PluginEntry
   // Compaction context: same full-history projection as context-default until /compact writes a checkpoint.
   { plugin: compaction },
   { plugin: workspaceLocal },
-  { plugin: promptDefault },
+  { plugin: promptDefault, config: { home: dataDir } },
   { plugin: multiagentDefault },
 ];
 
