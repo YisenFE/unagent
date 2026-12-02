@@ -149,7 +149,8 @@ export class OpenAiCompatProvider implements ModelProvider {
 
   private async open(request: ModelRequest, signal: AbortSignal): Promise<ReadableStream<Uint8Array>> {
     const { baseUrl, model, apiKey, headers, includeUsage } = this.options;
-    const thinking = { thinking: this.options.thinking ?? null, reasoningEffort: this.options.reasoningEffort ?? null };
+    const effort = request.reasoningEffort === undefined || request.reasoningEffort === null ? (this.options.reasoningEffort ?? null) : request.reasoningEffort;
+    const thinking = { thinking: this.options.thinking ?? null, reasoningEffort: effort };
     const auth: Record<string, string> = apiKey === undefined ? {} : { authorization: `Bearer ${apiKey}` };
     const response = await (this.options.fetch ?? fetch)(`${baseUrl.replace(/\/+$/, '')}/chat/completions`, {
       method: 'POST',

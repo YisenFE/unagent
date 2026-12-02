@@ -1,6 +1,7 @@
 import {
   HarnessError,
   type CallId,
+  type CompactProgress,
   type ModelCallResult,
   type SessionApprovalPolicy,
   type SessionEventDraft,
@@ -10,6 +11,7 @@ import {
   type TurnId,
 } from '@unagent/contracts';
 import type { Scope } from '../host/scope.ts';
+import type { PluginEventRegistry } from '../host/profile-check.ts';
 import type { EventLog } from '../log/event-log.ts';
 import type { ToolPipeline } from '../tools/pipeline.ts';
 import { requireContext } from './context.ts';
@@ -30,10 +32,16 @@ export interface TurnControllerEnv {
   onDelta: (turnId: TurnId, text: string) => void;
   onReasoning: (turnId: TurnId, text: string) => void;
   sessionPolicy?: () => SessionApprovalPolicy | null;
+  /** The session's thinking-effort override, read for every model request. */
+  reasoningEffort?: () => string | null | undefined;
   /** Workflow mode: run_script guidance in the prompt and in-turn hints. Absent: off. */
   workflowMode?: () => boolean;
   /** Direct read-only calls after which a result suggests run_script; 0 turns it off. Absent: no hints. */
   scriptHintEvery?: number;
+  /** Plugin event registry for compaction salvage writes. */
+  pluginEvents?: PluginEventRegistry;
+  /** Ephemeral compaction progress forwarded to clients. */
+  onCompactProgress?: (turnId: TurnId, progress: CompactProgress) => void;
 }
 
 /** How the turn ended, used in the result of calls the kernel closes. */
@@ -71,6 +79,8 @@ export class TurnController {
   private readonly waiters = new Map<CallId, Waiter>();
   private writing: Promise<void> = Promise.resolve();
   private readonly hints: HintCounter;
+  /** Automatic compaction may run at most once for this turn, across all steps. */
+  private readonly salvageState = { attempted: false };
 
   constructor(env: TurnControllerEnv) {
     this.env = env;
@@ -178,10 +188,15 @@ export class TurnController {
   }
 
   private modelEnv(): ModelCallEnv {
-    const { scope, cwd, maxContextTokens, turnId, log, onDelta, onReasoning, sessionPolicy, workflowMode } = this.env;
+    const { scope, cwd, maxContextTokens, turnId, log, onDelta, onReasoning, sessionPolicy, reasoningEffort, workflowMode, pluginEvents, onCompactProgress } = this.env;
     return {
-      scope, cwd, maxContextTokens, turnId, onDelta, onReasoning, events: () => log.events, append: (draft) => this.append(draft),
+      scope, cwd, maxContextTokens, turnId, log, onDelta, onReasoning,
+      events: () => log.events, append: (draft) => this.append(draft),
+      ...(pluginEvents === undefined ? {} : { pluginEvents }),
+      ...(onCompactProgress === undefined ? {} : { onCompactProgress: (progress: CompactProgress) => onCompactProgress(turnId, progress) }),
+      salvageState: this.salvageState,
       ...(sessionPolicy === undefined ? {} : { sessionPolicy }),
+      ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
       ...(workflowMode === undefined ? {} : { workflowMode }),
     };
   }

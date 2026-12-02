@@ -64,6 +64,21 @@ const provider = (baseUrl: string, overrides: Record<string, unknown> = {}) => (
 });
 
 describe('model-source-http', () => {
+  it('uses a per-model effort override before the provider-wide ladder', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'unagent-source-'));
+    const endpointA = await endpoint(DISCOVERED);
+    const { models } = await boot(home, {
+      home,
+      providers: [provider(endpointA.baseUrl, {
+        effortLevels: ['low', 'high', 'max'],
+        effortLevelsByModel: { 'example-pro': ['low', 'medium'] },
+      })],
+    });
+    const byName = new Map(models.map((model) => [model.name, model]));
+    expect(byName.get('example-pro')?.info?.effortLevels).toEqual(['low', 'medium']);
+    expect(byName.get('deepseek-flash')?.info?.effortLevels).toEqual(['low', 'high', 'max']);
+  });
+
   it('lists what the endpoint serves, with its window, and drops routers and experiments', async () => {
     const home = await mkdtemp(join(tmpdir(), 'unagent-source-'));
     const endpointA = await endpoint(DISCOVERED);

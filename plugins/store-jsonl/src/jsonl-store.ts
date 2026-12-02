@@ -4,12 +4,14 @@ import { join } from 'node:path';
 import {
   HarnessError,
   asSessionId,
+  summarizeEvents,
   type LoadedLog,
   type LogHeader,
   type SessionEvent,
   type SessionId,
   type SessionLogHandle,
   type SessionStore,
+  type SessionSummary,
 } from '@unagent/contracts';
 import { parseLog } from './parse.ts';
 
@@ -116,5 +118,53 @@ export class JsonlSessionStore implements SessionStore {
     const ids = entries.filter((entry) => entry.isDirectory() && SESSION_ID.test(entry.name)).map((entry) => entry.name);
     const present = await Promise.all(ids.map((id) => exists(join(this.root, id, LOG_FILE))));
     return ids.filter((_, index) => present[index]).map(asSessionId);
+  }
+
+  async summaries(): Promise<SessionSummary[]> {
+    const ids = await this.list();
+    const found = await Promise.all(ids.map((id) => this.readSummary(id).catch(() => undefined)));
+    return found
+      .filter((summary): summary is SessionSummary => summary !== undefined)
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  /** Reads only the head of a log (header, cwd, first input) plus the file mtime; never repairs or rewrites it. */
+  private async readSummary(id: SessionId): Promise<SessionSummary | undefined> {
+    const file = join(sessionDir(this.root, id), LOG_FILE);
+    let mtimeMs: number;
+    try {
+      mtimeMs = (await stat(file)).mtimeMs;
+    } catch {
+      return undefined;
+    }
+    // The first input is seq ~2; a quarter megabyte is far more than enough unless that one line is enormous.
+    const HEAD_BYTES = 262_144;
+    const fh = await open(file, 'r');
+    let header: LogHeader | undefined;
+    const events: SessionEvent[] = [];
+    try {
+      const size = (await fh.stat()).size;
+      const buffer = Buffer.alloc(Math.max(0, Math.min(size, HEAD_BYTES)));
+      if (buffer.length > 0) {
+        const { bytesRead } = await fh.read(buffer, 0, buffer.length, 0);
+        const lines = buffer.subarray(0, bytesRead).toString('utf8').split('\n');
+        const first = JSON.parse(lines[0] ?? '{}') as Partial<LogHeader>;
+        if (typeof first.sessionId !== 'string' || typeof first.createdAt !== 'number') return undefined;
+        header = first as LogHeader;
+        for (const line of lines.slice(1)) {
+          if (line === '') continue;
+          try {
+            const record = JSON.parse(line) as SessionEvent;
+            if (typeof record?.type === 'string') events.push(record);
+          } catch {
+            // A partial/oversized line: skip it and keep the metadata we already have.
+          }
+          if (events.some((event) => event.type === 'input/accepted')) break;
+        }
+      }
+    } finally {
+      await fh.close();
+    }
+    return header === undefined ? undefined : summarizeEvents(header, events, Math.floor(mtimeMs));
   }
 }

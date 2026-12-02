@@ -7,7 +7,7 @@ export const PLACEHOLDER_KEY = 'replace-with-your-key';
 const DEFAULT_PLUGIN = 'model-openai-compat';
 const NAME = /^[a-z][a-z0-9-]{0,31}$/;
 /** Keys of a [models.<name>] table that are not the plugin's own config. */
-const OWN_KEYS = new Set(['plugin', 'description', 'context_window']);
+const OWN_KEYS = new Set(['plugin', 'description', 'context_window', 'effort_levels']);
 
 /** One `[models.<name>]` table: the same shape whatever plugin serves the model. */
 export interface ModelEntry {
@@ -18,6 +18,8 @@ export interface ModelEntry {
   description: string;
   /** Requests estimated above this many prompt tokens fail instead of being sent. */
   contextWindow: number;
+  /** Thinking-effort levels declared for this hand-written model when discovery has none. */
+  effortLevels?: string[];
   /** The plugin's own config with camelCase keys; the plugin validates it at startup. */
   config: Record<string, unknown>;
   /** Set when `[selected_model]` named a provider and a model id rather than a `[models.x]` table. */
@@ -60,7 +62,18 @@ const readEntry = (file: string, name: string, raw: unknown, builtins: Record<st
   }
   const config: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(entry)) if (!OWN_KEYS.has(key)) config[camel(key)] = value;
-  return { name, plugin, description: (entry.description as string | undefined) ?? '', contextWindow: readContextWindow(file, entry.context_window, path), config };
+  const levels = entry.effort_levels;
+  if (levels !== undefined && (!Array.isArray(levels) || levels.some((item) => typeof item !== 'string' || item === ''))) {
+    fail(file, `${path}.effort_levels must be a list of non-empty strings`);
+  }
+  return {
+    name,
+    plugin,
+    description: (entry.description as string | undefined) ?? '',
+    contextWindow: readContextWindow(file, entry.context_window, path),
+    ...(Array.isArray(levels) ? { effortLevels: levels as string[] } : {}),
+    config,
+  };
 };
 
 /** `[selected_model] name = "x"`, or the shorter `selected_model = "x"` at the top of the file. */

@@ -25,6 +25,8 @@ export type ClientAction =
  */
 export interface MenuView {
   title: string;
+  /** Substring of `title` the client emphasizes, e.g. the model that is running now. */
+  highlight?: string;
   /** Switching tab runs the tab's command. */
   tabs?: { label: string; command: string; active: boolean }[];
   /** Text above the items, wrapped to the width, e.g. a package's details. */
@@ -69,11 +71,17 @@ export interface SessionHandle {
   /** The name of the model this session runs now: the one it switched to, or the profile's. */
   model(): string;
   /**
-   * Switches the model, logging `model/changed`; during a turn it waits for the
-   * next boundary so one message never mixes two providers. Needs the
-   * session.command grant. Throws `model_unknown` for a name it does not have.
+   * The session's thinking-effort override: a level, `null` after explicitly
+   * resetting to the provider default, or `undefined` when it was never set.
    */
-  setModel(name: string): Promise<'now' | 'next-turn'>;
+  reasoningEffort(): string | null | undefined;
+  /**
+   * Switches the model (and optionally its thinking effort), logging
+   * `model/changed`; during a turn it waits for the next boundary so one
+   * message never mixes two providers. Needs the session.command grant.
+   * Throws `model_unknown` for a name it does not have.
+   */
+  setModel(name: string, effort?: string | null): Promise<'now' | 'next-turn'>;
   /**
    * Submits `text` as the user's input, as if typed, with an optional mode for the turn that takes it.
    * Needs the session.command grant. Used by commands such as /workflow <prompt>.
@@ -95,6 +103,13 @@ export interface CommandResult {
 }
 
 /** A slash command contributed by a plugin, typed by the user as `/name args`. */
+/** What selecting a command in the client's slash-command list does. */
+export type CommandSelection =
+  /** Put `/name ` into the composer (rendered as a chip) so the user can add its prompt/arguments. */
+  | 'insert'
+  /** Run it immediately: settings and actions such as /model (opens its list), /approval, /exit. */
+  | 'run';
+
 export interface CommandDefinition {
   /** Lowercase, starts with a letter: `exit`, `model-info`. */
   name: string;
@@ -102,6 +117,12 @@ export interface CommandDefinition {
   aliases?: string[];
   /** Shown after the name in menus, e.g. "<model>". */
   argumentHint?: string;
+  /**
+   * What accepting this command from the client's slash-command list does.
+   * Prompt-taking/package commands set `insert`; settings/actions leave it
+   * undefined and therefore run immediately. Clients default to `run`.
+   */
+  selection?: CommandSelection;
   /** Name of the plugin that registered the command; set by the kernel, any value a plugin sets is replaced. */
   owner?: string;
   run(ctx: CommandContext): Promise<CommandResult>;
@@ -113,6 +134,8 @@ export interface CommandInfo {
   description: string;
   aliases: string[];
   argumentHint?: string;
+  /** Absent means `run`, matching older plugins/servers. */
+  selection?: CommandSelection;
 }
 
 export interface CommandRegistry {

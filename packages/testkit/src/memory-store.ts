@@ -1,12 +1,14 @@
 import {
   HarnessError,
   asSessionId,
+  summarizeEvents,
   type LoadedLog,
   type LogHeader,
   type SessionEvent,
   type SessionId,
   type SessionLogHandle,
   type SessionStore,
+  type SessionSummary,
 } from '@unagent/contracts';
 
 interface Entry {
@@ -15,6 +17,7 @@ interface Entry {
   /** Number of events covered by the last fsync. */
   durableCount: number;
   blobs: Map<string, string>;
+  updatedAt: number;
 }
 
 /**
@@ -25,7 +28,7 @@ export class MemorySessionStore implements SessionStore {
   readonly entries = new Map<string, Entry>();
 
   async create(header: LogHeader): Promise<SessionLogHandle> {
-    this.entries.set(header.sessionId, { header, events: [], durableCount: 0, blobs: new Map() });
+    this.entries.set(header.sessionId, { header, events: [], durableCount: 0, blobs: new Map(), updatedAt: header.createdAt });
     return this.handle(header.sessionId);
   }
 
@@ -40,6 +43,12 @@ export class MemorySessionStore implements SessionStore {
 
   async list(): Promise<SessionId[]> {
     return [...this.entries.keys()].map(asSessionId);
+  }
+
+  async summaries(): Promise<SessionSummary[]> {
+    return [...this.entries.values()]
+      .map((entry) => summarizeEvents(entry.header, entry.events, entry.updatedAt))
+      .sort((a, b) => b.updatedAt - a.updatedAt);
   }
 
   simulateCrash(): void {
@@ -59,6 +68,7 @@ export class MemorySessionStore implements SessionStore {
         events: structuredClone(kept),
         durableCount: kept.length,
         blobs: new Map(entry.blobs),
+        updatedAt: entry.updatedAt,
       });
     }
     return copy;
@@ -82,6 +92,7 @@ export class MemorySessionStore implements SessionStore {
       async append(events, options) {
         const target = entry();
         target.events.push(...events.map((event) => structuredClone(event)));
+        if (events.length > 0) target.updatedAt = Date.now();
         if (options.durable) target.durableCount = target.events.length;
       },
       async putBlob(text) {

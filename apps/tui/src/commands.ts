@@ -1,4 +1,5 @@
 import type { ClientAction, CommandInfo, CommandResult, MenuView } from '@unagent/contracts';
+import { confirmedTokenMatches } from './command-chip.ts';
 import type { MenuAction } from './input.ts';
 
 export interface SlashCommand {
@@ -38,7 +39,7 @@ export const matchCommands = (commands: readonly CommandInfo[], prefix: string):
 };
 
 /** What the app does after a menu key. */
-export type MenuOutcome = { type: 'redraw' } | { type: 'complete'; text: string } | { type: 'run'; name: string } | { type: 'submit-typed' };
+export type MenuOutcome = { type: 'redraw' } | { type: 'complete'; text: string; name: string } | { type: 'run'; name: string };
 
 /**
  * Slash-command menu state: the known commands, the selected row, and whether
@@ -46,20 +47,28 @@ export type MenuOutcome = { type: 'redraw' } | { type: 'complete'; text: string 
  */
 export class CommandMenu {
   commands: CommandInfo[] = [];
+  /** Command confirmed from the menu; the input chips it until the leading token changes. */
+  confirmed: string | undefined;
   private selected = 0;
   private dismissedFor: string | null = null;
 
-  /** Typing resets the selection and reopens a menu that Esc closed. */
+  /** Typing resets the selection, reopens a menu that Esc closed, and cancels a stale chip. */
   textChanged(text: string): void {
     this.selected = 0;
     if (this.dismissedFor !== text) this.dismissedFor = null;
+    if (this.confirmed !== undefined && !confirmedTokenMatches(text, this.confirmed)) this.confirmed = undefined;
   }
 
-  /** Matching commands, or null when the menu is closed. */
+  /** Matching commands, or null when the menu is closed (including before the first command list arrives). */
   items(text: string, blocked: boolean): CommandInfo[] | null {
-    if (blocked || this.dismissedFor === text) return null;
+    if (blocked || this.commands.length === 0 || this.dismissedFor === text) return null;
     const prefix = menuPrefix(text);
     return prefix === null ? null : matchCommands(this.commands, prefix);
+  }
+
+  /** True whenever the menu is on screen, including its empty "no matching command" state. */
+  open(text: string, blocked: boolean): boolean {
+    return !blocked && this.commands.length > 0 && this.dismissedFor !== text && menuPrefix(text) !== null;
   }
 
   view(text: string, blocked: boolean): { items: CommandInfo[]; selected: number } | null {
@@ -78,8 +87,11 @@ export class CommandMenu {
       return { type: 'redraw' };
     }
     const chosen = items[Math.min(this.selected, items.length - 1)];
-    if (chosen === undefined) return action === 'accept' ? { type: 'submit-typed' } : { type: 'redraw' };
-    return action === 'complete' ? { type: 'complete', text: `/${chosen.name} ` } : { type: 'run', name: chosen.name };
+    // With no matching item there is nothing to select; keep typing (Esc closes the list, then Enter sends).
+    if (chosen === undefined) return { type: 'redraw' };
+    // Selecting a prompt command fills the input; selecting a setting/action runs it at once.
+    if (chosen.selection === 'insert') return { type: 'complete', text: `/${chosen.name} `, name: chosen.name };
+    return { type: 'run', name: chosen.name };
   }
 }
 

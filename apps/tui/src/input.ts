@@ -1,5 +1,6 @@
 import { createInterface, emitKeypressEvents, type Interface, type Key } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
+import { isShiftReturn, normalizeKeypress } from './keys.ts';
 import { LineEditor, applyEditKey } from './line-editor.ts';
 import type { PanelKey } from './menu-panel.ts';
 
@@ -78,6 +79,10 @@ const approvalAction = (str: string | undefined, key: Key | undefined): Approval
 
 const BRACKETED_PASTE_ON = '\u001b[?2004h';
 const BRACKETED_PASTE_OFF = '\u001b[?2004l';
+// Kitty keyboard protocol, level 1 (disambiguate): lets terminals tell Shift+Enter
+// apart from plain Enter. Unsupported terminals ignore it; CSI-u replies are normalized in keys.ts.
+const KEYBOARD_PROTOCOL_ON = '\u001b[>1u';
+const KEYBOARD_PROTOCOL_OFF = '\u001b[<u';
 
 type RawCapable = Readable & { setRawMode?: (mode: boolean) => unknown; isTTY?: boolean };
 
@@ -101,21 +106,30 @@ export class RawInput implements InputDriver {
     input.setRawMode?.(true);
     input.on('keypress', this.onKey);
     input.resume();
-    output.write(BRACKETED_PASTE_ON);
+    output.write(BRACKETED_PASTE_ON + KEYBOARD_PROTOCOL_ON);
   }
 
   close(): void {
     this.input.off('keypress', this.onKey);
     if (this.input.isTTY === true) this.input.setRawMode?.(false);
     this.input.pause();
-    this.output.write(BRACKETED_PASTE_OFF);
+    this.output.write(KEYBOARD_PROTOCOL_OFF + BRACKETED_PASTE_OFF);
   }
 
-  private handle(str: string | undefined, key: Key | undefined): void {
-    const name = key?.name ?? '';
+  private handle(rawStr: string | undefined, rawKey: Key | undefined): void {
+    const normalized = normalizeKeypress(rawStr, rawKey);
+    const str = normalized.str;
+    const key: Key = {
+      sequence: rawKey?.sequence ?? str ?? '',
+      name: normalized.name,
+      ctrl: normalized.ctrl,
+      meta: normalized.meta,
+      shift: normalized.shift,
+    };
+    const name = key.name ?? '';
     if (name === 'paste-start' || name === 'paste-end') this.togglePaste(name === 'paste-start');
     else if (this.pasting) this.handlePasted(str, key);
-    else if (key?.ctrl === true && (name === 'c' || name === 'd')) this.handleControl(name);
+    else if (key.ctrl === true && (name === 'c' || name === 'd')) this.handleControl(name);
     else if (this.handlers.approvalPending()) this.handlers.approval(approvalAction(str, key));
     else if (this.handlers.panelOpen()) this.handlePanelKey(str, key);
     else this.handleTyping(str, key);
@@ -139,21 +153,40 @@ export class RawInput implements InputDriver {
     else applyEditKey(this.editor, str, key);
   }
 
+  /** Shift/Option+Enter, Ctrl+J and the line-feed name insert a newline; plain Return submits. */
+  private insertLineBreak(name: string, key: Key | undefined): boolean {
+    const enterName = name === 'return' || name === 'enter';
+    if (enterName && (isShiftReturn({ name, shift: key?.shift === true }) || key?.meta === true)) {
+      this.edit(() => this.editor.insert('\n'));
+      return true;
+    }
+    if (name === 'enter' || (key?.ctrl === true && name === 'j')) {
+      this.edit(() => this.editor.insert('\n'));
+      return true;
+    }
+    return false;
+  }
+
   private handleTyping(str: string | undefined, key: Key | undefined): void {
-    if (this.handlePickerKey(key)) return;
+    if (this.handlePickerKey(str, key)) return;
     if (this.handleMenuKey(key)) return;
     const name = key?.name ?? '';
     if (name === 'escape') this.handlers.interrupt('escape');
+    else if (this.insertLineBreak(name, key)) return;
     else if (name === 'return') this.handleEnter();
-    else if (name === 'enter' || (key?.ctrl === true && name === 'j')) this.edit(() => this.editor.insert('\n'));
     else if (applyEditKey(this.editor, str, key)) this.handlers.changed();
   }
 
   /** Arrows, Enter and Esc go to the agent picker while it is open; any other key closes it and types. Down on an empty input opens it. */
-  private handlePickerKey(key: Key | undefined): boolean {
+  private handlePickerKey(str: string | undefined, key: Key | undefined): boolean {
     if (key?.ctrl === true || (key?.meta === true && !isEscape(key))) return false;
     const name = key?.name ?? '';
     if (this.handlers.pickerOpen()) {
+      // Shift+Enter is always "newline": dismiss the picker but let handleTyping insert it.
+      if (isShiftReturn({ name, shift: key?.shift === true })) {
+        this.handlers.picker('escape');
+        return false;
+      }
       const action = PICKER_KEYS[name];
       if (action !== undefined) {
         this.handlers.picker(action);
@@ -168,6 +201,8 @@ export class RawInput implements InputDriver {
   /** Arrows, Tab, Enter and Esc go to the slash-command menu while it is open. */
   private handleMenuKey(key: Key | undefined): boolean {
     if (key?.ctrl === true || (key?.meta === true && !isEscape(key))) return false;
+    // Shift+Enter must insert a newline instead of running the highlighted command.
+    if (key?.shift === true && (key.name === 'return' || key.name === 'enter')) return false;
     const action = COMMAND_MENU_KEYS[key?.name ?? ''];
     if (action === undefined || !this.handlers.menuOpen()) return false;
     this.handlers.menu(action);

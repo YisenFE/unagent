@@ -1,13 +1,19 @@
 import type { ClientAction, CommandResult, MenuItem, MenuView } from '@unagent/contracts';
+import { padRow, selectedChip, selectedRow } from './highlight.ts';
 import type { Style } from './style.ts';
 import { wrap } from './layout.ts';
 import { displayWidth, sanitize, truncate } from './text.ts';
 
 /** Item rows shown at once; more scroll into view. */
 const WINDOW = 10;
-/** Rows of text above the list, and of the selected item's preview, before they are cut. */
-const MAX_LINES = 22;
-const MAX_PREVIEW = 8;
+/** Side-by-side layout needs room for both columns; narrower panels stack nothing and stay single-column. */
+const SPLIT_MIN_WIDTH = 64;
+const LEFT_MIN = 24;
+const RIGHT_MIN = 20;
+/** Very wide terminals keep the box readable instead of stretching a short list across the screen. */
+const BOX_MAX = 110;
+/** Header description rows before they are cut. */
+const MAX_HEADER = 22;
 
 /** Breaks at spaces; a word longer than the width is split by columns. CJK text has no spaces and breaks by columns too. */
 export const wordWrap = (text: string, width: number): string[] => {
@@ -28,11 +34,34 @@ export const wordWrap = (text: string, width: number): string[] => {
   return rows;
 };
 
-/** Wraps text lines to the width with an indent, cut to `max` rows. */
-const block = (lines: readonly string[], width: number, max: number, style: Style): string[] => {
-  // Every wrapped row keeps the indent, so a long description reads as one block.
-  const rows = lines.flatMap((line) => (line === '' ? [''] : wordWrap(sanitize(line), Math.max(10, width - 2)).map((row) => `  ${row}`)));
-  return rows.length <= max ? rows : [...rows.slice(0, max - 1), style.gray('  …')];
+/** One full-width row inside the box. */
+const framed = (content: string, boxWidth: number, style: Style): string => {
+  const inner = Math.max(8, boxWidth - 4);
+  return `${style.dim('│')} ${padRow(truncate(content, inner), inner)} ${style.dim('│')}`;
+};
+
+/** The title with its designated substring (e.g. the model running now) emphasized. */
+const highlightedTitle = (view: MenuView, style: Style): string => {
+  const title = sanitize(view.title);
+  const mark = view.highlight === undefined ? '' : sanitize(view.highlight);
+  if (mark === '') return style.bold(title);
+  const at = title.indexOf(mark);
+  if (at < 0) return style.bold(title);
+  return `${style.bold(title.slice(0, at))}${style.bold(style.cyan(mark))}${style.bold(title.slice(at + mark.length))}`;
+};
+
+/** Provider tabs on their own row; the active one keeps the shared background token. */
+const tabLine = (view: MenuView, style: Style): string =>
+  (view.tabs ?? [])
+    .map((tab) => (tab.active ? selectedChip(`[ ${sanitize(tab.label)} ]`, style) : style.gray(`[ ${sanitize(tab.label)} ]`)))
+    .join('  ');
+
+/** The selected item's preview, wrapped for the right column and dimmed against the list. */
+const previewColumn = (item: MenuItem | undefined, style: Style, width: number, max: number): string[] => {
+  const lines = item?.preview ?? [];
+  const rows = lines.flatMap((line) => (line === '' ? [''] : wordWrap(sanitize(line), Math.max(8, width - 1))));
+  const capped = rows.length <= max ? rows : [...rows.slice(0, max - 1), '…'];
+  return capped.map((row) => style.gray(row));
 };
 
 export type PanelKey = 'up' | 'down' | 'left' | 'right' | 'enter' | 'escape' | 'tab' | 'backspace';
@@ -119,8 +148,10 @@ export class MenuPanel {
     const shown = items.slice(this.offset, this.offset + WINDOW).map((item, index) => {
       const active = this.offset + index === this.selected;
       const label = `${active ? '❯' : ' '} ${sanitize(item.label)}`;
+      // The active item (e.g. a /model choice) is a full background bar, detail included.
+      if (active) return selectedRow(`${label}${item.detail === undefined ? '' : `  ${sanitize(item.detail)}`}`, width, style);
       const detail = item.detail === undefined ? '' : `  ${style.gray(sanitize(item.detail))}`;
-      return truncate(active ? `${style.cyan(style.bold(label))}${detail}` : `${label}${detail}`, width);
+      return truncate(`${label}${detail}`, width);
     });
     const more = items.length - (this.offset + shown.length);
     return more > 0 ? [...shown, style.gray(`  … ${more} more`)] : shown;
@@ -141,19 +172,57 @@ export class MenuPanel {
     if (this.selected >= this.offset + WINDOW) this.offset = this.selected - WINDOW + 1;
   }
 
+  /** Title, tabs (on their own row), description lines and filter. */
+  private headerRows(view: MenuView, style: Style, boxWidth: number, inner: number): string[] {
+    const rows = [framed(highlightedTitle(view, style), boxWidth, style)];
+    const tabs = tabLine(view, style);
+    if (tabs !== '') rows.push(framed(tabs, boxWidth, style));
+    const lines = (view.lines ?? []).flatMap((line) => wordWrap(sanitize(line), inner));
+    for (const line of lines.slice(0, MAX_HEADER)) rows.push(framed(style.dim(line), boxWidth, style));
+    if ((view.items.length > 0 && view.tabs !== undefined) || this.filter !== '') rows.push(framed(style.gray(`filter: ${sanitize(this.filter)}▏`), boxWidth, style));
+    return rows;
+  }
+
+  /** List and (when the selected item has one) its details side by side, separated by a vertical rule. */
+  private splitRows(style: Style, boxWidth: number, selected: MenuItem | undefined): string[] {
+    const splitInner = boxWidth - 3;
+    const leftWidth = Math.max(LEFT_MIN, Math.min(Math.floor(splitInner * 0.56), splitInner - RIGHT_MIN));
+    const rightWidth = splitInner - leftWidth;
+    const left = this.itemRows(style, leftWidth);
+    const right = previewColumn(selected, style, rightWidth, WINDOW);
+    const rows = [style.dim(`├${'─'.repeat(leftWidth)}┬${'─'.repeat(rightWidth)}┤`)];
+    for (let index = 0; index < Math.max(left.length, right.length); index += 1) {
+      const leftCell = padRow(` ${truncate(left[index] ?? '', leftWidth - 1)}`, leftWidth);
+      const preview = right[index] ?? '';
+      const rightCell = padRow(preview === '' ? '' : truncate(` ${preview}`, rightWidth - 1), rightWidth);
+      rows.push(`${style.dim('│')}${leftCell}${style.dim('│')}${rightCell}${style.dim('│')}`);
+    }
+    rows.push(style.dim(`├${'─'.repeat(leftWidth)}┴${'─'.repeat(rightWidth)}┤`));
+    return rows;
+  }
+
+  private bodyRows(style: Style, boxWidth: number, inner: number): string[] {
+    const items = this.items();
+    const selected = items[Math.min(this.selected, items.length - 1)];
+    // Keep the split stable for the whole list, even while moving to an item that has no preview.
+    if (boxWidth >= SPLIT_MIN_WIDTH && items.some((item) => (item.preview?.length ?? 0) > 0)) return this.splitRows(style, boxWidth, selected);
+    const rule = style.dim(`├${'─'.repeat(boxWidth - 2)}┤`);
+    return [rule, ...this.itemRows(style, inner).map((row) => framed(row, boxWidth, style)), rule];
+  }
+
   rows(style: Style, width: number): string[] {
     const view = this.view;
     if (view === null) return [];
-    const tabs = (view.tabs ?? []).map((tab) => (tab.active ? style.bold(style.cyan(`[ ${sanitize(tab.label)} ]`)) : style.gray(sanitize(tab.label)))).join(style.gray(' · '));
-    const rows = [truncate(`${style.bold(sanitize(view.title))}${tabs === '' ? '' : `   ${tabs}`}`, width)];
-    rows.push(...block(view.lines ?? [], width, MAX_LINES, style));
-    if ((view.items.length > 0 && view.tabs !== undefined) || this.filter !== '') rows.push(truncate(style.gray(`  filter: ${sanitize(this.filter)}▏`), width));
-    rows.push(...this.itemRows(style, width));
-    const preview = this.items()[this.selected]?.preview ?? [];
-    if (preview.length > 0) rows.push(style.gray(`  ${'─'.repeat(Math.max(0, Math.min(40, width - 4)))}`), ...block(preview, width, MAX_PREVIEW, style));
+    const boxWidth = Math.min(Math.max(20, width), BOX_MAX);
+    const inner = Math.max(8, boxWidth - 4);
     const hints = ['↑/↓ choose', 'Enter open', ...(view.tabs?.length ? ['←/→ switch provider'] : view.back ? ['← back'] : []), 'Esc close', 'type to filter'];
-    rows.push(style.gray(truncate(`  ${hints.join(' · ')}`, width)));
-    return rows;
+    return [
+      style.dim(`╭${'─'.repeat(boxWidth - 2)}╮`),
+      ...this.headerRows(view, style, boxWidth, inner),
+      ...this.bodyRows(style, boxWidth, inner),
+      framed(style.gray(hints.join(' · ')), boxWidth, style),
+      style.dim(`╰${'─'.repeat(boxWidth - 2)}╯`),
+    ];
   }
 }
 

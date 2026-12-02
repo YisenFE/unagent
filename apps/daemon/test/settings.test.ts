@@ -19,6 +19,15 @@ describe('settings.toml', () => {
     await expect(loadSettings(file)).rejects.toThrow(/set model.api_key to your API key/);
   });
 
+  it('reads provider effort ladders, including per-model overrides', () => {
+    const settings = parse(`${MODEL}\n[providers.relay]\nbase_url = "https://relay.example/v1"\napi_key_env = "RELAY_KEY"\neffort_levels = ["low", "high"]\n[providers.relay.effort_levels_by_model]\n"model_api/example-lite" = ["low"]\n`);
+    expect(settings.providers?.[0]).toMatchObject({
+      name: 'relay',
+      effortLevels: ['low', 'high'],
+      effortLevelsByModel: { 'model_api/example-lite': ['low'] },
+    });
+  });
+
   it('reads snake_case keys, defaults and feeds the model plugin without the context window', () => {
     const settings = parse(`${MODEL}context_window = 1_000_000\nreasoning_effort = "max"\nthinking = "enabled"\n\n[model.headers]\n"x-team" = "a"\n\n[approval]\nmode = "allow-all"\ndeny_tools = ["shell"]\n`);
     expect(settings).toEqual({

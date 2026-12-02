@@ -13,6 +13,10 @@ export interface ProviderEntry {
   allow?: string[];
   /** Window for a model the endpoint does not describe; the daemon default otherwise. */
   contextWindow?: number;
+  /** Thinking-effort levels this endpoint accepts even though /models does not advertise them. */
+  effortLevels?: string[];
+  /** Per-model override of {@link effortLevels}, keyed by the endpoint's own model id. */
+  effortLevelsByModel?: Record<string, string[]>;
   /** Ask `GET /models` at startup; false lists only hand-written `[models.x]` entries. */
   discover: boolean;
   /** The rest of the table, camelCased: settings every model of this endpoint shares (thinking, headers…). */
@@ -21,7 +25,7 @@ export interface ProviderEntry {
 
 const DEFAULT_PLUGIN = 'model-openai-compat';
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
-const OWN_KEYS = new Set(['plugin', 'base_url', 'api_key', 'api_key_env', 'headers', 'allow', 'context_window', 'discover']);
+const OWN_KEYS = new Set(['plugin', 'base_url', 'api_key', 'api_key_env', 'headers', 'allow', 'context_window', 'effort_levels', 'effort_levels_by_model', 'discover']);
 const camel = (key: string): string => key.replace(/_([a-z])/g, (_match, letter: string) => letter.toUpperCase());
 
 const fail: (file: string, message: string) => never = (file, message) => {
@@ -77,6 +81,24 @@ const readAllow = (file: string, entry: Record<string, unknown>, path: string): 
   return allow as string[];
 };
 
+const readStringList = (file: string, value: unknown, path: string, key: string): string[] | undefined => {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.some((item) => typeof item !== 'string' || item === '')) fail(file, `${path}.${key} must be a list of non-empty strings`);
+  return value as string[];
+};
+
+const readLevelsByModel = (file: string, value: unknown, path: string): Record<string, string[]> | undefined => {
+  if (value === undefined) return undefined;
+  const tableValue = table(file, value, `${path}.effort_levels_by_model`);
+  const out: Record<string, string[]> = {};
+  for (const [model, levels] of Object.entries(tableValue)) {
+    const parsed = readStringList(file, levels, `${path}.effort_levels_by_model`, model);
+    if (parsed === undefined) fail(file, `${path}.effort_levels_by_model.${model} must be a list of levels`);
+    out[model] = parsed;
+  }
+  return out;
+};
+
 const readWindow = (file: string, entry: Record<string, unknown>, path: string): number | undefined => {
   const window = entry.context_window;
   if (window === undefined) return undefined;
@@ -95,6 +117,8 @@ const readProvider = (file: string, name: string, raw: unknown, builtins: Record
   const headers = readStringTable(file, entry.headers, `${path}.headers`);
   const window = readWindow(file, entry, path);
   const allow = readAllow(file, entry, path);
+  const effortLevels = readStringList(file, entry.effort_levels, path, 'effort_levels');
+  const effortLevelsByModel = readLevelsByModel(file, entry.effort_levels_by_model, path);
   return {
     name,
     plugin: readPluginName(file, entry, path, builtins),
@@ -103,6 +127,8 @@ const readProvider = (file: string, name: string, raw: unknown, builtins: Record
     ...(headers === undefined ? {} : { headers }),
     ...(allow === undefined ? {} : { allow }),
     ...(window === undefined ? {} : { contextWindow: window }),
+    ...(effortLevels === undefined ? {} : { effortLevels }),
+    ...(effortLevelsByModel === undefined ? {} : { effortLevelsByModel }),
     discover: entry.discover !== false,
     ...(Object.keys(extra).length === 0 ? {} : { extra }),
   };

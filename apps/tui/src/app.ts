@@ -1,6 +1,9 @@
 import type { Readable, Writable } from 'node:stream';
 import type { CommandInfo, SessionEvent, SessionSnapshot } from '@unagent/contracts';
+import { farewellLine } from './header.ts';
+import { runStartup } from './startup.ts';
 import { CommandMenu, executeSlashCommand, parseSlashCommand, performAction, type CommandRunner } from './commands.ts';
+import { createCommandRunner } from './command-runner.ts';
 import { MenuPanel, PanelController } from './menu-panel.ts';
 import { LineInput, RawInput, type InputDriver, type InputHandlers, type MenuAction } from './input.ts';
 import type { Layout } from './layout.ts';
@@ -18,7 +21,7 @@ import { ViewManager } from './views.ts';
 import { AgentNavigator } from './agent-nav.ts';
 import { ApprovalAnswerer } from './approval-answer.ts';
 import { buildView } from './view.ts';
-import { isOpenable, openInBrowser } from './open-url.ts';
+import { compactProgressHandler } from './compact-progress.ts';
 import type { TuiOptions } from './options.ts';
 
 const DOUBLE_PRESS_MS = 1500;
@@ -37,6 +40,7 @@ export class TuiApp {
   readonly closed: Promise<void>;
   private readonly screen: Screen;
   private readonly style: Style;
+  private readonly output: Writable;
   private readonly input: InputDriver;
   private readonly cwd: string;
   /** The approval shown now: the oldest one still open, of this session or of a subagent below it. */
@@ -62,6 +66,7 @@ export class TuiApp {
   constructor(options: TuiOptions) {
     const interactive = options.interactive ?? (isTty(options.input) && isTty(options.output));
     this.cwd = options.cwd;
+    this.output = options.output;
     this.closed = new Promise((resolve) => (this.closedResolve = resolve));
     this.style = createStyle(options.color ?? (interactive && process.env.NO_COLOR === undefined));
     const columns = options.columns ?? (() => (options.output as { columns?: number }).columns ?? 80);
@@ -110,6 +115,7 @@ export class TuiApp {
         // Style each chunk on its own so the dim attribute never spans a committed line break.
         this.screen.stream(sanitize(text).split('\n').map((line) => (line === '' ? '' : this.style.dim(this.style.italic(line)))).join('\n'));
       },
+      onCompact: compactProgressHandler({ screen: this.screen, indicators: this.indicators, views: this.views, style: this.style, finishStream: () => this.finishStream() }),
       onStatus: (message) => {
         this.status.disconnected();
         this.screen.print(this.style.dim(`· ${sanitize(message)}`));
@@ -133,7 +139,7 @@ export class TuiApp {
       eof: () => this.close(),
       approvalPending: () => this.approval !== null,
       approval: (action) => this.answerer.act(action),
-      menuOpen: () => (this.menuItems()?.length ?? 0) > 0,
+      menuOpen: () => this.menu.open(this.input.editor?.text ?? '', this.approval !== null),
       menu: (action) => this.onMenuAction(action),
       panelOpen: () => this.panel.open,
       panel: (input) => this.panels.input(input),
@@ -146,6 +152,15 @@ export class TuiApp {
       },
     };
     this.input = interactive ? new RawInput(options.input, options.output, handlers) : new LineInput(options.input, handlers);
+    this.commandRunner = createCommandRunner({
+      style: this.style,
+      commands: () => this.menu.commands,
+      runCommand: (name, args) => this.client.runCommand(name, args),
+      print: (line) => this.screen.print(line),
+      exit: () => this.close(),
+      showMenu: (view) => this.panels.show(view),
+      refreshCommands: () => this.client.refreshCommands(),
+    });
     this.panels = new PanelController({
       panel: this.panel, screen: this.screen, client: this.client,
       perform: (action) => performAction(this.commandRunner, action),
@@ -155,13 +170,15 @@ export class TuiApp {
     if (interactive) options.output.on('resize', () => this.screen.refresh());
   }
 
-  async start(): Promise<void> {
-    const { style } = this;
-    this.screen.print(`${style.magenta('✻')} ${style.bold('unAgent')} ${style.dim(sanitize(this.cwd))}`);
-    if (this.screen.interactive) this.screen.refresh();
-    await this.client.start();
-    if (this.screen.interactive) this.screen.refresh();
-    else this.screen.print(style.dim(`· session ${this.client.sessionId ?? '?'} · Ctrl-C interrupts · / lists commands`));
+  start(): Promise<void> {
+    return runStartup({
+      screen: this.screen,
+      client: this.client,
+      style: this.style,
+      output: this.output,
+      cwd: this.cwd,
+      model: () => this.status.state.info?.model,
+    });
   }
 
   /** Ctrl-C or Esc interrupts a running turn; when idle, Ctrl-C twice exits. */
@@ -189,6 +206,8 @@ export class TuiApp {
     this.client.stop();
     this.input.close();
     this.screen.close();
+    // Clear the composed/typed commands from the visible screen and leave only the gray resume line.
+    this.screen.farewell(farewellLine(this.client.sessionId, this.style));
     this.closedResolve?.();
   }
 
@@ -199,7 +218,8 @@ export class TuiApp {
       {
         running: this.running, frame: this.indicators.frame, approval, text: editor?.text ?? '', cursor: editor?.cursor ?? 0,
         status: this.status.state, sessionId: this.client.sessionId, cwd: this.cwd, notice: this.indicators.notice,
-        menu: this.menu.view(editor?.text ?? '', this.approval !== null), panelRows: this.panel.rows(this.style, this.screen.width), subagents: this.subagents.entries(), panel: this.nav.panel(), team: this.team.state,
+        activity: this.indicators.activity,
+        menu: this.menu.view(editor?.text ?? '', this.approval !== null), confirmedCommand: this.menu.confirmed, panelRows: this.panel.rows(this.style, this.screen.width), subagents: this.subagents.entries(), panel: this.nav.panel(), team: this.team.state,
       },
       this.style,
       this.screen.width,
@@ -215,22 +235,18 @@ export class TuiApp {
     const items = this.menuItems();
     if (editor === null || items === null) return;
     const outcome = this.menu.act(action, editor.text, items);
-    if (outcome.type === 'submit-typed') return this.submitTyped();
     if (outcome.type === 'complete') {
       editor.clear();
       editor.insert(outcome.text);
+      // Enter/Tab selected this row: from here the input shows the chip, not the raw "/name".
+      this.menu.confirmed = outcome.name;
     } else if (outcome.type === 'run') {
+      // Settings/actions (/model, /approval, /exit, …): selection runs the command, it does not fill the input.
+      this.menu.confirmed = undefined;
       editor.clear();
       void this.submit(`/${outcome.name}`);
     }
     this.screen.refresh();
-  }
-
-  /** Enter on a menu with no match: send the typed text as is (it may be an unknown command). */
-  private submitTyped(): void {
-    const text = this.input.editor?.take().trim() ?? '';
-    this.screen.refresh();
-    if (text !== '') void this.submit(text);
   }
 
   private async submit(text: string): Promise<void> {
@@ -246,28 +262,8 @@ export class TuiApp {
     }
   }
 
-  /** Opens a browser login page; a scheme other than http(s) is refused, an opener that fails prints the URL. */
-  private openUrl(url: string): void {
-    if (!isOpenable(url)) {
-      this.screen.print(this.style.red(`✗ refusing to open ${sanitize(url)}`));
-      return;
-    }
-    this.screen.print(`${this.style.dim('opening')} ${sanitize(url)}`);
-    openInBrowser(url, (target) => this.screen.print(sanitize(target)));
-  }
-
-  private readonly commandRunner: CommandRunner = {
-    commands: () => this.menu.commands,
-    run: (name, args) => this.client.runCommand(name, args),
-    print: (line) => this.screen.print(line),
-    exit: () => this.close(),
-    echo: (typed) => `${this.style.magenta('❯')} ${this.style.bold(sanitize(typed))}`,
-    error: (message) => this.style.red(`✗ ${message}`),
-    sanitize,
-    menu: (view) => this.panels.show(view),
-    openUrl: (url) => this.openUrl(url),
-    refreshCommands: () => this.client.refreshCommands(),
-  };
+  /** Assembled in the constructor via createCommandRunner. */
+  private readonly commandRunner: CommandRunner;
 
 
   private onEvent(event: SessionEvent): void {
@@ -315,6 +311,7 @@ export class TuiApp {
 
   private setRunning(running: boolean): void {
     this.running = running;
+    if (!running && this.indicators.activity !== '') this.indicators.setActivity('');
     if (!this.screen.interactive) return;
     this.indicators.spin(running);
     this.screen.refresh();

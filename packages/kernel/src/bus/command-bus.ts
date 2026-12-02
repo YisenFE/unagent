@@ -62,6 +62,7 @@ export class CommandBus {
       description: command.description,
       aliases: [...(command.aliases ?? [])],
       ...(command.argumentHint === undefined ? {} : { argumentHint: command.argumentHint }),
+      ...(command.selection === undefined ? {} : { selection: command.selection }),
     }));
   }
 
@@ -109,10 +110,14 @@ export class CommandBus {
         live();
         return session.modelName();
       },
-      setModel: async (name) => {
+      reasoningEffort: () => {
+        live();
+        return session.reasoningEffort();
+      },
+      setModel: async (name, effort) => {
         live();
         this.require(principal, 'session.command');
-        return session.setModel(name, principal.id);
+        return session.setModel(name, principal.id, effort);
       },
       submit: async (text, mode) => {
         live();

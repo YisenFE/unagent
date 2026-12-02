@@ -65,6 +65,7 @@ export class ClientConnection {
       const unsubscribe = session.subscribe((update) => {
         if (update.kind === 'event') this.peer.notify('session.event', { sessionId: session.id, event: update.event });
         else if (update.kind === 'delta') this.peer.notify('session.delta', { sessionId: session.id, turnId: update.turnId, text: update.text });
+        else if (update.kind === 'compact') this.peer.notify('session.compact', { sessionId: session.id, turnId: update.turnId, progress: update.progress });
         else this.peer.notify('session.reasoning', { sessionId: session.id, turnId: update.turnId, text: update.text });
       });
       this.subscriptions.set(session.id, unsubscribe);
@@ -128,6 +129,11 @@ export class ClientConnection {
     'session.resume': async (params) =>
       this.attach(await this.kernel.bus.resume(this.principal, readSessionId(params)), readInteger(params, 'afterSeq', 0)),
     'session.resync': (params) => this.attach(this.kernel.bus.read(this.principal, readSessionId(params)), 0, true),
+    'session.list': async (params) => {
+      const sessions = await this.kernel.profile.get('store').summaries();
+      const cwd = typeof params.cwd === 'string' && params.cwd !== '' ? params.cwd : undefined;
+      return { sessions: cwd === undefined ? sessions : sessions.filter((summary) => summary.cwd === cwd) };
+    },
     'turn.submit': async (params) => ({ inputId: await this.kernel.bus.submit(this.principal, readSessionId(params), readString(params, 'text')) }),
     'turn.interrupt': (params) => ({ interrupted: this.kernel.bus.interrupt(this.principal, readSessionId(params)) }),
     'command.list': (params) => ({ commands: this.kernel.bus.listCommands(this.principal, readSessionId(params)) }),

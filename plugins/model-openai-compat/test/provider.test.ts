@@ -37,11 +37,13 @@ const request: ModelRequest = {
   tools: [{ name: 'read_file', description: 'read', input: { type: 'object' } }],
 };
 
-const collect = async (provider: OpenAiCompatProvider): Promise<ModelEvent[]> => {
+const collectRequest = async (provider: OpenAiCompatProvider, sent: ModelRequest): Promise<ModelEvent[]> => {
   const events: ModelEvent[] = [];
-  for await (const event of provider.stream(request, new AbortController().signal)) events.push(event);
+  for await (const event of provider.stream(sent, new AbortController().signal)) events.push(event);
   return events;
 };
+
+const collect = (provider: OpenAiCompatProvider): Promise<ModelEvent[]> => collectRequest(provider, request);
 
 const provider = (url: string): OpenAiCompatProvider =>
   new OpenAiCompatProvider({ baseUrl: url, model: 'm1', apiKey: 'k-test', headers: { 'x-extra': '1' }, includeUsage: true });
@@ -69,6 +71,15 @@ describe('OpenAiCompatProvider', () => {
       ],
       tools: [{ type: 'function', function: { name: 'read_file', description: 'read', parameters: { type: 'object' } } }],
     });
+  });
+
+  it('sends a per-request reasoning_effort override, falling back to the configured one', async () => {
+    const { url, received } = await serve(OPENAI_STYLE);
+    const provider = new OpenAiCompatProvider({ baseUrl: url, model: 'm1', apiKey: 'k', headers: {}, includeUsage: true, reasoningEffort: 'low' });
+    await collectRequest(provider, { ...request, reasoningEffort: 'max' });
+    expect(received[0]).toMatchObject({ reasoning_effort: 'max' });
+    await collectRequest(provider, { ...request, reasoningEffort: null });
+    expect(received[1]).toMatchObject({ reasoning_effort: 'low' });
   });
 
   it('parses a vLLM/DeepSeek-style stream with CRLF and interleaved calls', async () => {

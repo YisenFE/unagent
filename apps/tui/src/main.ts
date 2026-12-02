@@ -1,13 +1,27 @@
+#!/usr/bin/env node
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { asSessionId } from '@unagent/contracts';
 import { computeBuildId, defaultSocketPath, unagentHome } from '@unagent/protocol';
 import { TuiApp } from './app.ts';
-import { parseTuiArgs } from './args.ts';
+import { CLI_USAGE, parseTuiArgs } from './args.ts';
 import { ensureDaemon, type LaunchResult } from './daemon-launcher.ts';
+import { fetchSessionSummaries, pickSession } from './session-picker.ts';
 
-const values = parseTuiArgs(process.argv.slice(2));
+let values: ReturnType<typeof parseTuiArgs>;
+try {
+  values = parseTuiArgs(process.argv.slice(2));
+} catch (error) {
+  console.error(`unagent: ${error instanceof Error ? error.message : String(error)}\n`);
+  console.error(CLI_USAGE);
+  process.exit(2);
+}
+if (values.help) {
+  console.log(CLI_USAGE);
+  process.exit(0);
+}
+
 const home = unagentHome();
 const socketPath = resolve(values.socket ?? defaultSocketPath(home));
 
@@ -54,11 +68,37 @@ if (!values.noDaemon) {
   }
 }
 
+// pnpm runs scripts from the repo root; INIT_CWD is where the user typed the command.
+const cwd = resolve(values.cwd ?? process.env.INIT_CWD ?? process.cwd());
+let sessionId = values.session === undefined ? undefined : asSessionId(values.session);
+
+if (values.pickSession) {
+  let summaries;
+  try {
+    summaries = await fetchSessionSummaries(socketPath);
+  } catch (error) {
+    console.error(`unagent: could not list sessions\n${error instanceof Error ? error.message : String(error)}`);
+    process.exit(1);
+  }
+  const interactivePicker = process.stdin.isTTY === true && process.stdout.isTTY === true && !values.plain;
+  if (!interactivePicker) {
+    // Pipes/CI cannot show the picker: print the list and ask for an explicit id.
+    if (summaries.length === 0) console.error('unagent: no past sessions on this daemon');
+    for (const session of summaries) {
+      console.log(`${session.id}  ${new Date(session.updatedAt).toISOString()}  ${session.preview ?? ''}${session.cwd === undefined ? '' : `  (${session.cwd})`}`);
+    }
+    console.error('usage: unagent resume <session-id>');
+    process.exit(1);
+  }
+  const picked = await pickSession({ sessions: summaries, cwd, input: process.stdin, output: process.stdout });
+  if (picked === null) process.exit(0);
+  sessionId = picked;
+}
+
 const app = new TuiApp({
   socketPath,
-  // pnpm runs scripts from the repo root; INIT_CWD is where the user typed the command.
-  cwd: resolve(values.cwd ?? process.env.INIT_CWD ?? process.cwd()),
-  sessionId: values.session === undefined ? undefined : asSessionId(values.session),
+  cwd,
+  ...(sessionId === undefined ? {} : { sessionId }),
   input: process.stdin,
   output: process.stdout,
   ...(values.plain ? { interactive: false } : {}),

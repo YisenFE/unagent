@@ -143,6 +143,11 @@ export interface PluginDefinition<C = unknown> {
   inject?: ServiceKey[];
   /** Services this plugin provides; duplicates within one scope are rejected at load time. */
   provides?: ServiceKey[];
+  /**
+   * For a plugin that provides `model`: thinking-effort levels it accepts when
+   * the endpoint does not describe its own ladder. Strings are provider-defined.
+   */
+  modelEffortLevels?: readonly string[];
   /** Session events this plugin defines; checked when the profile loads. */
   events?: PluginEventSpec[];
   /** Closes in-progress state of this plugin's events after a crash. */

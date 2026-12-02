@@ -20,6 +20,10 @@ export interface HttpProviderConfig {
   contextWindow: number;
   /** Settings every model of this endpoint shares, e.g. thinking; spread into each model's config. */
   extra?: Record<string, unknown>;
+  /** Operator-declared effort ladder used when /models does not advertise `effort.supported_levels`. */
+  effortLevels?: readonly string[];
+  /** Per-model override of {@link effortLevels}, keyed by the endpoint's own model id. */
+  effortLevelsByModel?: Record<string, readonly string[]>;
   /** Path under baseUrl; default "models". */
   path?: string;
 }
@@ -133,6 +137,13 @@ const modelsFor = async (provider: HttpProviderConfig, cache: Record<string, Cac
   }
 };
 
+/**
+ * An explicit per-model override wins, then what the endpoint advertised, then the
+ * operator's provider-wide ladder for relays that omit the capability entirely.
+ */
+const effortLevelsOf = (model: Served, provider: HttpProviderConfig): readonly string[] | undefined =>
+  provider.effortLevelsByModel?.[model.id] ?? model.effortLevels ?? provider.effortLevels;
+
 /** The directory entries of one endpoint: its plugin, its config, one model id each. */
 const toDiscovered = (provider: HttpProviderConfig, models: Cached['models']): DiscoveredModel[] => models.map((model) => ({
   name: modelNameFor(model.id),
@@ -145,7 +156,7 @@ const toDiscovered = (provider: HttpProviderConfig, models: Cached['models']): D
     ...(model.ownedBy === undefined ? {} : { ownedBy: model.ownedBy }),
     ...(model.maxOutputTokens === undefined ? {} : { maxOutputTokens: model.maxOutputTokens }),
     ...(model.inputModalities === undefined ? {} : { inputModalities: model.inputModalities }),
-    ...(model.effortLevels === undefined ? {} : { effortLevels: model.effortLevels }),
+    ...(effortLevelsOf(model, provider) === undefined ? {} : { effortLevels: effortLevelsOf(model, provider) }),
   },
   plugin: provider.plugin,
   config: {

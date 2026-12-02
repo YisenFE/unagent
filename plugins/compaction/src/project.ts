@@ -56,21 +56,45 @@ export const summaryMessage = (summary: string): ChatMessage => ({
 });
 
 /**
+ * L0 microcompaction: caps one projected tool result at `maxChars`, keeping
+ * head and tail. The logged result is untouched, so replay stays lossless.
+ * 0/undefined disables it.
+ */
+export const capToolMessages = (messages: ChatMessage[], maxChars: number): ChatMessage[] => {
+  if (maxChars <= 0) return messages;
+  return messages.map((message) => {
+    if (message.role !== 'tool' || message.content.length <= maxChars) return message;
+    const half = Math.floor(maxChars / 2);
+    const content = `${message.content.slice(0, half)}\n…[${message.content.length - maxChars} chars trimmed in projection; full output stays in the session log]…\n${message.content.slice(-half)}`;
+    return { ...message, content };
+  });
+};
+
+export interface ProjectOptions {
+  maxToolResultChars?: number;
+}
+
+/**
  * Projects model history: the latest summary first, then full derivation of
  * every event after its coverage boundary. All `input/accepted` events stay
  * in the filtered view: queued inputs are accepted before the turn that
  * references them, and keeping the id→text map complete costs no messages
  * unless a surviving `turn/started` references them.
  */
-export const projectHistory: ContextProvider['project'] = (events) => {
+export const createProjectHistory = (options: ProjectOptions = {}): ContextProvider['project'] => (events) => {
   const anchor = latestCompaction(events);
-  if (anchor === null) return deriveMessages(events);
-  const tail = events.filter((event) => event.type === 'input/accepted' || event.seq > anchor.throughSeq);
-  return [summaryMessage(anchor.summary), ...deriveMessages(tail)];
+  const base = anchor === null
+    ? deriveMessages(events)
+    : [summaryMessage(anchor.summary), ...deriveMessages(events.filter((event) => event.type === 'input/accepted' || event.seq > anchor.throughSeq))];
+  return capToolMessages(base, options.maxToolResultChars ?? 0);
 };
 
-export const compactContext: ContextProvider = {
+export const projectHistory = createProjectHistory();
+
+export const createCompactContext = (options: ProjectOptions = {}): ContextProvider => ({
   contract: 'context@1',
   projects: [COMPACTION_EVENT],
-  project: projectHistory,
-};
+  project: createProjectHistory(options),
+});
+
+export const compactContext = createCompactContext();

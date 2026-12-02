@@ -35,6 +35,7 @@ export const approvalCommand: CommandDefinition = {
   name: 'approval',
   description: 'Show or change approval for this session (ask, read-only, allow-all, allow <tool>, deny <tool>, reset)',
   argumentHint: '[mode|allow|deny|reset]',
+  selection: 'run',
   async run(ctx) {
     const words = ctx.args.split(/\s+/).filter((word) => word !== '');
     if (words.length === 0) return print(describe(ctx.session.approvalPolicy()));

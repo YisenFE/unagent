@@ -1,6 +1,14 @@
 import type { SessionEvent } from './events.ts';
 import type { InputId } from './ids.ts';
 import type { ChatMessage, ToolResult } from './messages.ts';
+import type { ModelRequest } from './model.ts';
+
+/**
+ * Rough size check (4 chars per token); the guard only needs the order of
+ * magnitude. Shared by the kernel guard and compaction progress reporting.
+ */
+export const estimateRequestTokens = (request: Pick<ModelRequest, 'system' | 'messages' | 'tools'>): number =>
+  Math.ceil(JSON.stringify(request).length / 4);
 
 /** Renders one logged tool result the way model history carries it. */
 export const renderToolResult = (result: ToolResult): string => {

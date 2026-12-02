@@ -36,15 +36,18 @@ export class StatusTracker {
 
   apply(event: SessionEvent): void {
     if (event.type === 'model/usage') this.state = { ...this.state, usage: addUsage(this.state.usage, event.usage) };
-    else if (event.type === 'model/changed') this.onModel(event.model, event.contextWindow);
+    else if (event.type === 'model/changed') this.onModel(event.model, event.contextWindow, event.reasoning);
     else if (event.type === 'approval/requested') this.requestTools.set(event.requestId, event.name);
     else if (event.type === 'approval/resolved') this.onResolved(event.requestId, event.decision === 'allow' && event.scope === 'session');
   }
 
-  /** A switch changes both the name and the denominator of the context row, so the bar follows it. */
-  private onModel(model: string, contextLimit: number): void {
+  /** A switch changes the name, the context denominator and (when logged) the thinking label. */
+  private onModel(model: string, contextLimit: number, reasoning?: string | null): void {
     if (this.state.info === null) return;
-    this.state = { ...this.state, info: { ...this.state.info, model, contextLimit } };
+    this.state = {
+      ...this.state,
+      info: { ...this.state.info, model, contextLimit, ...(reasoning === undefined ? {} : { reasoning }) },
+    };
   }
 
   private onResolved(requestId: RequestId, sessionAllow: boolean): void {
@@ -122,7 +125,7 @@ const sessionRow = (status: StatusState, extra: { sessionId: string | undefined;
     `${style.gray('session')} ${style.gray(extra.sessionId?.slice(0, 8) ?? '--------')}`,
     approvalSegment(status.info, status.sessionAllowed, style),
     style.gray(sanitize(extra.cwd)),
-    style.dim('Enter send · \\+Enter newline · Ctrl-D quit'),
+    style.dim('Enter send · Shift+Enter newline · Ctrl-D quit'),
   ], style);
 
 /** Three rows under the input box: model, usage, session. Each row is cut to `width`. */

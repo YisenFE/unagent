@@ -1,5 +1,6 @@
-import { AGENT_LOOP_CONTRACTS, HarnessError, type AgentLoop, type InputId, type SessionApprovalPolicy, type TurnId, type TurnOutcome } from '@unagent/contracts';
+import { AGENT_LOOP_CONTRACTS, HarnessError, type AgentLoop, type CompactProgress, type InputId, type SessionApprovalPolicy, type TurnId, type TurnOutcome } from '@unagent/contracts';
 import { requireContract } from '../host/contracts.ts';
+import type { PluginEventRegistry } from '../host/profile-check.ts';
 import type { Scope } from '../host/scope.ts';
 import { newTurnId } from '../ids.ts';
 import type { EventLog } from '../log/event-log.ts';
@@ -19,9 +20,13 @@ export interface TurnEnv {
   onDelta: (turnId: TurnId, text: string) => void;
   onReasoning: (turnId: TurnId, text: string) => void;
   sessionPolicy?: () => SessionApprovalPolicy | null;
+  /** The session's thinking-effort override, read for every model request. */
+  reasoningEffort?: () => string | null | undefined;
   /** Workflow mode: run_script guidance in the prompt and in-turn hints. Absent: off. */
   workflowMode?: () => boolean;
   scriptHintEvery?: number;
+  pluginEvents?: PluginEventRegistry;
+  onCompactProgress?: (turnId: TurnId, progress: CompactProgress) => void;
 }
 
 const INTERRUPTED: TurnOutcome = { status: 'interrupted', reason: 'user' };

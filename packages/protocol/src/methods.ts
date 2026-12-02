@@ -1,4 +1,4 @@
-import type { ApprovalScope, CommandInfo, CommandResult, InputId, RequestId, SessionEvent, SessionId, SessionInfo, SessionSnapshot, SessionView, AgentRef, AgentStatus, TurnId } from '@unagent/contracts';
+import type { ApprovalScope, CommandInfo, CommandResult, CompactProgress, InputId, RequestId, SessionEvent, SessionId, SessionInfo, SessionSnapshot, SessionSummary, SessionView, AgentRef, AgentStatus, TurnId } from '@unagent/contracts';
 
 export const PROTOCOL_VERSION = 1;
 export const SUPPORTED_VERSIONS: readonly number[] = [1];
@@ -38,6 +38,8 @@ export interface Methods {
   'session.attach': { params: { sessionId: SessionId; afterSeq: number }; result: AttachResult };
   'session.resume': { params: { sessionId: SessionId; afterSeq: number }; result: AttachResult };
   'session.resync': { params: { sessionId: SessionId; afterSeq: number }; result: AttachResult };
+  /** Historical sessions for `unagent resume` without an id; cwd optionally filters the list. */
+  'session.list': { params: { cwd?: string }; result: { sessions: SessionSummary[] } };
   'turn.submit': { params: { sessionId: SessionId; text: string }; result: { inputId: InputId } };
   'turn.interrupt': { params: { sessionId: SessionId }; result: { interrupted: boolean } };
   /** Slash commands the session's plugins provide. */
@@ -62,6 +64,8 @@ export interface Notifications {
   'session.delta': { sessionId: SessionId; turnId: TurnId; text: string };
   /** Thinking text streamed before or between answer text; transport-only like deltas. */
   'session.reasoning': { sessionId: SessionId; turnId: TurnId; text: string };
+  /** Ephemeral automatic-compaction progress; not logged, absent on replay. */
+  'session.compact': { sessionId: SessionId; turnId: TurnId; progress: CompactProgress };
   /**
    * An event of a subagent below the attached session `sessionId`. Answer its
    * approvals with approval.respond and the subagent's own session id.

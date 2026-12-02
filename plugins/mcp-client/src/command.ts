@@ -60,6 +60,7 @@ export const createMcpCommand = (hub: McpHub): CommandDefinition => ({
   name: 'mcp',
   description: 'List MCP servers, sign in to one, reconnect it, or show its tools',
   argumentHint: '[login|logout|reconnect|tools] [server]',
+  selection: 'run',
   async run(ctx) {
     const [verb, server, extra] = ctx.args.split(/\s+/).filter((word) => word !== '');
     if (verb === undefined) return list(hub);

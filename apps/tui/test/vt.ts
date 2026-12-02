@@ -1,7 +1,7 @@
 import { graphemeWidth, graphemes } from '../src/text.ts';
 
 const ESC = '\u001b';
-const CSI_SEQUENCE = new RegExp(`^${ESC}\\[([?0-9;]*)([@-~])`);
+const CSI_SEQUENCE = new RegExp(`^${ESC}\\[([?<>=!0-9;:]*)([@-~])`);
 
 /**
  * Minimal terminal emulator for tests: enough of VT100 to replay what the TUI

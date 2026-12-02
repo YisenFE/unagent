@@ -46,6 +46,8 @@ const readMaxUses = (config: Record<string, unknown>): number => {
 export const modelAnthropic = definePlugin<ModelAnthropicConfig>({
   name: PLUGIN,
   provides: ['model'],
+  // Anthropic does not advertise a ladder through a models endpoint: these are the values its API accepts.
+  modelEffortLevels: EFFORTS,
   resolveConfig(raw) {
     const config = configObject(PLUGIN, raw);
     if (config.fallbacks !== undefined && typeof config.fallbacks !== 'boolean') throw new HarnessError('config_invalid', `${PLUGIN}: "fallbacks" must be a boolean`);

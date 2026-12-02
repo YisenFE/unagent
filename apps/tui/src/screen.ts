@@ -7,6 +7,8 @@ const SHOW_CURSOR = `${CSI}?25h`;
 
 const EMPTY_VIEW: Layout = { rows: [], cursorRow: 0, cursorCol: 0 };
 
+type HeldOutput = { kind: 'print'; text: string } | { kind: 'stream'; text: string } | { kind: 'end' };
+
 /**
  * Scrollback plus a redrawable live region at the bottom (streaming partial
  * line, status, input box). Before anything is committed to scrollback, the
@@ -25,6 +27,25 @@ export class Screen {
   private atLineStart = true;
   private drawnCursorRow = 0;
   private closed = false;
+  /** During startup, output calls are captured here instead of written, so the header can precede a resume replay. */
+  private held: HeldOutput[] | null = null;
+
+  /** Buffers every print/stream call until `release`; refreshes are skipped. */
+  hold(): void {
+    this.held = [];
+  }
+
+  /** Prints the prelude (the header) first, then replays everything buffered during attach. */
+  release(prelude: readonly string[] = []): void {
+    const queued = this.held ?? [];
+    this.held = null;
+    if (prelude.length > 0) this.print(prelude.join('\n'));
+    for (const item of queued) {
+      if (item.kind === 'print') this.print(item.text);
+      else if (item.kind === 'stream') this.stream(item.text);
+      else this.endStream();
+    }
+  }
 
   constructor(out: Writable, interactive: boolean, columns: () => number) {
     this.out = out;
@@ -44,6 +65,10 @@ export class Screen {
   /** Commits text (which may span lines) to scrollback, followed by a newline. */
   print(text: string): void {
     if (this.closed) return;
+    if (this.held !== null) {
+      this.held.push({ kind: 'print', text });
+      return;
+    }
     if (!this.interactive) {
       // No width to cut to; the no-wrap markers are just removed.
       this.out.write(`${this.atLineStart ? '' : '\n'}${text.split(NO_WRAP).join('')}\n`);
@@ -59,6 +84,10 @@ export class Screen {
   /** Appends streamed text. Complete lines go to scrollback; the unfinished line stays in the live region. */
   stream(text: string): void {
     if (this.closed || text === '') return;
+    if (this.held !== null) {
+      this.held.push({ kind: 'stream', text });
+      return;
+    }
     if (!this.interactive) {
       this.out.write(text);
       this.atLineStart = text.endsWith('\n');
@@ -72,6 +101,10 @@ export class Screen {
   /** Ends the streamed message: its last line is committed even without a trailing newline. */
   endStream(): void {
     if (this.closed) return;
+    if (this.held !== null) {
+      this.held.push({ kind: 'end' });
+      return;
+    }
     if (!this.interactive) {
       if (!this.atLineStart) this.out.write('\n');
       this.atLineStart = true;
@@ -99,7 +132,7 @@ export class Screen {
   }
 
   refresh(): void {
-    if (this.interactive && !this.closed) this.frame([]);
+    if (this.interactive && !this.closed && this.held === null) this.frame([]);
   }
 
   /** Erases the live region and leaves the cursor at the start of a clean line. */
@@ -108,6 +141,20 @@ export class Screen {
     this.endStream();
     if (this.interactive) this.out.write(`${this.eraseLive()}${SHOW_CURSOR}`);
     this.closed = true;
+  }
+
+  /**
+   * The only thing left after an intentional exit: clear the visible viewport
+   * (scrollback is kept) and print one gray resume line. In pipes/tests the
+   * line is just appended without cursor/clear sequences.
+   */
+  farewell(line: string): void {
+    if (line === '') return;
+    if (!this.interactive) {
+      this.out.write(`${line}\n`);
+      return;
+    }
+    this.out.write(`${CSI}H${CSI}2J${line}\n`);
   }
 
   private frame(committed: string[]): void {

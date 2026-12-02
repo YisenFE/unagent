@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { HarnessError, type PluginDefinition, type PluginEntry } from '@unagent/contracts';
+import { HarnessError, type ModelInfo, type PluginDefinition, type PluginEntry } from '@unagent/contracts';
 import type { ModelEntrySpec } from '@unagent/kernel';
 import { approvalAuto } from '@unagent/plugin-approval-auto';
 import { approvalClient } from '@unagent/plugin-approval-client';
@@ -76,17 +76,36 @@ const hostOf = (entry: ModelEntry): string => {
   }
 };
 
-export const modelEntries = (settings: Settings, only?: string): ModelEntrySpec[] => settings.models.filter((entry) => only === undefined || entry.plugin === only).map((entry) => ({
-  name: entry.name,
-  // A [models.x] entry is its own endpoint: its own base_url, its own key. One that
-  // `[selected_model]` wrote from a provider keeps that provider's name and id.
-  provider: entry.source?.provider ?? hostOf(entry),
-  description: entry.description,
-  contextWindow: entry.contextWindow,
-  plugin: BUILTIN_PLUGINS[entry.plugin] as PluginDefinition<unknown>,
-  config: entry.config,
-  ...(entry.source === undefined ? {} : { info: { id: entry.source.model } }),
-}));
+/** Table value > provider per-model override > provider-wide ladder > the plugin's own ladder. */
+const effortLevelsFor = (entry: ModelEntry, plugin: PluginDefinition<unknown>, settings: Settings): readonly string[] | undefined => {
+  if (entry.effortLevels !== undefined) return entry.effortLevels;
+  const provider = entry.source === undefined ? undefined : settings.providers?.find((item) => item.name === entry.source?.provider);
+  const model = entry.source?.model ?? (typeof entry.config.model === 'string' ? entry.config.model : undefined);
+  const perModel = model === undefined ? undefined : provider?.effortLevelsByModel?.[model];
+  return perModel ?? provider?.effortLevels ?? plugin.modelEffortLevels;
+};
+
+export const modelEntries = (settings: Settings, only?: string): ModelEntrySpec[] => settings.models
+  .filter((entry) => only === undefined || entry.plugin === only)
+  .map((entry) => {
+    const plugin = BUILTIN_PLUGINS[entry.plugin] as PluginDefinition<unknown>;
+    const effortLevels = effortLevelsFor(entry, plugin, settings);
+    // A [models.x] entry is its own endpoint: its own base_url, its own key. One that
+    // `[selected_model]` wrote from a provider keeps that provider's name and id.
+    const info: ModelInfo = {
+      ...(entry.source === undefined ? {} : { id: entry.source.model }),
+      ...(effortLevels === undefined ? {} : { effortLevels }),
+    };
+    return {
+      name: entry.name,
+      provider: entry.source?.provider ?? hostOf(entry),
+      description: entry.description,
+      contextWindow: entry.contextWindow,
+      plugin,
+      config: entry.config,
+      ...(Object.keys(info).length === 0 ? {} : { info }),
+    };
+  });
 
 /**
  * The models each `[providers.x]` endpoint serves, for `/model`. The source plugin
@@ -112,6 +131,8 @@ const discovery = (dataDir: string, settings: Settings): PluginEntry[] => {
         ...(entry.apiKeyEnv === undefined ? {} : { apiKeyEnv: entry.apiKeyEnv }),
         ...(entry.headers === undefined ? {} : { headers: entry.headers }),
         ...(entry.allow === undefined ? {} : { allow: entry.allow }),
+        ...(entry.effortLevels === undefined ? {} : { effortLevels: entry.effortLevels }),
+        ...(entry.effortLevelsByModel === undefined ? {} : { effortLevelsByModel: entry.effortLevelsByModel }),
         ...(entry.extra === undefined ? {} : { extra: entry.extra }),
       })),
     },

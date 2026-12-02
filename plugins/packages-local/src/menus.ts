@@ -205,6 +205,7 @@ export const createPluginCommand = (manager: PackageManager): CommandDefinition 
     aliases: ['plugins'],
     description: 'Find, install and manage plugin packages (skills, commands) from marketplaces',
     argumentHint: '[installed | marketplaces | install <name@marketplace> | marketplace add <source>]',
+    selection: 'run',
     async run(ctx) {
       const words = ctx.args.split(/\s+/).filter((word) => word !== '');
       try {

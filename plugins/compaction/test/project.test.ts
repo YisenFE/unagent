@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { latestCompaction, projectHistory, summaryMessage } from '../src/project.ts';
+import { capToolMessages, createProjectHistory, latestCompaction, projectHistory, summaryMessage } from '../src/project.ts';
 import { LogBuilder } from './log-builder.ts';
 
 describe('projectHistory', () => {
@@ -69,5 +69,35 @@ describe('projectHistory', () => {
     log.add('plugin/event', { plugin: 'compaction', name: 'compaction/applied', payload: { version: 9 }, modelVisible: true, ignorable: true });
     expect(latestCompaction(log.events)).toBeNull();
     expect(projectHistory(log.events)).toHaveLength(2);
+  });
+});
+
+describe('capToolMessages / L0 projection cap', () => {
+  it('head-tail caps only oversized tool messages and leaves others intact', () => {
+    const long = 'a'.repeat(10_000);
+    const capped = capToolMessages([
+      { role: 'user', content: long },
+      { role: 'tool', callId: 'c1' as never, content: long },
+      { role: 'tool', callId: 'c2' as never, content: 'short' },
+    ], 1000);
+    expect(capped[0]).toMatchObject({ role: 'user', content: long });
+    expect(capped[1]?.role).toBe('tool');
+    expect((capped[1] as { content: string }).content.length).toBeLessThan(1200);
+    expect((capped[1] as { content: string }).content).toContain('trimmed in projection');
+    expect(capped[2]).toMatchObject({ content: 'short' });
+  });
+
+  it('createProjectHistory applies the configured tool cap without a compaction anchor', () => {
+    const project = createProjectHistory({ maxToolResultChars: 100 });
+    const log = new LogBuilder();
+    log.turn(1);
+    const events = [
+      ...log.events,
+      { seq: 99, type: 'tool/result', callId: 'c9', result: { status: 'ok', output: 'z'.repeat(5000) } },
+    ] as never;
+    const messages = project(events);
+    const tool = messages.find((m) => m.role === 'tool');
+    expect(tool?.role).toBe('tool');
+    if (tool?.role === 'tool') expect(tool.content.length).toBeLessThan(400);
   });
 });

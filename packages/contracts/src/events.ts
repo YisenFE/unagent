@@ -53,7 +53,16 @@ export interface SessionEventMap {
    * The model this session runs changed, at a turn boundary. Replayed on resume, so a
    * conversation keeps its model across a daemon restart; `contextWindow` is its limit.
    */
-  'model/changed': { model: string; provider: string; contextWindow: number; by: string };
+  'model/changed': {
+    model: string;
+    provider: string;
+    contextWindow: number;
+    /** Thinking-effort override chosen with the model; absent on older logs, null resets to the provider default. */
+    effort?: string | null;
+    /** Thinking label to show now (the override, else the provider's configured label); absent on older logs. */
+    reasoning?: string | null;
+    by: string;
+  };
   'tool/started': { callId: CallId };
   'tool/result': { callId: CallId; result: ToolResult };
   'tool/late-result': { callId: CallId };

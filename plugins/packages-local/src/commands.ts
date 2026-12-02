@@ -13,6 +13,8 @@ const fromCommand = (command: PackageCommand): CommandDefinition => ({
   name: command.id,
   description: command.description === '' ? `Run ${command.id}` : command.description,
   ...(command.argumentHint === undefined ? {} : { argumentHint: command.argumentHint }),
+  // A package command is a prompt template: selecting it should let the user add arguments first.
+  selection: 'insert',
   async run(ctx) {
     await ctx.session.submit(fillTemplate(command.body, ctx.args));
     return { actions: [] };
@@ -24,6 +26,7 @@ const fromSkill = (skill: Skill): CommandDefinition => ({
   name: skill.id,
   description: skill.description === '' ? `Use the ${skill.id} skill` : skill.description.slice(0, 200),
   argumentHint: '[task]',
+  selection: 'insert',
   async run(ctx) {
     await ctx.session.submit(`Use the ${skill.id} skill (load it with the skill tool first).${ctx.args === '' ? '' : `\n\nTask: ${ctx.args}`}`);
     return { actions: [] };

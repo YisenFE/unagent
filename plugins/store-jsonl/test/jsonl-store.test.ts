@@ -47,6 +47,18 @@ describe('JsonlSessionStore', () => {
     await expect((await store.open(sessionId)).load()).rejects.toSatisfy((error) => isHarnessError(error, 'log_corrupt'));
   });
 
+  it('summarizes sessions from the log head without loading whole logs', async () => {
+    const { store } = await writeSession(2);
+    const summaries = await store.summaries();
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0]?.id).toBe(sessionId);
+    expect(summaries[0]?.preview).toBe('message 1 你好');
+    expect(summaries[0]?.createdAt).toBe(0);
+    expect(summaries[0]?.updatedAt).toBeGreaterThan(0);
+    const empty = new JsonlSessionStore(await mkdtemp(join(tmpdir(), 'unagent-jsonl-empty-')));
+    expect(await empty.summaries()).toEqual([]);
+  });
+
   it('rejects session ids that could escape the store directory', async () => {
     const { store, file } = await writeSession(1);
     await truncate(file, (await stat(file)).size);

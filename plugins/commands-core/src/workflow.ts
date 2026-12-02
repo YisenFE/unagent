@@ -10,6 +10,7 @@ export const workflowCommand: CommandDefinition = {
   name: 'workflow',
   description: 'Run a prompt as a workflow: orchestrate agents and tools with run_script',
   argumentHint: '<prompt>',
+  selection: 'insert',
   async run(ctx) {
     if (ctx.args === '') return { actions: [{ type: 'print', text: 'usage: /workflow <prompt>' }] };
     await ctx.session.submit(ctx.args, 'workflow');

@@ -1,7 +1,12 @@
 import {
+  CONTEXT_COMPACTOR_CONTRACTS,
+  HarnessError,
   PROMPT_CONTRACTS,
   asCallId,
+  estimateRequestTokens,
   type AssistantMessage,
+  type CompactProgress,
+  type ContextCompactor,
   type PromptSection,
   type ProviderBlocks,
   type SessionApprovalPolicy,
@@ -13,7 +18,10 @@ import {
   type TurnId,
 } from '@unagent/contracts';
 import { requireContract } from '../host/contracts.ts';
+import { appendPluginEvent } from '../host/plugin-events.ts';
+import type { PluginEventRegistry } from '../host/profile-check.ts';
 import type { Scope } from '../host/scope.ts';
+import type { EventLog } from '../log/event-log.ts';
 import { newCallId } from '../ids.ts';
 import { requireContext } from './context.ts';
 import { WORKFLOW_NOTE } from '../scripts/workflow.ts';
@@ -25,10 +33,20 @@ export interface ModelCallEnv {
   turnId: TurnId;
   events: () => readonly SessionEvent[];
   append: (draft: SessionEventDraft) => Promise<unknown>;
+  /** The session log, used to bind salvage event writes. */
+  log: EventLog;
+  /** Plugin event registry, needed to bind salvage writes to the compactor's owner. */
+  pluginEvents?: PluginEventRegistry;
+  /** Ephemeral compaction progress, surfaced to clients without entering the log. */
+  onCompactProgress?: (progress: CompactProgress) => void;
+  /** Per-turn guard so automatic salvage runs at most once even across many steps. */
+  salvageState?: { attempted: boolean };
   onDelta: (turnId: TurnId, text: string) => void;
   onReasoning: (turnId: TurnId, text: string) => void;
   /** The session's approval override; provider-run tools it denies are not offered. */
   sessionPolicy?: () => SessionApprovalPolicy | null;
+  /** Thinking-effort override; a string is sent per request, null/undefined leave the provider config in charge. */
+  reasoningEffort?: () => string | null | undefined;
   /** Workflow mode: adds the run_script guidance to the system prompt. */
   workflowMode?: () => boolean;
 }
@@ -46,8 +64,8 @@ const toUsage = (event: TokenUsage): TokenUsage => ({
   ...(event.reasoning === undefined ? {} : { reasoning: event.reasoning }),
 });
 
-/** Rough size check (4 chars per token); the guard only needs the order of magnitude. */
-const estimateTokens = (request: ModelRequest): number => Math.ceil(JSON.stringify(request).length / 4);
+/** Rough size check shared with compaction (4 chars per token). */
+const estimateTokens = estimateRequestTokens;
 
 const withReasoning = (message: Omit<AssistantMessage, 'reasoning'>, reasoning: string): AssistantMessage =>
   reasoning === '' ? message : { ...message, reasoning };
@@ -106,11 +124,14 @@ const buildRequest = async (env: ModelCallEnv): Promise<ModelRequest> => {
   const prompt = configured === undefined ? undefined : requireContract('prompt', configured, PROMPT_CONTRACTS, ['build'], '');
   const tools = env.scope.get('tools').list().map(({ name, description, input }) => ({ name, description, input }));
   const serverTools = allowedServerTools(env, tools.map((tool) => tool.name));
+  const effort = env.reasoningEffort?.();
   return {
     system: withNote(await withSections(env, prompt === undefined ? '' : await prompt.build(env.cwd)), serverTools, tools.map((tool) => tool.name), env.workflowMode?.() === true),
     messages: requireContext(env.scope).project(env.events()),
     tools,
     ...(serverTools.length === 0 ? {} : { serverTools }),
+    // A concrete override wins for this request; null/undefined keep the provider's configured effort.
+    ...(typeof effort === 'string' && effort !== '' ? { reasoningEffort: effort } : {}),
   };
 };
 
@@ -152,6 +173,43 @@ const stream = async (env: ModelCallEnv, request: ModelRequest, step: number, si
   return { kind: 'done', text, reasoning, toolCalls, raw };
 };
 
+/** Reads the optional compactor without throwing when its contract is wrong. */
+const getCompactor = (env: ModelCallEnv): ContextCompactor | undefined => {
+  const service = env.scope.tryGet('contextCompactor');
+  if (service === undefined || env.pluginEvents === undefined) return undefined;
+  // Only `salvage` is a method; `owner` is a string checked separately below.
+  const compactor = requireContract('contextCompactor', service, CONTEXT_COMPACTOR_CONTRACTS, ['salvage'], '') as ContextCompactor;
+  if (typeof compactor.owner !== 'string' || compactor.owner === '') {
+    throw new HarnessError('contract_violation', 'contextCompactor must declare its owning plugin name in `owner`');
+  }
+  return compactor;
+};
+
+/**
+ * One salvage attempt through the optional contextCompactor service. The
+ * compactor appends its own event; this binds appendEvent to its declared
+ * owner. Returns false when no usable compactor exists or it changed nothing.
+ */
+const trySalvage = async (env: ModelCallEnv, estimate: number, signal: AbortSignal): Promise<boolean> => {
+  const compactor = getCompactor(env);
+  if (compactor === undefined || env.pluginEvents === undefined) return false;
+  try {
+    return await compactor.salvage({
+      estimate,
+      limit: env.maxContextTokens,
+      events: env.events(),
+      signal,
+      report: (progress) => env.onCompactProgress?.(progress),
+      appendEvent: (name, payload) =>
+        appendPluginEvent(env.log, env.scope, env.pluginEvents as PluginEventRegistry, compactor.owner, name, payload),
+    });
+  } catch (cause) {
+    // A broken compactor must not mask the original over-limit failure; report and fall through.
+    env.onCompactProgress?.({ phase: 'failed', text: cause instanceof Error ? cause.message : String(cause) });
+    return false;
+  }
+};
+
 /**
  * Sends one model request and logs what the step produced: usage, then the
  * message, the partial message of an interrupted stream, or the failed attempt.
@@ -160,11 +218,34 @@ export const runModelStep = async (env: ModelCallEnv, step: number, signal: Abor
   const { turnId } = env;
   const request = await buildRequest(env);
   const estimate = estimateTokens(request);
-  if (estimate > env.maxContextTokens) {
-    const error = `request is about ${estimate} tokens, above the ${env.maxContextTokens} token limit`;
-    await env.append({ type: 'model/attempt', turnId, step, error, partialText: '' });
-    return { kind: 'failed', error };
+  const overLimit = estimate > env.maxContextTokens;
+  const compactor = getCompactor(env);
+  const ratio = compactor?.triggerRatio ?? 1;
+  const highWater = ratio > 0 && ratio <= 1 ? env.maxContextTokens * ratio : env.maxContextTokens;
+  // Automatic salvage: once per turn, either over the hard limit or past the compactor's high-water mark.
+  const state = env.salvageState ?? { attempted: false };
+  if (!state.attempted && compactor !== undefined && (overLimit || estimate > highWater)) {
+    state.attempted = true;
+    const salvaged = await trySalvage(env, estimate, signal);
+    if (salvaged) {
+      const rebuilt = await buildRequest(env);
+      const rebuiltEstimate = estimateTokens(rebuilt);
+      if (rebuiltEstimate <= env.maxContextTokens) return streamStep(env, rebuilt, step, signal);
+      return failStep(env, turnId, step, rebuiltEstimate);
+    }
   }
+  if (overLimit) return failStep(env, turnId, step, estimate);
+  return streamStep(env, request, step, signal);
+};
+
+const failStep = async (env: ModelCallEnv, turnId: TurnId, step: number, estimate: number): Promise<StepOutcome> => {
+  const error = `request is about ${estimate} tokens, above the ${env.maxContextTokens} token limit`;
+  await env.append({ type: 'model/attempt', turnId, step, error, partialText: '' });
+  return { kind: 'failed', error };
+};
+
+const streamStep = async (env: ModelCallEnv, request: ModelRequest, step: number, signal: AbortSignal): Promise<StepOutcome> => {
+  const { turnId } = env;
   const result = await stream(env, request, step, signal);
   if (result.kind === 'interrupted') {
     // Text the user already saw stays model-visible; incomplete tool calls are dropped.

@@ -1,5 +1,5 @@
 import type Anthropic from '@anthropic-ai/sdk';
-import type { ChatMessage, ModelEvent } from '@unagent/contracts';
+import type { ChatMessage, ModelEvent, ModelRequest } from '@unagent/contracts';
 import { describe, expect, it } from 'vitest';
 import { AnthropicProvider, echoContent, modelAnthropic, toMessages } from '../src/index.ts';
 
@@ -26,9 +26,10 @@ const fakeClient = (events: unknown[], final: Final) => {
   return { client: client as unknown as Anthropic, calls };
 };
 
-const collect = async (provider: AnthropicProvider, messages: ChatMessage[]): Promise<ModelEvent[]> => {
+const collect = async (provider: AnthropicProvider, messages: ChatMessage[], extra: Partial<ModelRequest> = {}): Promise<ModelEvent[]> => {
   const out: ModelEvent[] = [];
-  for await (const event of provider.stream({ system: 'sys', messages, tools: [{ name: 'echo', description: 'd', input: { type: 'object' } }] }, new AbortController().signal)) out.push(event);
+  const request: ModelRequest = { system: 'sys', messages, tools: [{ name: 'echo', description: 'd', input: { type: 'object' } }], ...extra };
+  for await (const event of provider.stream(request, new AbortController().signal)) out.push(event);
   return out;
 };
 
@@ -59,6 +60,15 @@ describe('model-anthropic', () => {
       betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
       tools: [{ name: 'echo', eager_input_streaming: true }],
     });
+  });
+
+  it('lets a request choose the effort and sends it as output_config.effort', async () => {
+    const { client, calls } = fakeClient([], { content: [], stop_reason: 'end_turn' });
+    await collect(provider(client, 'high'), [{ role: 'user', content: 'go' }], { reasoningEffort: 'low' });
+    expect(calls[0]).toMatchObject({ output_config: { effort: 'low' } });
+    // A null override means "no session override": the configured effort still applies.
+    await collect(provider(client, 'high'), [{ role: 'user', content: 'go' }], { reasoningEffort: null });
+    expect(calls[1]).toMatchObject({ output_config: { effort: 'high' } });
   });
 
   it('sends Claude blocks back unchanged and groups tool results in one user message', () => {

@@ -17,6 +17,14 @@ export interface ModelRequest {
    * Absent means none.
    */
   serverTools?: string[];
+  /**
+   * The session's thinking-effort override for this request. A string wins;
+   * absent/null leave the provider's configured/default effort in charge.
+   * Providers map it to their own field (`reasoning_effort`,
+   * `output_config.effort`, …); valid values can differ per model and come
+   * from `ModelInfo.effortLevels`.
+   */
+  reasoningEffort?: string | null;
 }
 
 export type FinishReason = 'stop' | 'tool_use' | 'length' | 'filtered';

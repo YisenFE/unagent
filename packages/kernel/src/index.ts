@@ -7,7 +7,7 @@ export { upgradeLog, type Migration } from './log/format.ts';
 export { newCallId, newInputId, newRequestId, newSessionId, newTurnId } from './ids.ts';
 export { createKernel, type CatalogCapability, type CatalogModel, type CatalogPreset, type Kernel, type KernelOptions, type AgentCatalog } from './kernel.ts';
 export { SessionManager, type CreateSessionOptions } from './session/manager.ts';
-export { createModelDirectory, latestModel, type ModelEntrySpec } from './session/directory.ts';
+export { createModelDirectory, latestModel, mergeModelEntries, type ModelEntrySpec } from './session/directory.ts';
 export { findOpenCalls, type OpenCall } from './session/open-calls.ts';
 export { DEFAULT_SESSION_CONFIG, Session, type SessionConfig, type SessionState, type SessionUpdate } from './session/session.ts';
 export { ToolPipeline, type PipelineOptions } from './tools/pipeline.ts';

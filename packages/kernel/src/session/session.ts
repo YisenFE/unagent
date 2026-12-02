@@ -159,9 +159,10 @@ export class Session {
     const model = this.init.scope.tryGet('model');
     const approver = this.init.scope.tryGet('approver');
     const policy = approver === undefined ? null : (approver.describe?.() ?? { mode: 'custom', allowTools: [], denyTools: [] });
+    const effort = this.modelSwitch.effort();
     return {
       model: model?.displayName ?? model?.id ?? 'none',
-      reasoning: model?.reasoning ?? null,
+      reasoning: typeof effort === 'string' ? effort : (model?.reasoning ?? null),
       approval: policy,
       sessionApproval: this.approvalPolicyValue,
       contextLimit: this.modelSwitch.contextLimit(),
@@ -258,15 +259,21 @@ export class Session {
     return this.modelSwitch.name();
   }
 
+  /** The thinking-effort override chosen for the current model, if any. */
+  reasoningEffort(): string | null | undefined {
+    return this.modelSwitch.effort();
+  }
+
   /**
-   * Switches the model, logging `model/changed`; during a turn it waits for the
-   * next boundary so one assistant message never mixes two providers.
+   * Switches the model (and optionally its thinking effort), logging
+   * `model/changed`; during a turn it waits for the next boundary so one
+   * assistant message never mixes two providers.
    */
-  async setModel(name: string, by: string): Promise<'now' | 'next-turn'> {
+  async setModel(name: string, by: string, effort?: string | null): Promise<'now' | 'next-turn'> {
     this.assertOpen();
     // A subagent runs the model its launcher composed for it, and may own `model` already.
     if (this.depth > 0) throw new HarnessError('contract_violation', 'the model of a subagent session follows its launcher and cannot be changed');
-    return this.modelSwitch.set(name, by, this.stateValue === 'running');
+    return this.modelSwitch.set(name, by, this.stateValue === 'running', effort);
   }
 
   /** Restores the model from the log on resume; the manager closes the session when it is gone. */
@@ -340,6 +347,7 @@ export class Session {
         signal: this.turnAbort.signal, onDelta: (turnId, text) => this.publish({ kind: 'delta', turnId, text }),
         onReasoning: (turnId, text) => this.publish({ kind: 'reasoning', turnId, text }),
         sessionPolicy: () => this.approvalPolicyValue,
+        reasoningEffort: () => this.modelSwitch.effort(),
         workflowMode: () => this.workflowTurn,
         scriptHintEvery: this.init.config.scriptHintEvery,
         ...(this.init.pluginEvents === undefined ? {} : { pluginEvents: this.init.pluginEvents }),

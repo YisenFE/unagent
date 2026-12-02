@@ -24,14 +24,18 @@ export interface ModelSwitcherOptions {
 export class ModelSwitcher {
   private readonly options: ModelSwitcherOptions;
   private value: string | null;
+  /** Thinking-effort override chosen with the model; undefined when never set. */
+  private effortValue: string | null | undefined;
   /** Removes the session's own `model` service again, revealing the profile's. */
   private disposer: (() => void) | undefined;
   private limit: number;
-  private pending: { opened: OpenedModel; by: string } | null = null;
+  private pending: { opened: OpenedModel; by: string; effort: string | null | undefined } | null = null;
 
   constructor(options: ModelSwitcherOptions) {
     this.options = options;
-    this.value = latestModel(options.log.events)?.model ?? null;
+    const latest = latestModel(options.log.events);
+    this.value = latest?.model ?? null;
+    this.effortValue = latest?.effort;
     this.limit = options.contextLimit;
   }
 
@@ -46,6 +50,11 @@ export class ModelSwitcher {
     return this.options.defaultModel ?? this.options.scope.tryGet('model')?.id ?? 'none';
   }
 
+  /** The session's thinking-effort override; undefined means the provider's configured/default effort applies. */
+  effort(): string | null | undefined {
+    return this.effortValue;
+  }
+
   /** Requests estimated above this many prompt tokens fail instead of being sent. */
   contextLimit(): number {
     return this.limit;
@@ -55,17 +64,17 @@ export class ModelSwitcher {
    * Switches the model, or holds the request until the running turn ends. The
    * provider is loaded first, so a name that does not work changes nothing.
    */
-  async set(name: string, by: string, running: boolean): Promise<'now' | 'next-turn'> {
+  async set(name: string, by: string, running: boolean, effort?: string | null): Promise<'now' | 'next-turn'> {
     const directory = this.options.directory;
     if (directory === undefined) {
       throw new HarnessError('model_unknown', 'this daemon configured no models to switch to');
     }
     const opened = await directory.open(name);
     if (running) {
-      this.pending = { opened, by };
+      this.pending = { opened, by, effort };
       return 'next-turn';
     }
-    await this.commit(opened, by);
+    await this.commit(opened, by, effort);
     return 'now';
   }
 
@@ -96,20 +105,22 @@ export class ModelSwitcher {
     const pending = this.pending;
     if (pending === null) return;
     this.pending = null;
-    await this.commit(pending.opened, pending.by);
+    await this.commit(pending.opened, pending.by, pending.effort);
   }
 
-  private async commit(opened: OpenedModel, by: string): Promise<void> {
+  private async commit(opened: OpenedModel, by: string, effort: string | null | undefined): Promise<void> {
     // A scope refuses a second `model` of its own, so the old shadow goes first; the
     // provider is already opened, so nothing can fail between the two calls. This is
     // what makes a second switch in the same session work.
     this.disposer?.();
     this.disposer = this.options.scope.provide('model', opened.provider);
     this.value = opened.choice.name;
+    this.effortValue = effort;
     this.limit = opened.choice.contextWindow;
+    const reasoning = typeof effort === 'string' ? effort : (opened.provider.reasoning ?? null);
     await this.options.log.append({
       type: 'model/changed', model: opened.choice.name, provider: opened.choice.provider,
-      contextWindow: opened.choice.contextWindow, by,
+      contextWindow: opened.choice.contextWindow, ...(effort === undefined ? {} : { effort }), reasoning, by,
     });
     this.options.onChange?.(opened.choice);
   }

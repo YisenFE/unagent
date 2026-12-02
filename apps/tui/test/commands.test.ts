@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { RemoteError } from '@unagent/protocol';
 import { startTestDaemon, type TestDaemon } from '../../../test/support/daemon.ts';
 import { TuiApp } from '../src/index.ts';
-import { executeSlashCommand, matchCommands, menuPrefix, parseSlashCommand } from '../src/commands.ts';
+import { CommandMenu, executeSlashCommand, matchCommands, menuPrefix, parseSlashCommand } from '../src/commands.ts';
 import { VirtualTerminal } from './vt.ts';
 
 let daemon: TestDaemon | undefined;
@@ -55,6 +55,19 @@ describe('slash command parsing', () => {
     expect(matchCommands(commands, '').map((entry) => entry.name)).toEqual(['exit', 'help']);
     expect(matchCommands(commands, 'q').map((entry) => entry.name)).toEqual(['exit']);
   });
+
+  it('routes Enter by command selection type instead of sending the typed text', () => {
+    const menu = new CommandMenu();
+    const prompt = [{ name: 'workflow', description: '', aliases: [], selection: 'insert' as const }];
+    const setting = [{ name: 'model', description: '', aliases: [] }];
+    // Prompt commands fill the input; settings/actions run immediately, for Enter and Tab alike.
+    expect(menu.act('accept', '/workflow', prompt)).toEqual({ type: 'complete', text: '/workflow ', name: 'workflow' });
+    expect(menu.act('accept', '/model', setting)).toEqual({ type: 'run', name: 'model' });
+    expect(menu.act('complete', '/workflow', prompt)).toEqual({ type: 'complete', text: '/workflow ', name: 'workflow' });
+    expect(menu.act('complete', '/model', setting)).toEqual({ type: 'run', name: 'model' });
+    // No highlighted item: Enter does not submit either.
+    expect(menu.act('accept', '/zzz', [])).toEqual({ type: 'redraw' });
+  });
 });
 
 describe('slash commands in the TUI', () => {
@@ -65,12 +78,37 @@ describe('slash commands in the TUI', () => {
     await until(() => screen().includes('❯ /approval'), screen);
     expect(screen()).toContain('/exit');
     expect(screen()).toContain('Exit unAgent (the session keeps running) (/quit)');
-    expect(screen()).toContain('Enter run · Tab complete · Esc close');
+    expect(screen()).toContain('Enter/Tab select · Esc close');
     input.write('ex');
     await until(() => screen().includes('❯ /exit'), screen);
+    // Still the raw string while merely highlighted.
+    expect(screen()).not.toContain('❯ exit\n');
+    // /exit is an action: Enter selects it and runs it at once, it does not fill the input.
     input.write('\r');
     await app?.closed;
     expect(sessionId === undefined ? undefined : daemon?.kernel.sessions.get(sessionId)?.state).toBe('idle');
+  });
+
+  it('Enter on a prompt command fills the input as a chip instead of sending', async () => {
+    const { input, screen } = await startInteractive();
+    input.write('/workflow');
+    await until(() => screen().includes('Run a prompt as a workflow'), screen);
+    input.write('\r');
+    // Still running: the command was selected into the input, not executed (no usage message).
+    await until(() => screen().includes('❯ workflow') && !screen().includes('Enter/Tab select'), screen);
+    expect(screen()).not.toContain('usage: /workflow');
+    app?.close();
+    await app?.closed;
+  });
+
+  it('Enter on a setting command runs it instead of filling the input', async () => {
+    const { input, screen } = await startInteractive();
+    input.write('/model');
+    await until(() => screen().includes('List the models this session may run'), screen);
+    input.write('\r');
+    // The model command runs at once (this fake session has no configured models).
+    await until(() => screen().includes('no models are configured'), screen);
+    expect(screen()).not.toContain('❯ model');
   });
 
   it('closes the menu on Esc and reports unknown commands without sending them to the model', async () => {
@@ -79,8 +117,13 @@ describe('slash commands in the TUI', () => {
     input.write('/ex');
     await until(() => screen().includes('❯ /exit'), screen);
     input.write('\u001b');
-    await until(() => !screen().includes('Tab complete'), screen);
-    input.write('\u0015/nothing\r');
+    await until(() => !screen().includes('Exit unAgent (the session keeps running)'), screen);
+    input.write('\u0015/nothing');
+    await until(() => screen().includes('no matching command'), screen);
+    // With no highlighted item Enter must not send; Esc closes the list, then Enter sends.
+    input.write('\u001b');
+    await until(() => !screen().includes('no matching command'), screen);
+    input.write('\r');
     await until(() => screen().includes('unknown command /nothing'), screen);
     expect(screen()).toContain('available: /approval, /exit');
     expect(model.requests).toHaveLength(0);
@@ -104,8 +147,8 @@ describe('slash commands in the TUI', () => {
     const { sessionId } = await raw.client.call('session.create', { cwd: '/tmp' });
     expect(await raw.client.call('command.list', { sessionId })).toEqual({
       commands: [
-        expect.objectContaining({ name: 'approval' }), expect.objectContaining({ name: 'exit', aliases: ['quit'] }),
-        expect.objectContaining({ name: 'model', argumentHint: '[name]' }), expect.objectContaining({ name: 'workflow' }),
+        expect.objectContaining({ name: 'approval', selection: 'run' }), expect.objectContaining({ name: 'exit', aliases: ['quit'], selection: 'run' }),
+        expect.objectContaining({ name: 'model', argumentHint: '[name] [effort]', selection: 'run' }), expect.objectContaining({ name: 'workflow', selection: 'insert' }),
       ],
     });
     expect(await raw.client.call('command.run', { sessionId, name: 'exit', args: '' })).toEqual({ actions: [{ type: 'exit' }] });

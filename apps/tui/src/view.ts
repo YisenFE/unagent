@@ -1,4 +1,6 @@
 import type { CommandInfo, JsonValue, AgentRef } from '@unagent/contracts';
+import { selectedRow } from './highlight.ts';
+import { commandDecorations } from './command-chip.ts';
 import { layoutInput, wrap, type Layout } from './layout.ts';
 import { describeSubagent, preview } from './render.ts';
 import type { Style } from './style.ts';
@@ -28,8 +30,12 @@ export interface ViewState {
   sessionId: string | undefined;
   cwd: string;
   notice: string;
+  /** Sticky spinner text for an in-kernel activity (auto-compaction); '' shows the generic Working line. */
+  activity?: string;
   /** Slash-command menu; null when closed. */
   menu: { items: CommandInfo[]; selected: number } | null;
+  /** Command name confirmed from the menu with Enter/Tab; only then does the input render a chip. */
+  confirmedCommand?: string;
   /** Open subagents below the session, shown under the status rows. */
   subagents?: SubagentEntry[];
   /** Clock for elapsed times; defaults to Date.now(). */
@@ -56,11 +62,12 @@ const menuRows = (menu: NonNullable<ViewState['menu']>, style: Style, width: num
     const active = index === menu.selected;
     const aliases = command.aliases.length > 0 ? ` (${command.aliases.map((alias) => `/${alias}`).join(', ')})` : '';
     const label = truncate(labels[index] ?? '', column - 2).padEnd(column);
-    const text = truncate(`${active ? '❯' : ' '} ${label}${command.description}${aliases}`, width);
-    return active ? style.cyan(style.bold(text)) : style.dim(text);
+    const text = `${active ? '❯' : ' '} ${label}${command.description}${aliases}`;
+    // The active command gets the shared background selection bar; the rest recede to dim.
+    return active ? selectedRow(text, width, style) : style.dim(truncate(text, width));
   });
   if (menu.items.length > MENU_LIMIT) rows.push(style.dim(`  … ${menu.items.length - MENU_LIMIT} more`));
-  rows.push(style.dim(truncate('  ↑/↓ choose · Enter run · Tab complete · Esc close', width)));
+  rows.push(style.dim(truncate('  ↑/↓ choose · Enter/Tab select · Esc close', width)));
   return rows;
 };
 
@@ -96,14 +103,17 @@ const activityRows = (state: ViewState, style: Style, width: number): string[] =
     APPROVAL_OPTIONS.forEach((option, index) => {
       const active = index === selected;
       const label = `${active ? '❯' : ' '} ${index + 1}. ${option.label}`;
-      rows.push(active ? style.cyan(style.bold(truncate(label, width))) : truncate(label, width));
+      rows.push(active ? selectedRow(label, width, style) : truncate(label, width));
     });
     rows.push(style.dim(truncate('  ↑/↓ to choose · Enter to confirm · y/a/n or 1-3 to answer directly', width)));
     if ((waiting ?? 0) > 0) rows.push(style.yellow(truncate(`  ${waiting} more approval request(s) waiting`, width)));
   } else if (state.notice !== '') {
     rows.push(style.yellow(truncate(`! ${state.notice}`, width)));
   } else if (state.running) {
-    rows.push(`${style.cyan(SPINNER[state.frame % SPINNER.length] ?? '·')} ${style.dim(truncate('Working…  Esc or Ctrl-C to interrupt', width - 2))}`);
+    const text = state.activity === undefined || state.activity === ''
+      ? 'Working…  Esc or Ctrl-C to interrupt'
+      : `${state.activity}  (Esc or Ctrl-C to interrupt)`;
+    rows.push(`${style.cyan(SPINNER[state.frame % SPINNER.length] ?? '·')} ${style.dim(truncate(text, width - 2))}`);
   }
   return rows;
 };
@@ -118,7 +128,8 @@ export const buildView = (state: ViewState, style: Style, width: number): Layout
   const rows: string[] = [...activityRows(state, style, width), ...listRows(state, style, width)];
   const rule = style.dim('─'.repeat(width));
   rows.push(rule);
-  const input = layoutInput(style.cyan('❯ '), '  ', state.text, state.cursor, width);
+  const decorations = commandDecorations(state.text, style, state.confirmedCommand);
+  const input = layoutInput(style.cyan('❯ '), '  ', state.text, state.cursor, width, decorations);
   const offset = rows.length;
   rows.push(...input.rows, rule);
   // A command panel (e.g. /plugin) opens under the input box, above the status rows.

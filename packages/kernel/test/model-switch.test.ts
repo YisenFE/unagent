@@ -1,4 +1,4 @@
-import { definePlugin, type ModelProvider } from '@unagent/contracts';
+import { definePlugin, type ModelInfo, type ModelProvider } from '@unagent/contracts';
 import { FakeModel, callTool, eventsOfType, hang, say, testProfile, type MemorySessionStore } from '@unagent/testkit';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createKernel, localPrincipal, type Kernel, type ModelEntrySpec } from '../src/index.ts';
@@ -13,11 +13,12 @@ afterEach(async () => {
 });
 
 /** A model plugin standing in for model-openai-compat: it provides the provider it is given. */
-const entry = (name: string, provider: ModelProvider, contextWindow = 128_000, description = ''): ModelEntrySpec => ({
+const entry = (name: string, provider: ModelProvider, contextWindow = 128_000, description = '', info?: ModelInfo): ModelEntrySpec => ({
   name,
   provider: name,
   description,
   contextWindow,
+  ...(info === undefined ? {} : { info }),
   plugin: definePlugin({
     name: `model-${name}`,
     provides: ['model'],
@@ -169,6 +170,61 @@ describe('switching the model of a session', () => {
     const child = childId === undefined ? undefined : kernel.sessions.get(childId as SessionId);
     expect(child?.depth).toBe(1);
     await expect(child?.setModel('beta', 'user')).rejects.toThrow(/follows its launcher/);
+  });
+
+  it('sends the chosen thinking effort with every request and restores it on resume', async () => {
+    const alpha = new FakeModel([say('alpha')]);
+    const beta = new FakeModel([say('beta one'), say('beta two')]);
+    const models = [
+      entry('alpha', alpha),
+      entry('beta', beta, 128_000, 'The careful one.', { effortLevels: ['low', 'medium', 'high'] }),
+    ];
+    const first = await boot({ model: alpha, models, selectedModel: 'alpha' });
+    const session = await first.kernel.sessions.create({ cwd: '/w' });
+    await session.setModel('beta', 'test', 'high');
+    expect(session.reasoningEffort()).toBe('high');
+    expect(session.info().reasoning).toBe('high');
+    await ask(first.kernel, session.id, 'one');
+    expect(beta.requests.at(-1)?.reasoningEffort).toBe('high');
+    expect(eventsOfType(session.log.events, 'model/changed').at(-1)).toMatchObject({ model: 'beta', effort: 'high' });
+
+    const second = await boot({ model: alpha, models, selectedModel: 'alpha', store: first.store });
+    const { session: resumed } = await second.kernel.sessions.resume(session.id);
+    expect(resumed.reasoningEffort()).toBe('high');
+    await ask(second.kernel, resumed.id, 'two');
+    expect(beta.requests.at(-1)?.reasoningEffort).toBe('high');
+  });
+
+  it('offers a model effort ladder before switching and can reset to the configured default', async () => {
+    const alpha = new FakeModel([say('alpha')]);
+    const beta = new FakeModel();
+    const { kernel } = await boot({
+      model: alpha,
+      models: [entry('alpha', alpha), entry('beta', beta, 128_000, '', { effortLevels: ['low', 'medium', 'high'] })],
+      selectedModel: 'alpha',
+    });
+    const session = await kernel.sessions.create({ cwd: '/w' });
+
+    const prompted = await kernel.bus.runCommand(me, session.id, 'model', 'beta');
+    const menu = (prompted.actions[0] as unknown as { type: string; menu: { title: string; highlight?: string; items: { label: string; command?: string; detail?: string }[] } });
+    expect(menu.type).toBe('menu');
+    expect(menu.menu.title).toContain('Thinking effort · beta');
+    expect(menu.menu.highlight).toBe('default');
+    expect(menu.menu.items.map((item) => item.label)).toEqual(['default', 'low', 'medium', 'high']);
+    expect(menu.menu.items[0]?.command).toBe('model beta --default');
+
+    const switched = await kernel.bus.runCommand(me, session.id, 'model', 'beta high');
+    expect(switched.actions).toEqual([{ type: 'print', text: 'model: beta (128k) · effort: high · switched' }]);
+    expect(session.reasoningEffort()).toBe('high');
+
+    const marked = await kernel.bus.runCommand(me, session.id, 'model', 'beta');
+    const markedMenu = (marked.actions[0] as unknown as { menu: { items: { label: string; detail?: string }[] } }).menu;
+    expect(markedMenu.items.find((item) => item.label === 'high')?.detail).toBe('current');
+
+    const reset = await kernel.bus.runCommand(me, session.id, 'model', 'beta --default');
+    expect(reset.actions).toEqual([{ type: 'print', text: 'model: beta (128k) · effort: default · switched' }]);
+    expect(session.reasoningEffort()).toBeNull();
+    expect(eventsOfType(session.log.events, 'model/changed').at(-1)).toMatchObject({ model: 'beta', effort: null });
   });
 
   it('lists the models through /model and switches by name', async () => {

@@ -12,6 +12,7 @@ export const exitCommand: CommandDefinition = {
   name: 'exit',
   aliases: ['quit'],
   description: 'Exit unAgent (the session keeps running)',
+  selection: 'run',
   run: async () => ({ actions: [{ type: 'exit' }] }),
 };
 

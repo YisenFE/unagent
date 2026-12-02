@@ -7,6 +7,7 @@ import {
   type AgentRef,
   type AgentStatus,
 } from '@unagent/contracts';
+import { selectedRow } from './highlight.ts';
 import { preview } from './render.ts';
 import { formatTokens } from './status.ts';
 import type { Style } from './style.ts';
@@ -140,13 +141,14 @@ export const subagentRows = (entries: readonly SubagentEntry[], now: number, sty
   if (state.active || state.current !== 'main') {
     const selected = state.active && state.selected === 0;
     const text = `${selected ? '❯' : ' '} main${state.current === 'main' ? ' (viewing)' : ''}`;
-    rows.push(truncate(selected ? style.cyan(style.bold(text)) : style.dim(text), width));
+    rows.push(selected ? selectedRow(text, width, style) : style.dim(truncate(text, width)));
   }
   const offset = Math.min(state.offset, Math.max(0, entries.length - AGENT_WINDOW));
   if (offset > 0) rows.push(style.dim(truncate(`  ↑ ${offset} more`, width)));
   entries.slice(offset, offset + AGENT_WINDOW).forEach((entry, index) => {
     const selected = state.active && state.selected === offset + index + 1;
-    rows.push(truncate(agentRow(entry, now, style, { selected, viewing: state.current === entry.ref.sessionId }), width));
+    const row = agentRow(entry, now, style, { selected, viewing: state.current === entry.ref.sessionId });
+    rows.push(selected ? selectedRow(row, width, style) : truncate(row, width));
     if (selected) rows.push(truncate(`      ${style.dim(`task: ${preview(entry.progress.task === '' ? '…' : entry.progress.task, 200)}`)}`, width));
   });
   const below = entries.length - offset - AGENT_WINDOW;

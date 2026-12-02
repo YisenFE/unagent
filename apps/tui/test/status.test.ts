@@ -25,7 +25,7 @@ describe('status rows', () => {
     expect(statusRows(tracker.state, extra, plain, 200)).toEqual([
       'deepseek-flash · thinking high · context 15% 30k/200k',
       'tokens 40k in / 1.2k out · cache 50% · reasoning 300 · 2 req',
-      'session abcdef12 · approval allow-all -shell · /w · Enter send · \\+Enter newline · Ctrl-D quit',
+      'session abcdef12 · approval allow-all -shell · /w · Enter send · Shift+Enter newline · Ctrl-D quit',
     ]);
   });
 
@@ -36,6 +36,9 @@ describe('status rows', () => {
     tracker.apply(event({ type: 'model/changed', model: 'deepseek-v4-pro', provider: 'big', contextWindow: 128_000, by: 'user' }));
     expect(statusRows(tracker.state, extra, plain, 200)[0]).toBe('deepseek-v4-pro · thinking high · context 391% 500k/128k');
     expect(tracker.state.info?.contextLimit).toBe(128_000);
+    // A model/effort change carries the new thinking label with it.
+    tracker.apply(event({ type: 'model/changed', model: 'deepseek-v4-pro', provider: 'big', contextWindow: 128_000, reasoning: 'max', by: 'user' }));
+    expect(statusRows(tracker.state, extra, plain, 200)[0]).toBe('deepseek-v4-pro · thinking max · context 391% 500k/128k');
   });
 
   it('shows zero tokens instead of "none yet" before the first request, and "connecting" only while detached', () => {

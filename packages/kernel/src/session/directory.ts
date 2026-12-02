@@ -18,14 +18,36 @@ export interface ModelEntrySpec {
  * Explicit `[models.x]` entries first, then what the endpoints serve. An explicit
  * entry wins a name clash: it is the operator saying which config that name means.
  */
+const endpointOf = (entry: { config?: unknown; info?: ModelInfo }): { baseUrl: string | undefined; model: string | undefined } => {
+  const config = (entry.config ?? null) as { baseUrl?: unknown; model?: unknown } | null;
+  return {
+    baseUrl: typeof config?.baseUrl === 'string' ? config.baseUrl.replace(/\/+$/, '') : undefined,
+    model: entry.info?.id ?? (typeof config?.model === 'string' ? config.model : undefined),
+  };
+};
+
+/** Same endpoint and model id, so its discovered info (effort ladder, limits) really describes this entry. */
+const sameEndpoint = (a: ModelEntrySpec, b: DiscoveredModel): boolean => {
+  const left = endpointOf(a);
+  const right = endpointOf(b);
+  return left.baseUrl !== undefined && left.baseUrl === right.baseUrl && left.model !== undefined && left.model === right.model;
+};
+
 export const mergeModelEntries = (explicit: readonly ModelEntrySpec[], discovered: readonly DiscoveredModel[]): ModelEntrySpec[] => {
   const byName = new Map(discovered.map((model) => [model.name, model]));
   // An entry `[selected_model] provider + model` wrote has no window of its own — the
   // operator never typed one — so the endpoint's answer replaces the placeholder. A
   // hand-written `[models.x]` keeps its `context_window`, which may be a deliberate cap.
+  // The endpoint's info (effort ladder etc.) is merged in both cases when it describes
+  // the same endpoint+model id, even if the operator also wrote a table for that name.
   const out = explicit.map((entry) => {
-    const served = entry.info?.id === undefined ? undefined : byName.get(entry.name);
-    return served === undefined ? entry : { ...entry, contextWindow: served.contextWindow, info: { ...entry.info, ...served.info } };
+    const served = byName.get(entry.name);
+    if (served === undefined || !sameEndpoint(entry, served)) return entry;
+    return {
+      ...entry,
+      contextWindow: entry.info?.id === undefined ? entry.contextWindow : served.contextWindow,
+      info: { ...served.info, ...entry.info },
+    };
   });
   const seen = new Set(explicit.map((entry) => entry.name));
   for (const model of discovered) {
@@ -96,11 +118,13 @@ export const createModelDirectory = (scope: Scope, entries: readonly ModelEntryS
   };
 };
 
-/** The model the session last switched to, from its log; null when it never changed. */
-export const latestModel = (events: readonly SessionEvent[]): { model: string } | null => {
+/** The model and optional effort the session last switched to, from its log; null when it never changed. */
+export const latestModel = (events: readonly SessionEvent[]): { model: string; effort?: string | null } | null => {
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index];
-    if (event?.type === 'model/changed') return { model: event.model };
+    if (event?.type === 'model/changed') {
+      return { model: event.model, ...(event.effort === undefined ? {} : { effort: event.effort }) };
+    }
   }
   return null;
 };

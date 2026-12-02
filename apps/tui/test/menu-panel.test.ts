@@ -57,6 +57,35 @@ describe('MenuPanel', () => {
     expect(shown).toEqual(['installed']);
   });
 
+  it('boxes the list and details, with tabs on their own row and a vertical separator', () => {
+    const panel = new MenuPanel();
+    panel.show({
+      title: 'Models · now model-b',
+      highlight: 'model-b',
+      tabs: [{ label: 'relay', command: 'model #relay', active: true }, { label: 'other', command: 'model #other', active: false }],
+      lines: ['2 models on relay · Enter switches · type to filter'],
+      items: [
+        { label: 'model-b', detail: '1M', preview: ['name: B', 'provider: relay'], command: 'model model-b' },
+        { label: 'model-a', detail: '128k', preview: ['name: A'], command: 'model model-a' },
+      ],
+    });
+    const plain = panel.rows(createStyle(false), 100);
+    const text = plain.join('\n');
+    expect(text).toContain('╭');
+    expect(text).toContain('╰');
+    expect(text).toContain('┬');
+    expect(plain.some((row) => row.includes('Models · now model-b') && !row.includes('[ relay ]'))).toBe(true);
+    expect(plain.some((row) => row.includes('[ relay ]') && !row.includes('Models · now'))).toBe(true);
+    // The selected model and its details share a row, separated by the vertical rule.
+    const selectedRow = plain.find((row) => row.includes('❯ model-b'));
+    expect(selectedRow).toContain('│');
+    expect(selectedRow).toContain('name: B');
+    // Details are rendered in the dim gray token.
+    const colored = panel.rows(createStyle(true), 100).join('\n');
+    expect(colored).toContain('\u001b[36mmodel-b'); // title highlight
+    expect(colored).toContain('\u001b[90mname: B'); // dim details
+  });
+
   it('wraps text at spaces, and splits only words longer than the width', () => {
     expect(wordWrap('confidence-based scoring to filter', 20)).toEqual(['confidence-based', 'scoring to filter']);
     expect(wordWrap('abcdefghij', 4)).toEqual(['abcd', 'efgh', 'ij']);

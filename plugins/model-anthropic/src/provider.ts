@@ -60,7 +60,9 @@ export class AnthropicProvider implements ModelProvider {
   }
 
   private body(request: ModelRequest): StreamParams {
-    const { model, maxTokens, effort, fallbacks, webSearchMaxUses } = this.options;
+    const { model, maxTokens, fallbacks, webSearchMaxUses } = this.options;
+    // A session override wins; null/undefined keep the effort configured on the model entry.
+    const effort = request.reasoningEffort === undefined || request.reasoningEffort === null ? this.options.effort : (request.reasoningEffort as Effort);
     // Basic search runs on the API without code execution, so its results stay plain blocks in the log.
     const search: Anthropic.Beta.BetaToolUnion[] = request.serverTools?.includes(WEB_SEARCH) === true && webSearchMaxUses > 0
       ? [{ type: 'web_search_20250305', name: WEB_SEARCH, max_uses: webSearchMaxUses }]

@@ -1,5 +1,5 @@
 import { createConnection, type Socket } from 'node:net';
-import type { ApprovalScope, CommandInfo, CommandResult, RequestId, SessionEvent, SessionId, SessionInfo, SessionSnapshot, AgentRef, AgentStatus, TurnId } from '@unagent/contracts';
+import type { ApprovalScope, CommandInfo, CommandResult, CompactProgress, RequestId, SessionEvent, SessionId, SessionInfo, SessionSnapshot, AgentRef, AgentStatus, TurnId } from '@unagent/contracts';
 import { LineDecoder, PROTOCOL_VERSION, RpcPeer, typedClient, type AttachResult, type TypedClient } from '@unagent/protocol';
 
 export interface SessionClientOptions {
@@ -11,6 +11,8 @@ export interface SessionClientOptions {
   onDelta(turnId: TurnId, text: string): void;
   /** Thinking text; optional so simple clients can ignore it. */
   onReasoning?(turnId: TurnId, text: string): void;
+  /** Ephemeral automatic-compaction progress. */
+  onCompact?(progress: CompactProgress): void;
   onStatus(message: string): void;
   /** Called instead of a long replay when the daemon sends a snapshot. */
   onSnapshot(snapshot: SessionSnapshot): void;
@@ -139,6 +141,9 @@ export class SessionClient {
     });
     client.on('session.reasoning', ({ sessionId, turnId, text }) => {
       if (sessionId === this.sessionId && buffered === null) this.options.onReasoning?.(turnId, text);
+    });
+    client.on('session.compact', ({ sessionId, progress }) => {
+      if (sessionId === this.sessionId && buffered === null) this.options.onCompact?.(progress);
     });
     client.on('agent.event', ({ sessionId, subagent, event }) => {
       if (sessionId === this.sessionId) this.options.onSubagentEvent?.(subagent, event);

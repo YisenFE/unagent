@@ -12,10 +12,17 @@ export interface CompactPlan {
   omittedGroups: number;
 }
 
-/** Completed turn boundaries after the previous anchor, oldest first. */
+/**
+ * Successfully completed turn boundaries after the previous anchor, oldest first.
+ * Failed/interrupted turns are excluded: their tail may hold partial tool state,
+ * and counting them would also shift the "keep the last N turns" arithmetic.
+ */
 const completedTurnSeqs = (events: readonly SessionEvent[], afterSeq: number): number[] =>
   events
-    .filter((event): event is Extract<SessionEvent, { type: 'turn/completed' }> => event.type === 'turn/completed' && event.seq > afterSeq)
+    .filter(
+      (event): event is Extract<SessionEvent, { type: 'turn/completed' }> =>
+        event.type === 'turn/completed' && event.seq > afterSeq && event.outcome.status === 'completed',
+    )
     .map((event) => event.seq);
 
 /**
