@@ -19,7 +19,14 @@ export interface ModelEntrySpec {
  * entry wins a name clash: it is the operator saying which config that name means.
  */
 export const mergeModelEntries = (explicit: readonly ModelEntrySpec[], discovered: readonly DiscoveredModel[]): ModelEntrySpec[] => {
-  const out = [...explicit];
+  const byName = new Map(discovered.map((model) => [model.name, model]));
+  // An entry `[selected_model] provider + model` wrote has no window of its own — the
+  // operator never typed one — so the endpoint's answer replaces the placeholder. A
+  // hand-written `[models.x]` keeps its `context_window`, which may be a deliberate cap.
+  const out = explicit.map((entry) => {
+    const served = entry.info?.id === undefined ? undefined : byName.get(entry.name);
+    return served === undefined ? entry : { ...entry, contextWindow: served.contextWindow, info: { ...entry.info, ...served.info } };
+  });
   const seen = new Set(explicit.map((entry) => entry.name));
   for (const model of discovered) {
     if (seen.has(model.name)) continue;

@@ -79,6 +79,22 @@ describe('model-source-http', () => {
     expect(models.find((choice) => choice.name === 'example-pro')).toMatchObject({ description: 'Slow, thorough.', contextWindow: 128_000 });
   });
 
+  it('starts on the window the endpoint reports, not the placeholder a written-back entry carries', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'unagent-source-'));
+    const endpointA = await endpoint({ data: [{ id: 'example-x', context_length: 128_000 }] });
+    const { plugins } = testProfile({ model: new FakeModel([]) });
+    const kernel = await createKernel({
+      plugins: [...plugins, { plugin: modelSourceHttp, config: { home, providers: [provider(endpointA.baseUrl)] } }],
+      // What `[selected_model] provider + model` becomes: the endpoint's config and a placeholder window.
+      models: [{ name: 'example-x', provider: 'relay', description: '', contextWindow: 1_000_000, plugin: modelPlugin, config: { baseUrl: endpointA.baseUrl, model: 'example-x' }, info: { id: 'example-x' } }],
+      selectedModel: 'example-x',
+    });
+    kernels.push(kernel);
+    const session = await kernel.sessions.create({ cwd: '/w' });
+    expect(session.info().contextLimit).toBe(128_000);
+    expect(session.models().find((choice) => choice.name === 'example-x')).toMatchObject({ contextWindow: 128_000 });
+  });
+
   it('keeps only what `allow` names', async () => {
     const home = await mkdtemp(join(tmpdir(), 'unagent-source-'));
     const endpointA = await endpoint(DISCOVERED);

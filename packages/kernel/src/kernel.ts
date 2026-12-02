@@ -110,7 +110,11 @@ export const createKernel = async (options: KernelOptions): Promise<Kernel> => {
   const entries = mergeModelEntries(options.models ?? [], discovered);
   // Loaded from the profile scope so a provider lives as long as the kernel; a session only shadows it.
   const models = entries.length === 0 ? undefined : createModelDirectory(profile, entries);
-  const sessions = new SessionManager(profile, { ...DEFAULT_SESSION_CONFIG, ...options.session }, events, teamTools, catalog, { registry: mounts, tools: mountTools }, models, options.selectedModel, options.now, options.onModelChange);
+  // The window the session starts on is the one its own model reports: a `[models.x]`
+  // cap the operator wrote, or what the endpoint says about the model it wrote back.
+  const started = entries.find((entry) => entry.name === options.selectedModel);
+  const config = { ...DEFAULT_SESSION_CONFIG, ...options.session, ...(started === undefined ? {} : { maxContextTokens: started.contextWindow }) };
+  const sessions = new SessionManager(profile, config, events, teamTools, catalog, { registry: mounts, tools: mountTools }, models, options.selectedModel, options.now, options.onModelChange);
   return {
     root,
     profile,

@@ -61,6 +61,14 @@ const ask = async (kernel: Kernel, sessionId: Parameters<Kernel['sessions']['req
 };
 
 describe('switching the model of a session', () => {
+  it('starts on the window of the model the settings file selected', async () => {
+    const alpha = new FakeModel([say('ok')]);
+    // The session config says 1M (the default); the selected model says 128k and wins.
+    const { kernel } = await boot({ model: alpha, models: [entry('alpha', alpha, 128_000)], selectedModel: 'alpha' });
+    const session = await kernel.sessions.create({ cwd: '/w' });
+    expect(session.info().contextLimit).toBe(128_000);
+  });
+
   it('sends the next request to the new provider and follows its context window', async () => {
     const alpha = new FakeModel([say('from alpha')]);
     const beta = new FakeModel([say('from beta')]);
