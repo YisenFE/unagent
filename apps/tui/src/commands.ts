@@ -66,9 +66,14 @@ export class CommandMenu {
     return prefix === null ? null : matchCommands(this.commands, prefix);
   }
 
-  /** True whenever the menu is on screen, including its empty "no matching command" state. */
+  /**
+   * True only while at least one command matches. With no match the list still
+   * renders its "no matching command" hint, but Enter must fall through to
+   * submit: a leading "/word" can be ordinary prompt text.
+   */
   open(text: string, blocked: boolean): boolean {
-    return !blocked && this.commands.length > 0 && this.dismissedFor !== text && menuPrefix(text) !== null;
+    const items = this.items(text, blocked);
+    return items !== null && items.length > 0;
   }
 
   view(text: string, blocked: boolean): { items: CommandInfo[]; selected: number } | null {

@@ -11,6 +11,8 @@ export interface StatusState {
   usage: UsageTotals;
   /** Tools the user allowed "for this session" in an approval prompt. */
   sessionAllowed: string[];
+  /** Sticky tool presentation; absent on older daemons which only have native. */
+  presentation?: 'native' | 'code' | 'auto';
 }
 
 export const emptyStatus = (): StatusState => ({ connected: false, info: null, usage: emptyUsage(), sessionAllowed: [] });
@@ -22,7 +24,7 @@ export class StatusTracker {
 
   /** Called on every (re)attach. */
   attached(info: SessionInfo | undefined): void {
-    this.state = { ...this.state, connected: true, info: info ?? null };
+    this.state = { ...this.state, connected: true, info: info ?? null, presentation: info?.presentation ?? 'native' };
   }
 
   disconnected(): void {
@@ -37,6 +39,7 @@ export class StatusTracker {
   apply(event: SessionEvent): void {
     if (event.type === 'model/usage') this.state = { ...this.state, usage: addUsage(this.state.usage, event.usage) };
     else if (event.type === 'model/changed') this.onModel(event.model, event.contextWindow, event.reasoning);
+    else if (event.type === 'presentation/changed') this.state = { ...this.state, presentation: event.presentation };
     else if (event.type === 'approval/requested') this.requestTools.set(event.requestId, event.name);
     else if (event.type === 'approval/resolved') this.onResolved(event.requestId, event.decision === 'allow' && event.scope === 'session');
   }

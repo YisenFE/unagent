@@ -70,4 +70,46 @@ describe('TUI', () => {
     await waitForOutput(read, /Answer\.\n/);
     expect(read()).toContain('✻ pondering\nAnswer.\n');
   });
+
+  it('renders streamed markdown with tables, lists and framed code', async () => {
+    const markdown = [
+      '# Results',
+      '',
+      '| name | score |',
+      '| --- | --: |',
+      '| ada | 99 |',
+      '',
+      '- first',
+      '- second',
+      '',
+      '```ts',
+      'const x = 1;',
+      '```',
+    ].join('\n');
+    const { input, read } = await startApp(new FakeModel([say(markdown, 4)]));
+    input.write('show me\n');
+    await waitForOutput(read, /└/);
+    const output = read();
+    expect(output).toContain('Results');
+    expect(output).toContain('┌');
+    expect(output).toContain('ada');
+    expect(output).toContain('• first');
+    expect(output).toContain('• second');
+    expect(output).toContain('const x = 1;');
+    // The raw fence markers must not leak into the rendered output.
+    expect(output).not.toContain('```ts');
+  });
+
+  it('shows each block exactly once while streaming several of them', async () => {
+    const markdown = ['first paragraph here', '', 'second paragraph here', '', '- item one', '- item two'].join('\n');
+    const { input, read } = await startApp(new FakeModel([say(markdown, 5)]));
+    input.write('go\n');
+    await waitForOutput(read, /item two/);
+    const output = read();
+    const count = (text: string): number => output.split(text).length - 1;
+    expect(count('first paragraph here')).toBe(1);
+    expect(count('second paragraph here')).toBe(1);
+    expect(count('item one')).toBe(1);
+    expect(count('item two')).toBe(1);
+  });
 });

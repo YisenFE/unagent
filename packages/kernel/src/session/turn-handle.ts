@@ -34,8 +34,10 @@ export interface TurnControllerEnv {
   sessionPolicy?: () => SessionApprovalPolicy | null;
   /** The session's thinking-effort override, read for every model request. */
   reasoningEffort?: () => string | null | undefined;
-  /** Workflow mode: run_script guidance in the prompt and in-turn hints. Absent: off. */
+  /** Workflow mode: multi-agent orchestration guidance. Absent: off. */
   workflowMode?: () => boolean;
+  /** Tool presentation for this turn. */
+  presentation?: () => 'native' | 'code' | 'auto';
   /** Direct read-only calls after which a result suggests run_script; 0 turns it off. Absent: no hints. */
   scriptHintEvery?: number;
   /** Plugin event registry for compaction salvage writes. */
@@ -188,7 +190,7 @@ export class TurnController {
   }
 
   private modelEnv(): ModelCallEnv {
-    const { scope, cwd, maxContextTokens, turnId, log, onDelta, onReasoning, sessionPolicy, reasoningEffort, workflowMode, pluginEvents, onCompactProgress } = this.env;
+    const { scope, cwd, maxContextTokens, turnId, log, onDelta, onReasoning, sessionPolicy, reasoningEffort, workflowMode, presentation, pluginEvents, onCompactProgress } = this.env;
     return {
       scope, cwd, maxContextTokens, turnId, log, onDelta, onReasoning,
       events: () => log.events, append: (draft) => this.append(draft),
@@ -198,6 +200,7 @@ export class TurnController {
       ...(sessionPolicy === undefined ? {} : { sessionPolicy }),
       ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
       ...(workflowMode === undefined ? {} : { workflowMode }),
+      ...(presentation === undefined ? {} : { presentation }),
     };
   }
 

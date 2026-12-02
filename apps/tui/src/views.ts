@@ -53,6 +53,13 @@ export class ViewManager {
     else this.screen.print(shown);
   }
 
+  /** Several finalized rows at once (a markdown block), committed in a single frame. */
+  commitRows(rows: readonly string[]): void {
+    if (rows.length === 0) return;
+    for (const row of rows) this.record('main', row);
+    if (this.current === 'main') this.screen.printRows(rows);
+  }
+
   agentEvent(ref: AgentRef, event: SessionEvent): void {
     this.refs.set(ref.sessionId, ref);
     if (event.seq <= (this.lastSeq.get(ref.sessionId) ?? 0)) return;

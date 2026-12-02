@@ -123,6 +123,8 @@ export class AgentTree {
   private readonly teams = new Map<SessionId, Team>();
   /** Agents being started per team: counted against the team size before they are registered. */
   private readonly starting = new Map<SessionId, number>();
+  /** Sessions whose close is under way; the node stays registered until its 'closed' change is out. */
+  private readonly closing = new Set<SessionId>();
   private readonly deps: TreeDeps;
 
   constructor(deps: TreeDeps) {
@@ -184,17 +186,25 @@ export class AgentTree {
   /** Closes a session's open agents first, deepest first, then the session if it is an agent itself. */
   async close(id: SessionId, by: string, reason: string): Promise<void> {
     const node = this.nodes.get(id);
-    if (node === undefined) return;
-    for (const child of [...node.children.values()]) await this.close(child.session.id, by, reason);
-    this.nodes.delete(id);
-    if (node.ref === null) {
-      this.used.delete(id);
-      this.teams.delete(id);
-      return;
+    if (node === undefined || this.closing.has(id)) return;
+    // The node leaves the tree only once its 'closed' change is out, so observers can still
+    // resolve the closing agent's ancestry (refOf/isUnder); this flag keeps that window
+    // from letting a re-entrant close emit the same change twice.
+    this.closing.add(id);
+    try {
+      for (const child of [...node.children.values()]) await this.close(child.session.id, by, reason);
+      if (node.ref === null) {
+        this.used.delete(id);
+        this.teams.delete(id);
+        return;
+      }
+      this.nodes.get(node.ref.parentId)?.children.delete(node.ref.name);
+      await node.session.closeAsSubagent(by, reason);
+      this.emit({ type: 'closed', ref: node.ref });
+    } finally {
+      this.closing.delete(id);
+      this.nodes.delete(id);
     }
-    this.nodes.get(node.ref.parentId)?.children.delete(node.ref.name);
-    await node.session.closeAsSubagent(by, reason);
-    this.emit({ type: 'closed', ref: node.ref });
   }
 
   rootOf(id: SessionId): SessionId {

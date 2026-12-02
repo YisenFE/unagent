@@ -8,7 +8,7 @@ import { statusRows, type StatusState } from './status.ts';
 import { subagentRows, type PanelState, type SubagentEntry } from './subagents.ts';
 import { teamRows } from './team-view.ts';
 import type { TeamState } from '@unagent/contracts';
-import { sanitize, truncate } from './text.ts';
+import { displayWidth, sanitize, truncate } from './text.ts';
 
 /** Approval menu entries, in display order. `key` is the shortcut shown next to each. */
 export const APPROVAL_OPTIONS = [
@@ -124,10 +124,19 @@ const listRows = (state: ViewState, style: Style, width: number): string[] =>
 
 const panelOpen = (state: ViewState): boolean => state.approval === null && (state.panelRows?.length ?? 0) > 0;
 
+/** Top divider; in code/PTC mode the active presentation is labeled at its right edge. */
+const topRule = (width: number, style: Style, presentation: StatusState['presentation']): string => {
+  if (presentation !== 'code' && presentation !== 'auto') return style.dim('─'.repeat(width));
+  const label = presentation === 'auto' ? ' code mode auto ' : ' code mode ';
+  const labelWidth = displayWidth(label);
+  const leftWidth = Math.max(1, width - labelWidth - 1);
+  return `${style.dim('─'.repeat(leftWidth))}${style.bgSelect(style.bold(style.white(label)))}${style.dim('─')}`;
+};
+
 export const buildView = (state: ViewState, style: Style, width: number): Layout => {
   const rows: string[] = [...activityRows(state, style, width), ...listRows(state, style, width)];
   const rule = style.dim('─'.repeat(width));
-  rows.push(rule);
+  rows.push(topRule(width, style, state.status.presentation));
   const decorations = commandDecorations(state.text, style, state.confirmedCommand);
   const input = layoutInput(style.cyan('❯ '), '  ', state.text, state.cursor, width, decorations);
   const offset = rows.length;

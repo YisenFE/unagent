@@ -21,6 +21,8 @@ export interface LaunchOptions {
   busyWaitMs?: number;
   /** Asked when turns are still running after the wait; true restarts anyway (the turns are interrupted). Default: never. */
   confirmInterrupt?: (activeTurns: number, reasons: string[]) => Promise<boolean>;
+  /** Asked when idle TUI connections are attached to the shared daemon. Default: do not restart. */
+  confirmAttachedClients?: (attachedClients: number, reasons: string[]) => Promise<boolean>;
   onProgress?: (message: string) => void;
 }
 
@@ -29,8 +31,8 @@ export type LaunchResult =
   | { status: 'started'; pid: number }
   /** `interrupted` counts turns that were still running and got interrupted by the restart. */
   | { status: 'restarted'; pid: number; reasons: string[]; interrupted: number }
-  /** Out of date but left running, because turns were running and the restart was declined. */
-  | { status: 'stale'; reasons: string[]; activeTurns: number };
+  /** Out of date but left running, because turns or attached clients made the caller decline restart. */
+  | { status: 'stale'; reasons: string[]; activeTurns: number; attachedClients: number };
 
 const fileSize = async (path: string): Promise<number> => {
   try {
@@ -89,27 +91,72 @@ const startDaemon = async (options: LaunchOptions): Promise<number> => {
 /** The pid to signal: the one the daemon reports, else the process holding the socket. */
 const daemonPid = async (probe: DaemonProbe, socketPath: string): Promise<number | null> => probe.server.pid ?? (await findDaemonPid(socketPath));
 
-type StopPlan = { stop: 'rpc' } | { stop: 'signal'; interrupted: number } | { stop: 'keep'; activeTurns: number };
+type StopPlan = { stop: 'rpc' } | { stop: 'signal'; interrupted: number } | { stop: 'keep'; activeTurns: number; attachedClients: number };
+
+/** Sends the idle shutdown request, asking first when live clients are attached. */
+const tryConfirmedIdleShutdown = async (
+  probe: DaemonProbe,
+  activeTurns: number,
+  attachedClients: number,
+  reasons: string[],
+  options: LaunchOptions,
+): Promise<StopPlan | null> => {
+  if (attachedClients > 0) {
+    const allowed = await (options.confirmAttachedClients?.(attachedClients, reasons) ?? Promise.resolve(false));
+    if (!allowed) return { stop: 'keep', activeTurns, attachedClients };
+    if (await probe.shutdown(reasons.join('; '), true)) return { stop: 'rpc' };
+    return null;
+  }
+  return (await probe.shutdown(reasons.join('; '))) ? { stop: 'rpc' } : null;
+};
+
+/** Idle-daemon path: never kick live session views without an explicit confirmation. */
+const planIdleStop = async (
+  probe: DaemonProbe,
+  activeTurns: number,
+  attachedClients: number,
+  reasons: string[],
+  options: LaunchOptions,
+): Promise<StopPlan> => {
+  const stopped = await tryConfirmedIdleShutdown(probe, activeTurns, attachedClients, reasons, options);
+  if (stopped !== null) return stopped;
+  // The daemon may have become busy between status and shutdown; wait through the busy path.
+  return planBusyStop(probe, Math.max(1, activeTurns), reasons, options, attachedClients);
+};
 
 /** Waits for running turns to finish; asks before interrupting the ones still running afterwards. */
-const planBusyStop = async (probe: DaemonProbe, activeTurns: number, reasons: string[], options: LaunchOptions): Promise<StopPlan> => {
+const planBusyStop = async (
+  probe: DaemonProbe,
+  activeTurns: number,
+  reasons: string[],
+  options: LaunchOptions,
+  initialAttachedClients = probe.attachedClients ?? 0,
+): Promise<StopPlan> => {
   options.onProgress?.(`waiting for ${activeTurns} running turn(s) to finish before restarting the daemon…`);
   let active = activeTurns;
+  let attachedClients = initialAttachedClients;
   const finished = await waitUntil(async () => {
-    active = (await probe.currentActiveTurns()) ?? 0;
+    const status = await probe.currentStatus();
+    active = status?.activeTurns ?? 0;
+    attachedClients = status?.attachedClients ?? attachedClients;
     return active === 0;
   }, options.busyWaitMs ?? 15_000);
-  if (finished && (await probe.shutdown(reasons.join('; ')))) return { stop: 'rpc' };
+  if (finished) {
+    const stopped = await tryConfirmedIdleShutdown(probe, 0, attachedClients, reasons, options);
+    if (stopped !== null) return stopped;
+    return { stop: 'keep', activeTurns: 0, attachedClients };
+  }
   if (await (options.confirmInterrupt?.(active, reasons) ?? Promise.resolve(false))) return { stop: 'signal', interrupted: active };
-  return { stop: 'keep', activeTurns: active };
+  return { stop: 'keep', activeTurns: active, attachedClients };
 };
 
 /** Decides how to stop a stale daemon: ask it over the protocol, signal it, or keep it. */
 const planStop = async (probe: DaemonProbe, reasons: string[], options: LaunchOptions): Promise<StopPlan> => {
   // A daemon older than daemon.control cannot be asked; SIGTERM makes it close its sessions cleanly.
   if (probe.activeTurns === null) return { stop: 'signal', interrupted: 0 };
-  if (probe.activeTurns === 0 && (await probe.shutdown(reasons.join('; ')))) return { stop: 'rpc' };
-  return planBusyStop(probe, Math.max(1, probe.activeTurns), reasons, options);
+  const attachedClients = probe.attachedClients ?? 0;
+  if (probe.activeTurns === 0) return planIdleStop(probe, 0, attachedClients, reasons, options);
+  return planBusyStop(probe, Math.max(1, probe.activeTurns), reasons, options, attachedClients);
 };
 
 const stopStale = async (probe: DaemonProbe, plan: StopPlan, options: LaunchOptions): Promise<void> => {
@@ -138,7 +185,9 @@ export const ensureDaemon = async (options: LaunchOptions): Promise<LaunchResult
     const reasons = await staleReasons(probe.server, options.build);
     if (reasons.length === 0) return { status: 'running' };
     const plan = await planStop(probe, reasons, options);
-    if (plan.stop === 'keep') return { status: 'stale', reasons, activeTurns: plan.activeTurns };
+    if (plan.stop === 'keep') {
+      return { status: 'stale', reasons, activeTurns: plan.activeTurns, attachedClients: plan.attachedClients };
+    }
     probe.close();
     await stopStale(probe, plan, options);
     // Give the OS a moment to release the socket path before the new daemon binds it.

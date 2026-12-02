@@ -3,6 +3,7 @@ import { createServer, type Server, type Socket } from 'node:net';
 import { dirname } from 'node:path';
 import { localPrincipal, type Kernel } from '@unagent/kernel';
 import { LineDecoder, RpcPeer, canConnect } from '@unagent/protocol';
+import { AttachmentRegistry } from './attachments.ts';
 import { ClientConnection, DEFAULT_CONTROL, type DaemonControl } from './connection.ts';
 
 export interface DaemonServer {
@@ -10,12 +11,12 @@ export interface DaemonServer {
   close(): Promise<void>;
 }
 
-const serveSocket = (kernel: Kernel, socket: Socket, clientNumber: number, control: DaemonControl): void => {
+const serveSocket = (kernel: Kernel, socket: Socket, clientNumber: number, control: DaemonControl, attachments: AttachmentRegistry): void => {
   socket.setEncoding('utf8');
   const peer = new RpcPeer((line) => {
     if (!socket.destroyed) socket.write(line);
   });
-  const connection = new ClientConnection(kernel, peer, localPrincipal(`local-${clientNumber}`), control);
+  const connection = new ClientConnection(kernel, peer, localPrincipal(`local-${clientNumber}`), control, clientNumber, attachments);
   const decoder = new LineDecoder();
   socket.on('data', (chunk: string) => {
     for (const line of decoder.push(chunk)) peer.receive(line);
@@ -32,12 +33,13 @@ export const startServer = async (kernel: Kernel, socketPath: string, control: D
   if (await canConnect(socketPath)) throw new Error(`another unagent-daemon is already listening on ${socketPath}`);
   await rm(socketPath, { force: true });
   let clients = 0;
+  const attachments = new AttachmentRegistry();
   const sockets = new Set<Socket>();
   const server: Server = createServer((socket) => {
     sockets.add(socket);
     socket.on('close', () => sockets.delete(socket));
     clients += 1;
-    serveSocket(kernel, socket, clients, control);
+    serveSocket(kernel, socket, clients, control, attachments);
   });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);

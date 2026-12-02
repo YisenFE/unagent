@@ -12,6 +12,7 @@ import { latestPolicy, normalizePolicy } from '../tools/session-policy.ts';
 import { isWorkflowTurn } from '../scripts/workflow.ts';
 import { runTurn } from './turn.ts';
 import { ModelSwitcher } from './model-switch.ts';
+import { latestPresentation } from './directory.ts';
 
 export interface SessionConfig {
   approvalTimeoutMs: number;
@@ -102,6 +103,8 @@ export class Session {
   private approvalPolicyValue: SessionApprovalPolicy | null;
   /** Whether the running turn took an input with mode "workflow". */
   private workflowTurn = false;
+  /** Sticky tool presentation; restored from the latest `presentation/changed`. */
+  private presentationValue: 'native' | 'code' | 'auto';
   /** The model this session runs and the switch to another one; see model-switch.ts. */
   private readonly modelSwitch: ModelSwitcher;
 
@@ -113,6 +116,7 @@ export class Session {
     this.depth = init.depth ?? 0;
     this.allowedTools = init.tools ?? null;
     this.approvalPolicyValue = latestPolicy(init.log.events);
+    this.presentationValue = latestPresentation(init.log.events) ?? 'native';
     this.modelSwitch = new ModelSwitcher({
       scope: init.scope, log: init.log, contextLimit: init.config.maxContextTokens,
       ...(init.models === undefined ? {} : { directory: init.models }),
@@ -150,6 +154,11 @@ export class Session {
     return this.stateValue;
   }
 
+  /** A copy of the runtime limits captured when this session was created. */
+  get runtimeConfig(): SessionConfig {
+    return { ...this.init.config };
+  }
+
   get scope(): Scope {
     return this.init.scope;
   }
@@ -166,6 +175,7 @@ export class Session {
       approval: policy,
       sessionApproval: this.approvalPolicyValue,
       contextLimit: this.modelSwitch.contextLimit(),
+      presentation: this.presentationValue,
     };
   }
 
@@ -228,6 +238,19 @@ export class Session {
   /** True while the running turn took a workflow input; agents started now work the same way. */
   workflowMode(): boolean {
     return this.workflowTurn;
+  }
+
+  /** Current sticky tool presentation. */
+  presentation(): 'native' | 'code' | 'auto' {
+    return this.presentationValue;
+  }
+
+  /** Logs and applies the tool presentation for subsequent model steps. */
+  async setPresentation(presentation: 'native' | 'code' | 'auto', by: string): Promise<void> {
+    this.assertOpen();
+    if (this.presentationValue === presentation) return;
+    await this.log.append({ type: 'presentation/changed', presentation, by });
+    this.presentationValue = presentation;
   }
 
   /** The user's approval override for this session, or null when the profile policy applies unchanged. */
@@ -349,6 +372,7 @@ export class Session {
         sessionPolicy: () => this.approvalPolicyValue,
         reasoningEffort: () => this.modelSwitch.effort(),
         workflowMode: () => this.workflowTurn,
+        presentation: () => this.presentationValue,
         scriptHintEvery: this.init.config.scriptHintEvery,
         ...(this.init.pluginEvents === undefined ? {} : { pluginEvents: this.init.pluginEvents }),
         onCompactProgress: (turnId, progress) => this.publish({ kind: 'compact', turnId, progress }),

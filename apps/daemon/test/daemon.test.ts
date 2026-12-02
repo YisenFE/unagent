@@ -1,4 +1,6 @@
 import { stat } from 'node:fs/promises';
+import type { AgentRef } from '@unagent/contracts';
+import { multiagentDefault } from '@unagent/plugin-multiagent-default';
 import { FakeModel, callTool, echoTool, hang, say } from '@unagent/testkit';
 import { RemoteError } from '@unagent/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -9,6 +11,11 @@ afterEach(async () => {
   await daemon?.stop();
   daemon = undefined;
 });
+
+/** Waits for a notification the server sends without a request to answer it. */
+const until = async (check: () => boolean): Promise<void> => {
+  for (let attempt = 0; attempt < 200 && !check(); attempt += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+};
 
 const writeTool = { ...echoTool, name: 'write', annotations: { destructive: true } };
 
@@ -31,6 +38,39 @@ describe('daemon protocol', () => {
     expect(ok).toMatchObject({ protocolVersion: 1, capabilities: ['session.resume', 'session.resync', 'approval.multi-client', 'daemon.control', 'commands'] });
     const created = await raw.peer.request('session.create', { cwd: '/tmp', someNewOption: 'ignored' });
     expect(created).toMatchObject({ state: 'idle', lastSeq: 1 });
+  });
+
+  it('counts attached clients, protects them from shutdown, and snapshots runtime config', async () => {
+    daemon = await startTestDaemon({ model: new FakeModel() });
+    const a = await daemon.connect();
+    await a.initialize();
+    await expect(a.client.call('daemon.status', {})).resolves.toMatchObject({ attachedClients: 0 });
+
+    const created = await a.client.call('session.create', { cwd: '/tmp' });
+    const sessionId = created.sessionId;
+    expect(created.events[0]).toMatchObject({
+      type: 'session/created',
+      runtimeConfig: expect.objectContaining({
+        maxContextTokens: 1_000_000,
+        maxScriptCalls: null,
+        scriptHintEvery: 8,
+      }),
+    });
+    await expect(a.client.call('daemon.status', {})).resolves.toMatchObject({ attachedClients: 1 });
+
+    const b = await daemon.connect();
+    await b.initialize();
+    await b.client.call('session.attach', { sessionId, afterSeq: 0 });
+    await expect(b.client.call('daemon.status', {})).resolves.toMatchObject({ attachedClients: 2 });
+
+    a.close();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await expect(b.client.call('daemon.status', {})).resolves.toMatchObject({ attachedClients: 1 });
+    await expect(b.client.call('daemon.shutdown', { reason: 'test' })).resolves.toMatchObject({
+      accepted: false,
+      attachedClients: 1,
+    });
+    b.close();
   });
 
   it('streams a turn to the client and interrupts it over the protocol (script 2)', async () => {
@@ -93,6 +133,35 @@ describe('daemon protocol', () => {
     expect(resolved).toMatchObject({ decision: 'deny', by: 'local-1' });
     await b.waitFor('turn/completed');
     expect(b.events.filter((event) => event.type === 'approval/resolved')).toHaveLength(1);
+  });
+
+  it('tells a connected client when an agent closes so its panel row can go', async () => {
+    const model = new FakeModel([
+      callTool('subagent', { task: 'work', name: 'helper' }, 'c1'),
+      say('child answer'),
+      say('parent answer'),
+      callTool('agent_close', { name: 'helper', reason: 'done' }, 'c2'),
+      say('closed it'),
+    ]);
+    daemon = await startTestDaemon({ model, extra: [{ plugin: multiagentDefault }] });
+    const raw = await daemon.connect();
+    await raw.initialize();
+    const changes: { change: 'opened' | 'closed'; subagent: AgentRef }[] = [];
+    raw.client.on('agent.changed', (change) => changes.push(change));
+    const { sessionId } = await raw.client.call('session.create', { cwd: '/tmp' });
+    await raw.client.call('turn.submit', { sessionId, text: 'delegate it' });
+    await raw.waitFor('turn/completed');
+    await until(() => changes.length >= 1);
+    expect(changes.map((entry) => entry.change)).toEqual(['opened']);
+    const agent = daemon.kernel.sessions.tree.descendants(sessionId)[0];
+    expect(agent).toMatchObject({ name: 'helper', parentId: sessionId });
+
+    await raw.client.call('turn.submit', { sessionId, text: 'close it' });
+    await raw.waitFor('turn/completed', 2);
+    await until(() => changes.length >= 2);
+    expect(changes.map((entry) => entry.change)).toEqual(['opened', 'closed']);
+    expect(changes[1]?.subagent).toEqual(agent);
+    expect(daemon.kernel.sessions.tree.descendants(sessionId)).toEqual([]);
   });
 
   it('resumes a stored session after a daemon restart and serves a snapshot on resync', async () => {

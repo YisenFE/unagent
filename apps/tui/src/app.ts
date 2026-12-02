@@ -2,7 +2,7 @@ import type { Readable, Writable } from 'node:stream';
 import type { CommandInfo, SessionEvent, SessionSnapshot } from '@unagent/contracts';
 import { farewellLine } from './header.ts';
 import { runStartup } from './startup.ts';
-import { CommandMenu, executeSlashCommand, parseSlashCommand, performAction, type CommandRunner } from './commands.ts';
+import { CommandMenu, executeSlashCommand, findCommand, parseSlashCommand, performAction, type CommandRunner } from './commands.ts';
 import { createCommandRunner } from './command-runner.ts';
 import { MenuPanel, PanelController } from './menu-panel.ts';
 import { LineInput, RawInput, type InputDriver, type InputHandlers, type MenuAction } from './input.ts';
@@ -22,6 +22,7 @@ import { AgentNavigator } from './agent-nav.ts';
 import { ApprovalAnswerer } from './approval-answer.ts';
 import { buildView } from './view.ts';
 import { compactProgressHandler } from './compact-progress.ts';
+import { TextStreamBridge } from './markdown-bridge.ts';
 import type { TuiOptions } from './options.ts';
 
 const DOUBLE_PRESS_MS = 1500;
@@ -57,7 +58,8 @@ export class TuiApp {
   private readonly panels: PanelController;
   private running = false;
   private streamed = false;
-  private thinking = false;
+  /** Reasoning + markdown-aware answer streaming onto the screen. */
+  private readonly textStream: TextStreamBridge;
   private readonly indicators: Indicators;
   private lastCtrlC = 0;
   private isClosed = false;
@@ -77,6 +79,7 @@ export class TuiApp {
       this.screen.refresh();
     });
     this.views = new ViewManager(this.screen, this.style, (id) => this.client.agentHistory(id));
+    this.textStream = new TextStreamBridge(this.screen, this.views, this.style);
     this.subagents = new SubagentFeed(this.approvals, this.views, this.style);
     this.answerer = new ApprovalAnswerer({
       current: () => this.approval,
@@ -97,23 +100,13 @@ export class TuiApp {
       onEvent: (event) => this.onEvent(event),
       onDelta: (_turnId, text) => {
         if (!this.views.onMain) return;
-        // Answer text after thinking starts on its own line.
-        if (this.thinking) {
-          this.thinking = false;
-          this.screen.endStream();
-        }
         this.streamed = true;
-        this.screen.stream(sanitize(text));
+        this.textStream.delta(text);
       },
       onReasoning: (_turnId, text) => {
         if (!this.views.onMain) return;
-        if (!this.thinking) {
-          this.thinking = true;
-          this.screen.stream(this.style.dim('✻ '));
-        }
         this.streamed = true;
-        // Style each chunk on its own so the dim attribute never spans a committed line break.
-        this.screen.stream(sanitize(text).split('\n').map((line) => (line === '' ? '' : this.style.dim(this.style.italic(line)))).join('\n'));
+        this.textStream.reasoning(text);
       },
       onCompact: compactProgressHandler({ screen: this.screen, indicators: this.indicators, views: this.views, style: this.style, finishStream: () => this.finishStream() }),
       onStatus: (message) => {
@@ -251,7 +244,9 @@ export class TuiApp {
 
   private async submit(text: string): Promise<void> {
     const command = parseSlashCommand(text);
-    if (command !== null) {
+    // A leading "/word" is only a command when a command by that name exists.
+    // Anything else (e.g. "/tmp is broken") is ordinary prompt text and goes to the model.
+    if (command !== null && await this.isKnownCommand(command.name)) {
       await executeSlashCommand(this.commandRunner, command, text);
       return;
     }
@@ -262,13 +257,27 @@ export class TuiApp {
     }
   }
 
+  /**
+   * "/" alone and a still-unknown list (daemon unreachable) go to the command
+   * path, which knows best. The list arrives just after attach, so a command
+   * typed in that window triggers a refresh before it is judged unknown.
+   */
+  private async isKnownCommand(name: string): Promise<boolean> {
+    if (name === '') return true;
+    if (this.menu.commands.length === 0) await this.client.refreshCommands().catch(() => undefined);
+    return this.menu.commands.length === 0 || findCommand(this.menu.commands, name) !== undefined;
+  }
+
   /** Assembled in the constructor via createCommandRunner. */
   private readonly commandRunner: CommandRunner;
 
 
   private onEvent(event: SessionEvent): void {
     this.status.apply(event);
-    if (event.type === 'turn/started') this.setRunning(true);
+    if (event.type === 'turn/started') {
+      this.textStream.reset();
+      this.setRunning(true);
+    }
     if (event.type === 'turn/completed') this.setRunning(false);
     if (event.type === 'approval/requested') {
       this.approvals.requested({ requestId: event.requestId, name: event.name, args: event.args, sessionId: null, subagent: null });
@@ -282,9 +291,13 @@ export class TuiApp {
       this.views.print(renderTeamHighlight(event, this.style));
       return;
     }
-    // Streamed text is on screen already; the main view keeps the whole message for when it is shown again.
-    const shown = renderEvent(event, wasStreamed && event.type === 'model/message', this.style);
-    this.views.print(shown, event.type === 'model/message' ? renderEvent(event, false, this.style) : shown);
+    // The markdown streamer already committed streamed assistant messages to screen and history.
+    if (event.type === 'model/message' && wasStreamed) {
+      if (event.partial) this.views.print(this.style.dim('(interrupted)'));
+      return;
+    }
+    const shown = renderEvent(event, false, this.style);
+    this.views.print(shown);
   }
 
   private onSnapshot(snapshot: SessionSnapshot): void {
@@ -305,8 +318,7 @@ export class TuiApp {
   private finishStream(): void {
     if (!this.streamed) return;
     this.streamed = false;
-    this.thinking = false;
-    this.screen.endStream();
+    this.textStream.finish();
   }
 
   private setRunning(running: boolean): void {

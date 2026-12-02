@@ -60,6 +60,49 @@ describe('Screen + input box', () => {
     expect(rows.slice(4)).toEqual([RULE, '❯ typing', RULE, ...STATUS]);
   });
 
+  it('replaces the unfinished streamed line via setPartial', () => {
+    const { vt, screen } = setup();
+    screen.stream('first draft');
+    screen.setPartial('replaced tail');
+    const painted = vt.screen().join('\n');
+    expect(painted).toContain('replaced tail');
+    expect(painted).not.toContain('first draft');
+  });
+
+  it('replays setPartial calls held during hold()', () => {
+    const { vt, screen } = setup();
+    screen.hold();
+    screen.setPartial('held partial');
+    screen.release();
+    expect(vt.screen().join('\n')).toContain('held partial');
+  });
+
+  it('drops a redrawable setPartial snapshot instead of committing it when printing', () => {
+    const { vt, screen } = setup();
+    screen.setPartial('draft block');
+    screen.print('final block');
+    const painted = vt.screen().join('\n');
+    expect(painted).toContain('final block');
+    // The snapshot is a preview the renderer repaints; committing it would show it twice.
+    expect(painted).not.toContain('draft block');
+  });
+
+  it('commits several rows in one call and drops the redrawable snapshot', () => {
+    const { vt, screen } = setup();
+    screen.setPartial('draft block');
+    screen.printRows(['row one', 'row two']);
+    const painted = vt.screen().join('\n');
+    expect(painted).toContain('row one\nrow two');
+    expect(painted).not.toContain('draft block');
+  });
+
+  it('still commits raw streamed text when printing afterwards', () => {
+    const { vt, screen } = setup();
+    screen.stream('unfinished line');
+    screen.print('next row');
+    expect(vt.screen().join('\n')).toContain('unfinished line\nnext row');
+  });
+
   it('places the cursor after the character it follows, across wide characters and wraps', () => {
     const width = 10;
     expect(layoutInput('❯ ', '  ', '你好', 2, width)).toEqual({ rows: ['❯ 你好'], cursorRow: 0, cursorCol: 6 });

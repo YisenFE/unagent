@@ -118,6 +118,15 @@ export const createModelDirectory = (scope: Scope, entries: readonly ModelEntryS
   };
 };
 
+/** The tool presentation the session last selected; undefined means the native default. */
+export const latestPresentation = (events: readonly SessionEvent[]): 'native' | 'code' | 'auto' | undefined => {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index];
+    if (event?.type === 'presentation/changed') return event.presentation;
+  }
+  return undefined;
+};
+
 /** The model and optional effort the session last switched to, from its log; null when it never changed. */
 export const latestModel = (events: readonly SessionEvent[]): { model: string; effort?: string | null } | null => {
   for (let index = events.length - 1; index >= 0; index -= 1) {

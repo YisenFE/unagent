@@ -16,6 +16,18 @@ export type ApprovalScope = 'once' | 'session';
 export type Risk = 'low' | 'high';
 
 /** Every model-visible fact has an event here ("model-visible means logged"). */
+/** Sticky tool presentation. `auto` routes each turn between native direct tools and the run_script SDK. */
+export type ToolPresentation = 'native' | 'code' | 'auto';
+
+/** Numeric runtime limits captured when a session is created and replayed on resume. */
+export interface SessionRuntimeConfig {
+  approvalTimeoutMs: number;
+  spillChars: number;
+  maxContextTokens: number;
+  maxScriptCalls: number | null;
+  scriptHintEvery: number;
+}
+
 export interface SessionEventMap {
   /** `parent`, `depth` and `tools` are set for subagent child sessions only. */
   'session/created': {
@@ -28,6 +40,8 @@ export interface SessionEventMap {
     /** Catalog entries it runs with (inherited by a subagent); resume rebuilds its scope from them. */
     composition?: AgentProfileSpec;
     kind?: AgentKind;
+    /** Runtime limits fixed for this session; absent in logs written before configuration snapshots. */
+    runtimeConfig?: SessionRuntimeConfig;
   };
   /** The session was closed on purpose (a subagent closed by its parent); it accepts no more input. */
   'session/closed': { by: string; reason: string };
@@ -63,6 +77,8 @@ export interface SessionEventMap {
     reasoning?: string | null;
     by: string;
   };
+  /** Session tool presentation changed; replayed on resume. `code` exposes run_script as the data-tool entry. */
+  'presentation/changed': { presentation: ToolPresentation; by: string };
   'tool/started': { callId: CallId };
   'tool/result': { callId: CallId; result: ToolResult };
   'tool/late-result': { callId: CallId };
@@ -110,6 +126,7 @@ export const DURABLE_EVENTS: ReadonlySet<SessionEventType> = new Set<SessionEven
   'approval/resolved',
   'approval/policy-changed',
   'model/changed',
+  'presentation/changed',
   'turn/completed',
   'log/repaired',
   'plugin/event',

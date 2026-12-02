@@ -1,5 +1,5 @@
 import { PassThrough } from 'node:stream';
-import { FakeModel } from '@unagent/testkit';
+import { FakeModel, say } from '@unagent/testkit';
 import { commandsCore } from '@unagent/plugin-commands-core';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { RemoteError } from '@unagent/protocol';
@@ -68,6 +68,15 @@ describe('slash command parsing', () => {
     // No highlighted item: Enter does not submit either.
     expect(menu.act('accept', '/zzz', [])).toEqual({ type: 'redraw' });
   });
+
+  it('only captures Enter while a command actually matches', () => {
+    const menu = new CommandMenu();
+    menu.commands = [{ name: 'model', description: '', aliases: [] }];
+    expect(menu.open('/model', false)).toBe(true);
+    expect(menu.open('/mo', false)).toBe(true);
+    // No match: the menu shows its hint, but Enter must go on to submit the text.
+    expect(menu.open('/zzz', false)).toBe(false);
+  });
 });
 
 describe('slash commands in the TUI', () => {
@@ -111,22 +120,34 @@ describe('slash commands in the TUI', () => {
     expect(screen()).not.toContain('❯ model');
   });
 
-  it('closes the menu on Esc and reports unknown commands without sending them to the model', async () => {
-    const model = new FakeModel();
-    const { input, screen } = await startInteractive(model);
+  it('closes the menu on Esc', async () => {
+    const { input, screen } = await startInteractive();
     input.write('/ex');
     await until(() => screen().includes('❯ /exit'), screen);
     input.write('\u001b');
     await until(() => !screen().includes('Exit unAgent (the session keeps running)'), screen);
-    input.write('\u0015/nothing');
+  });
+
+  it('sends a leading /word that matches no command to the model', async () => {
+    const model = new FakeModel([say('ok')]);
+    const { input, screen } = await startInteractive(model);
+    input.write('/nothing');
+    // The hint still shows, but Enter is no longer swallowed by the menu.
     await until(() => screen().includes('no matching command'), screen);
-    // With no highlighted item Enter must not send; Esc closes the list, then Enter sends.
-    input.write('\u001b');
-    await until(() => !screen().includes('no matching command'), screen);
     input.write('\r');
-    await until(() => screen().includes('unknown command /nothing'), screen);
-    expect(screen()).toContain('available: /approval, /exit');
-    expect(model.requests).toHaveLength(0);
+    await until(() => model.requests.length > 0, screen);
+    expect(screen()).not.toContain('unknown command');
+    expect(JSON.stringify(model.requests[0])).toContain('/nothing');
+  });
+
+  it('sends "/word args" to the model when no such command exists', async () => {
+    const model = new FakeModel([say('ok')]);
+    const { input, screen } = await startInteractive(model);
+    input.write('/tmp is broken, please look');
+    input.write('\r');
+    await until(() => model.requests.length > 0, screen);
+    expect(JSON.stringify(model.requests[0])).toContain('/tmp is broken');
+    expect(screen()).not.toContain('unknown command');
   });
 
   it('runs /quit as an alias in line mode', async () => {
@@ -147,7 +168,9 @@ describe('slash commands in the TUI', () => {
     const { sessionId } = await raw.client.call('session.create', { cwd: '/tmp' });
     expect(await raw.client.call('command.list', { sessionId })).toEqual({
       commands: [
-        expect.objectContaining({ name: 'approval', selection: 'run' }), expect.objectContaining({ name: 'exit', aliases: ['quit'], selection: 'run' }),
+        expect.objectContaining({ name: 'approval', selection: 'run' }),
+        expect.objectContaining({ name: 'code', aliases: ['ptc'], selection: 'run' }),
+        expect.objectContaining({ name: 'exit', aliases: ['quit'], selection: 'run' }),
         expect.objectContaining({ name: 'model', argumentHint: '[name] [effort]', selection: 'run' }), expect.objectContaining({ name: 'workflow', selection: 'insert' }),
       ],
     });

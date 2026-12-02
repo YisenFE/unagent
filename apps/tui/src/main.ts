@@ -32,21 +32,28 @@ const report = (result: LaunchResult, logPath: string): void => {
     console.error(`unagent: restarted daemon (pid ${result.pid}) because ${result.reasons.join('; ')}${interrupted}`);
   }
   if (result.status === 'stale') {
-    console.error(`unagent: warning: kept the old daemon because ${result.activeTurns} turn(s) are still running (${result.reasons.join('; ')})`);
+    console.error(`unagent: warning: kept the old daemon (${result.reasons.join('; ')}); ${result.activeTurns} running turn(s), ${result.attachedClients} attached client(s)`);
   }
 };
 
-/** Asks on the terminal; without one (pipes, scripts) running turns are never interrupted. */
-const confirmInterrupt = async (activeTurns: number, reasons: string[]): Promise<boolean> => {
+const askYesNo = async (question: string): Promise<boolean> => {
   if (process.stdin.isTTY !== true) return false;
   const rl = createInterface({ input: process.stdin, output: process.stderr });
   try {
-    const answer = await rl.question(`unagent: the daemon must restart (${reasons.join('; ')}), but ${activeTurns} turn(s) are still running. Interrupt them and restart now? [y/N] `);
+    const answer = await rl.question(question);
     return /^y(es)?$/i.test(answer.trim());
   } finally {
     rl.close();
   }
 };
+
+/** Asks on the terminal; without one (pipes, scripts) running turns are never interrupted. */
+const confirmInterrupt = (activeTurns: number, reasons: string[]): Promise<boolean> =>
+  askYesNo(`unagent: the daemon must restart (${reasons.join('; ')}), but ${activeTurns} turn(s) are still running. Interrupt them and restart now? [y/N] `);
+
+/** A second launcher must not silently kick an already-open TUI. */
+const confirmAttachedClients = (attachedClients: number, reasons: string[]): Promise<boolean> =>
+  askYesNo(`unagent: the daemon must restart (${reasons.join('; ')}), but ${attachedClients} other client(s) are attached and will reconnect. Restart now? [y/N] `);
 
 if (!values.noDaemon) {
   const logPath = join(home, 'daemon.log');
@@ -59,6 +66,7 @@ if (!values.noDaemon) {
       args: ['--socket', socketPath],
       build: await computeBuildId(repoRoot),
       confirmInterrupt,
+      confirmAttachedClients,
       onProgress: (message) => console.error(`unagent: ${message}`),
     });
     report(result, logPath);

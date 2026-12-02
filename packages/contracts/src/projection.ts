@@ -61,6 +61,8 @@ export interface SessionInfo {
   /** The user's override for this session; optional so older daemons still parse. */
   sessionApproval?: SessionApprovalPolicy | null;
   contextLimit: number;
+  /** Tool presentation mode; optional so older daemons still parse. Defaults to native. */
+  presentation?: 'native' | 'code' | 'auto';
 }
 
 /** Identifies a subagent in what clients show: its name, session and place in the tree. */

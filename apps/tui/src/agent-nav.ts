@@ -1,13 +1,14 @@
 import { AgentPicker } from './agent-picker.ts';
 import type { SubagentFeed } from './subagent-feed.ts';
-import type { PanelState } from './subagents.ts';
+import { agentCounts, type PanelState } from './subagents.ts';
 import type { ViewManager } from './views.ts';
 
-export type PickerAction = 'up' | 'down' | 'enter' | 'escape';
+export type PickerAction = 'up' | 'down' | 'left' | 'right' | 'enter' | 'escape';
 
 /**
  * Keyboard switching between the main view and an agent's own view: Down on
- * an empty input opens the agent panel's picker, arrows choose, Enter shows.
+ * an empty input opens the agent panel's picker, Up/Down choose, Left/Right
+ * switch between the subagents and the agents tabs, Enter shows.
  */
 export class AgentNavigator {
   private readonly picker = new AgentPicker();
@@ -28,8 +29,12 @@ export class AgentNavigator {
   }
 
   panel(): PanelState {
-    this.picker.sync(this.feed.entries().length);
-    return { active: this.picker.active, selected: this.picker.selected, offset: this.picker.offset, current: this.views.current };
+    const entries = this.feed.entries();
+    this.picker.sync(entries);
+    return {
+      active: this.picker.active, selected: this.picker.selected, offset: this.picker.offset,
+      current: this.views.current, tab: this.picker.tab, counts: agentCounts(entries),
+    };
   }
 
   /** Opens the picker when the input is empty and there is somewhere to go; false lets Down do its usual thing. */
@@ -43,7 +48,8 @@ export class AgentNavigator {
   act(action: PickerAction): void {
     const entries = this.feed.entries();
     if (action === 'escape') this.picker.close();
-    else if (action === 'up' || action === 'down') this.picker.move(action === 'up' ? -1 : 1, entries.length);
+    else if (action === 'left' || action === 'right') this.picker.switchTab(action === 'right' ? 1 : -1, entries);
+    else if (action === 'up' || action === 'down') this.picker.move(action === 'up' ? -1 : 1, entries);
     else {
       const { view, entry } = this.picker.choice(entries);
       this.picker.close();

@@ -3,6 +3,7 @@ import type { Readable, Writable } from 'node:stream';
 import { isShiftReturn, normalizeKeypress } from './keys.ts';
 import { LineEditor, applyEditKey } from './line-editor.ts';
 import type { PanelKey } from './menu-panel.ts';
+import type { PickerAction } from './agent-nav.ts';
 
 export type ApprovalKey = 'y' | 'a' | 'n';
 
@@ -31,7 +32,8 @@ export interface InputHandlers {
   panel(input: PanelKey | { text: string }): void;
   /** True while the agent picker is open. */
   pickerOpen(): boolean;
-  picker(action: 'up' | 'down' | 'enter' | 'escape'): void;
+  /** Up/Down choose, Left/Right switch tabs, Enter shows the agent, Esc closes. */
+  picker(action: PickerAction): void;
   /** Down on an empty input: opens the agent picker when there are agents; false when it did not. */
   openPicker(text: string): boolean;
   changed(): void;
@@ -47,7 +49,9 @@ const PANEL_KEYS: Record<string, PanelKey> = {
   up: 'up', down: 'down', left: 'left', right: 'right', return: 'enter', enter: 'enter', escape: 'escape', backspace: 'backspace', tab: 'tab',
 };
 
-const PICKER_KEYS: Record<string, 'up' | 'down' | 'enter' | 'escape'> = { up: 'up', down: 'down', return: 'enter', enter: 'enter', escape: 'escape' };
+const PICKER_KEYS: Record<string, PickerAction> = {
+  up: 'up', down: 'down', left: 'left', right: 'right', return: 'enter', enter: 'enter', escape: 'escape',
+};
 
 const COMMAND_MENU_KEYS: Record<string, MenuAction> = { up: 'up', down: 'down', tab: 'complete', return: 'accept', escape: 'close' };
 
@@ -177,7 +181,7 @@ export class RawInput implements InputDriver {
     else if (applyEditKey(this.editor, str, key)) this.handlers.changed();
   }
 
-  /** Arrows, Enter and Esc go to the agent picker while it is open; any other key closes it and types. Down on an empty input opens it. */
+  /** Arrows (Left/Right switch tabs), Enter and Esc go to the agent picker while it is open; any other key closes it and types. Down on an empty input opens it. */
   private handlePickerKey(str: string | undefined, key: Key | undefined): boolean {
     if (key?.ctrl === true || (key?.meta === true && !isEscape(key))) return false;
     const name = key?.name ?? '';

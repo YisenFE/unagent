@@ -23,7 +23,8 @@ export interface KernelOptions {
   subagents?: AgentCatalog;
   /** Plugins an agent may load, replace and unload while it runs (plugin_load). Operator-chosen; only names reach the model. */
   mountable?: readonly MountablePlugin[];
-  session?: Partial<SessionConfig>;
+  /** Static session defaults, or a resolver invoked when a new top-level session is created. */
+  session?: Partial<SessionConfig> | (() => Partial<SessionConfig> | Promise<Partial<SessionConfig>>);
   /**
    * Every model a session may switch to with `/model`, and the plugin that
    * serves each. The profile's own model entry is what runs until one is chosen.
@@ -113,8 +114,13 @@ export const createKernel = async (options: KernelOptions): Promise<Kernel> => {
   // The window the session starts on is the one its own model reports: a `[models.x]`
   // cap the operator wrote, or what the endpoint says about the model it wrote back.
   const started = entries.find((entry) => entry.name === options.selectedModel);
-  const config = { ...DEFAULT_SESSION_CONFIG, ...options.session, ...(started === undefined ? {} : { maxContextTokens: started.contextWindow }) };
-  const sessions = new SessionManager(profile, config, events, teamTools, catalog, { registry: mounts, tools: mountTools }, models, options.selectedModel, options.now, options.onModelChange);
+  const resolveConfig = async (): Promise<SessionConfig> => ({
+    ...DEFAULT_SESSION_CONFIG,
+    ...(typeof options.session === 'function' ? await options.session() : options.session),
+    // The selected model's advertised window remains the startup default; /model changes it per session.
+    ...(started === undefined ? {} : { maxContextTokens: started.contextWindow }),
+  });
+  const sessions = new SessionManager(profile, resolveConfig, events, teamTools, catalog, { registry: mounts, tools: mountTools }, models, options.selectedModel, options.now, options.onModelChange);
   return {
     root,
     profile,

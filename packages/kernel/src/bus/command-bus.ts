@@ -119,6 +119,15 @@ export class CommandBus {
         this.require(principal, 'session.command');
         return session.setModel(name, principal.id, effort);
       },
+      presentation: () => {
+        live();
+        return session.presentation();
+      },
+      setPresentation: async (presentation) => {
+        live();
+        this.require(principal, 'session.command');
+        await session.setPresentation(presentation, principal.id);
+      },
       submit: async (text, mode) => {
         live();
         this.require(principal, 'session.command');

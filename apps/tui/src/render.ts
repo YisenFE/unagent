@@ -1,6 +1,7 @@
 import type { EventOf, JsonValue, SessionEvent, SessionSnapshot, AgentRef, ToolResult, TurnOutcome } from '@unagent/contracts';
 import type { Style } from './style.ts';
 import { NO_WRAP } from './layout.ts';
+import { renderMarkdown } from './markdown/index.ts';
 import { sanitize, truncate } from './text.ts';
 
 const MAX_PREVIEW = 160;
@@ -44,10 +45,17 @@ const renderResult = (result: ToolResult, style: Style): string => {
     : `${branch(style)} ${style.red(result.code)} ${preview(result.message)}`;
 };
 
+/** Full markdown rendering of an assistant message body. */
+const renderMarkdownText = (text: string, partial: boolean, style: Style): string | null => {
+  const rows = renderMarkdown(sanitize(text), style);
+  if (rows.length === 0) return null;
+  return partial ? [...rows, style.dim('(interrupted)')].join('\n') : rows.join('\n');
+};
+
 /** Streamed text is already on screen; only unstreamed text is printed here. */
 const renderMessage = (event: EventOf<'model/message'>, streamed: boolean, style: Style): string | null => {
   if (streamed || event.message.text === '') return null;
-  return `${sanitize(event.message.text)}${event.partial ? style.dim(' (interrupted)') : ''}`;
+  return renderMarkdownText(event.message.text, event.partial, style);
 };
 
 const renderOutcome = (outcome: TurnOutcome, style: Style): string | null => {

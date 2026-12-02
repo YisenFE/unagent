@@ -1,6 +1,7 @@
 import { isAbsolute } from 'node:path';
 import { asSessionId, projectAgentProgress, type SessionId, type AgentRef, type AgentStatus } from '@unagent/contracts';
 import { projectSnapshot, type Kernel, type Principal, type Session } from '@unagent/kernel';
+import type { AttachmentRegistry } from './attachments.ts';
 import {
   PROTOCOL_VERSION,
   RpcError,
@@ -42,16 +43,28 @@ export class ClientConnection {
   private treeUnsubscribe: (() => void) | undefined;
   private readonly control: DaemonControl;
   private initialized = false;
+  private readonly connectionId?: number;
+  private readonly attachments?: AttachmentRegistry;
 
-  constructor(kernel: Kernel, peer: RpcPeer, principal: Principal, control: DaemonControl = DEFAULT_CONTROL) {
+  constructor(
+    kernel: Kernel,
+    peer: RpcPeer,
+    principal: Principal,
+    control: DaemonControl = DEFAULT_CONTROL,
+    connectionId?: number,
+    attachments?: AttachmentRegistry,
+  ) {
     this.kernel = kernel;
     this.peer = peer;
     this.principal = principal;
     this.control = control;
+    this.connectionId = connectionId;
+    this.attachments = attachments;
     peer.onRequest = (method, params) => this.handle(method, params);
   }
 
   close(): void {
+    if (this.connectionId !== undefined) this.attachments?.detachConnection(this.connectionId);
     for (const unsubscribe of this.subscriptions.values()) unsubscribe();
     this.subscriptions.clear();
     for (const relay of this.relays.values()) relay.unsubscribe();
@@ -69,6 +82,7 @@ export class ClientConnection {
         else this.peer.notify('session.reasoning', { sessionId: session.id, turnId: update.turnId, text: update.text });
       });
       this.subscriptions.set(session.id, unsubscribe);
+      if (this.connectionId !== undefined) this.attachments?.attach(this.connectionId, session.id);
       this.watchSubagents(session.id);
     }
     const state = session.state === 'running' ? 'running' : 'idle';
@@ -88,12 +102,26 @@ export class ClientConnection {
     if (this.treeUnsubscribe !== undefined) return;
     this.treeUnsubscribe = tree.onChange((change) => {
       for (const attached of this.subscriptions.keys()) {
-        if (!tree.isUnder(change.ref.sessionId, attached)) continue;
+        if (!this.underAttached(change.ref, attached)) continue;
         if (change.type === 'opened') this.relay(attached, change.ref);
         this.peer.notify('agent.changed', { sessionId: attached, change: change.type, subagent: change.ref });
         if (change.type === 'closed') this.unrelay(change.ref.sessionId);
       }
     });
+  }
+
+  /**
+   * True when the changed agent belongs to the attached session. Resolved from the ref
+   * chain, whose remaining ancestors tree.refOf() still has, instead of tree.isUnder():
+   * a 'closed' change is emitted as the agent leaves the tree, and asking isUnder()
+   * about that leaf would hide the close from the client that shows its row.
+   */
+  private underAttached(ref: AgentRef, attached: SessionId): boolean {
+    const { tree } = this.kernel.sessions;
+    for (let current: AgentRef | null = ref; current !== null; current = tree.refOf(current.parentId)) {
+      if (current.parentId === attached) return true;
+    }
+    return false;
   }
 
   private relay(root: SessionId, ref: AgentRef): void {
@@ -139,13 +167,21 @@ export class ClientConnection {
     'command.list': (params) => ({ commands: this.kernel.bus.listCommands(this.principal, readSessionId(params)) }),
     'command.run': (params) =>
       this.kernel.bus.runCommand(this.principal, readSessionId(params), readString(params, 'name'), typeof params.args === 'string' ? params.args : ''),
-    'daemon.status': () => this.kernel.bus.status(this.principal),
+    'daemon.status': () => ({
+      ...this.kernel.bus.status(this.principal),
+      attachedClients: this.attachments?.clientCount ?? 0,
+    }),
     'daemon.shutdown': (params) => {
+      const attachedClients = this.attachments?.clientCount ?? 0;
+      // A non-forced request from a short-lived launcher must not kick live TUIs.
+      if (params.force !== true && attachedClients > 0) {
+        return { accepted: false, activeTurns: this.kernel.bus.status(this.principal).activeTurns, attachedClients };
+      }
       const result = this.kernel.bus.canShutdown(this.principal);
       const reason = typeof params.reason === 'string' ? params.reason : 'client request';
       // Let the reply reach the client before the socket closes.
       if (result.accepted) setTimeout(() => this.control.shutdown(reason), 20);
-      return result;
+      return { ...result, attachedClients };
     },
     'agent.history': (params) => {
       const root = this.kernel.bus.read(this.principal, readSessionId(params));

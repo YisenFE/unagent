@@ -1,4 +1,4 @@
-import { HarnessError, PROMPT_CONTRACTS, SESSION_FORMAT_VERSION, WORKSPACE_CONTRACTS, type AgentKind, type AgentProfileSpec, type CallId, type ModelChoice, type ModelDirectory, type PromptBuilder, type SessionId } from '@unagent/contracts';
+import { HarnessError, PROMPT_CONTRACTS, SESSION_FORMAT_VERSION, WORKSPACE_CONTRACTS, type AgentKind, type AgentProfileSpec, type CallId, type ModelChoice, type ModelDirectory, type PromptBuilder, type SessionId, type SessionRuntimeConfig } from '@unagent/contracts';
 import { requireContract } from '../host/contracts.ts';
 import { loadPlugins } from '../host/plugin-host.ts';
 import { checkLoggedPluginEvents, runPluginRecovery } from '../host/plugin-events.ts';
@@ -18,6 +18,9 @@ export interface CreateSessionOptions {
   cwd: string;
   profile?: string;
 }
+
+/** Kernel-wide defaults, or a resolver that may reload operator settings for each new session. */
+export type SessionConfigResolver = SessionConfig | (() => SessionConfig | Promise<SessionConfig>);
 
 /** Child-session facts from session/created; absent for top-level sessions. */
 interface Lineage {
@@ -41,7 +44,7 @@ const withRole = (base: PromptBuilder | undefined, role: string): PromptBuilder 
 
 export class SessionManager {
   private readonly profile: Scope;
-  private readonly config: SessionConfig;
+  private readonly config: SessionConfigResolver;
   private readonly now: () => number;
   private readonly events: PluginEventRegistry;
   private readonly teamTools: ReadonlySet<string>;
@@ -60,7 +63,7 @@ export class SessionManager {
   private readonly compositions = new Map<SessionId, Composition | null>();
 
   constructor(
-    profile: Scope, config: SessionConfig, events: PluginEventRegistry, teamTools: ReadonlySet<string>, catalog: PreparedCatalog,
+    profile: Scope, config: SessionConfigResolver, events: PluginEventRegistry, teamTools: ReadonlySet<string>, catalog: PreparedCatalog,
     mounts: { registry: MountRegistry; tools: ReadonlySet<string> }, models?: ModelDirectory, defaultModel?: string, now: () => number = Date.now,
     onModelChange?: (choice: ModelChoice) => void,
   ) {
@@ -90,21 +93,28 @@ export class SessionManager {
   private async openChild(parent: Session, callId: CallId, plan: ChildPlan): Promise<Session> {
     const child = await this.open(plan.cwd, plan.kind, {
       parent: { sessionId: parent.id, callId }, name: plan.name, depth: plan.depth, tools: plan.tools, kind: plan.kind, composition: plan.composition,
-    });
+    }, parent.runtimeConfig);
     await child.inheritApprovalPolicy(parent.approvalPolicy());
     // A child starts with what its launcher loaded; later changes on either side stay their own.
     await child.inheritMounts(parent.mountRefs());
     return child;
   }
 
-  private async open(cwd: string, profile: string, lineage: Lineage): Promise<Session> {
+  /** Resolves current operator defaults and clones them so one session's object can never mutate another's. */
+  private async resolveConfig(snapshot?: SessionRuntimeConfig): Promise<SessionConfig> {
+    const defaults = typeof this.config === 'function' ? await this.config() : this.config;
+    return { ...defaults, ...(snapshot ?? {}) };
+  }
+
+  private async open(cwd: string, profile: string, lineage: Lineage, inheritedConfig?: SessionConfig): Promise<Session> {
     const id = newSessionId();
+    const config = inheritedConfig === undefined ? await this.resolveConfig() : { ...inheritedConfig };
     const store = this.profile.get('store');
     const handle = await store.create({ formatVersion: SESSION_FORMAT_VERSION, sessionId: id, createdAt: this.now() });
     const log = new EventLog(id, handle, [], this.now);
-    const session = await this.start(id, log, cwd, lineage);
+    const session = await this.start(id, log, cwd, lineage, config);
     await log.append({
-      type: 'session/created', profile, cwd,
+      type: 'session/created', profile, cwd, runtimeConfig: { ...config },
       ...(lineage.parent === undefined ? {} : { parent: lineage.parent, name: lineage.name, depth: lineage.depth, tools: lineage.tools }),
       ...(lineage.composition == null ? {} : { composition: lineage.composition.spec }),
       ...(lineage.kind === undefined ? {} : { kind: lineage.kind }),
@@ -143,6 +153,7 @@ export class SessionManager {
     if (created?.type !== 'session/created') throw new HarnessError('log_corrupt', `session ${id} has no session/created event`);
     checkLoggedPluginEvents(id, stored.events, this.events);
     const log = new EventLog(id, handle, stored.events, this.now);
+    const config = await this.resolveConfig(created.runtimeConfig);
     // A resumed subagent is not reattached to its parent: it runs as an ordinary session with its narrowed tools.
     const session = await this.start(id, log, created.cwd, {
       depth: created.depth ?? 0,
@@ -150,7 +161,7 @@ export class SessionManager {
       ...(created.name === undefined ? {} : { name: created.name }),
       ...(created.kind === undefined ? {} : { kind: created.kind }),
       composition: this.recompose(id, created.composition),
-    });
+    }, config);
     const recovery = await recoverLog(log, stored.droppedBytes);
     await runPluginRecovery(log, session.scope, this.events, id);
     try {
@@ -209,7 +220,7 @@ export class SessionManager {
     if (composition?.prompt != null) scope.provide('prompt', withRole(scope.tryGet('prompt'), composition.prompt));
   }
 
-  protected async start(id: SessionId, log: EventLog, cwd: string, lineage: Lineage): Promise<Session> {
+  protected async start(id: SessionId, log: EventLog, cwd: string, lineage: Lineage, config: SessionConfig): Promise<Session> {
     const scope = this.profile.fork(id);
     try {
       await this.compose(scope, lineage);
@@ -221,7 +232,7 @@ export class SessionManager {
     const workspace = await provider.open(cwd);
     // `spawn` runs only after construction, so the closure never sees an unassigned binding.
     const session: Session = new Session({
-      id, scope, log, cwd: workspace.root, workspace, config: this.config, now: this.now,
+      id, scope, log, cwd: workspace.root, workspace, config, now: this.now,
       depth: lineage.depth, ...(lineage.tools === undefined ? {} : { tools: lineage.tools }),
       ...(lineage.name === undefined ? {} : { name: lineage.name }),
       teamTools: this.teamTools,
@@ -233,7 +244,7 @@ export class SessionManager {
       ...(this.defaultModel === undefined ? {} : { defaultModel: this.defaultModel }),
       ...(this.onModelChange === undefined ? {} : { onModelChange: this.onModelChange }),
       pluginEvents: this.events,
-      maxScriptCalls: this.config.maxScriptCalls,
+      maxScriptCalls: config.maxScriptCalls,
     });
     this.live.set(id, session);
     this.compositions.set(id, lineage.composition ?? null);

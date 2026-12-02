@@ -12,8 +12,12 @@ export interface ServerInfo {
   /** Source fingerprint (see computeBuildId); a mismatch means the daemon runs older code. */
   build?: string;
   pid?: number;
-  /** Settings file the daemon loaded and the hash of its content; `null` when started from a profile file. */
-  settings?: { path: string; hash: string } | null;
+  /**
+   * Settings file the daemon loaded. `hash` covers the whole file; `restartHash`
+   * excludes keys that are reloaded for new sessions. It is optional for old daemons.
+   * `null` means the daemon started from a profile file.
+   */
+  settings?: { path: string; hash: string; restartHash?: string | null } | null;
 }
 
 export interface AttachResult {
@@ -46,10 +50,16 @@ export interface Methods {
   'command.list': { params: { sessionId: SessionId }; result: { commands: CommandInfo[] } };
   /** Runs a slash command; `name` has no leading slash. The client performs the returned actions. */
   'command.run': { params: { sessionId: SessionId; name: string; args: string }; result: CommandResult };
-  /** Number of turns running across all sessions; a client restarts the daemon only when it is 0. */
-  'daemon.status': { params: Record<string, never>; result: { activeTurns: number; sessions: number } };
-  /** Stops the daemon if no turn is running; `accepted: false` otherwise. Needs the device.admin grant. */
-  'daemon.shutdown': { params: { reason: string }; result: { accepted: boolean; activeTurns: number } };
+  /** Number of turns running across all sessions; attachedClients counts live session views. */
+  'daemon.status': {
+    params: Record<string, never>;
+    result: { activeTurns: number; sessions: number; attachedClients?: number };
+  };
+  /** Stops the daemon if no turn is running. Without force, an attached client makes the server decline. */
+  'daemon.shutdown': {
+    params: { reason: string; force?: boolean };
+    result: { accepted: boolean; activeTurns: number; attachedClients?: number };
+  };
   /** Every logged event of an open agent below the attached session, for a client that shows that agent on its own. */
   'agent.history': { params: { sessionId: SessionId; agentId: SessionId }; result: { events: SessionEvent[] } };
   'approval.respond': {

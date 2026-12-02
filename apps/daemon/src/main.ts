@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { ModelChoice } from '@unagent/contracts';
-import { createKernel, type AgentCatalog, type ModelEntrySpec } from '@unagent/kernel';
+import { createKernel, type AgentCatalog, type ModelEntrySpec, type SessionConfig } from '@unagent/kernel';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { computeBuildId, defaultSocketPath, hashText, settingsPath, unagentHome } from '@unagent/protocol';
@@ -10,6 +10,7 @@ import { agentCatalog } from './agent-settings.ts';
 import { selectedModel } from './model-settings.ts';
 import { startServer } from './server.ts';
 import { applyEnvOverrides, loadSettings, type Settings } from './settings.ts';
+import { restartRequiredSettingsHash } from './settings-policy.ts';
 import { selectedModelTarget, writeSelectedModel } from './settings-write.ts';
 
 const { values } = parseArgs({
@@ -29,9 +30,10 @@ const exitWith = (message: string): never => {
 const home = unagentHome();
 const dataDir = resolve(values['data-dir'] ?? home);
 const socketPath = resolve(values.socket ?? defaultSocketPath(dataDir));
+const settingsFile = resolve(values.settings ?? settingsPath(home));
 
-/** Kernel session settings; only settings.toml can change them (profile files configure plugins only). */
-let sessionConfig: { maxContextTokens?: number; maxScriptCalls?: number; scriptHintEvery?: number } = {};
+/** Startup defaults. New sessions additionally re-read the few operator limits that are safe to scope per session. */
+let startupSessionConfig: Partial<SessionConfig> = {};
 /** Subagent catalog from settings.toml; profile files do not define one. */
 let subagents: AgentCatalog | undefined;
 /** Models `/model` may switch to; a profile file has none, so it keeps the startup model. */
@@ -39,7 +41,7 @@ let models: ModelEntrySpec[] | undefined;
 /** The model the profile starts with, marked in `/model` until the session switches. */
 let selected: string | undefined;
 /** Settings file this daemon runs with, reported to clients so they can spot later edits. */
-let loadedSettings: { path: string; hash: string } | null = null;
+let loadedSettings: { path: string; hash: string; restartHash: string | null } | null = null;
 /** Writes a session's model back as `selected_model`; unset with --profile, which has no settings file. */
 let onModelChange: ((choice: ModelChoice) => Promise<void>) | undefined;
 
@@ -49,24 +51,45 @@ const rememberModel = (file: string, settings: Settings) => async (choice: Model
   try {
     await writeSelectedModel(file, target);
     // The daemon's own write is not a change it should be restarted for.
-    loadedSettings = { path: file, hash: hashText(await readFile(file, 'utf8')) };
+    loadedSettings = {
+      path: file,
+      hash: hashText(await readFile(file, 'utf8')),
+      restartHash: await restartRequiredSettingsHash(file),
+    };
   } catch (error) {
     console.error(`unagent-daemon: could not save selected_model: ${error instanceof Error ? error.message : String(error)}`);
   }
 };
 
+/** Reloads settings for a newly created session without changing already-running sessions. */
+const resolveSessionConfig = async (): Promise<Partial<SessionConfig>> => {
+  if (values.profile !== undefined) return startupSessionConfig;
+  const loaded = await loadSettings(settingsFile);
+  if (loaded.status === 'created') throw new Error('unagent-daemon: created ' + loaded.file + '; configure it and create a new session');
+  const settings = applyEnvOverrides(loaded.settings, process.env);
+  return {
+    ...startupSessionConfig,
+    ...(settings.maxScriptCalls === undefined ? {} : { maxScriptCalls: settings.maxScriptCalls }),
+    ...(settings.scriptHintAfter === undefined ? {} : { scriptHintEvery: settings.scriptHintAfter }),
+  };
+};
+
 const buildPlugins = async () => {
   if (values.profile !== undefined) return loadProfileFile(values.profile);
-  const file = resolve(values.settings ?? settingsPath(home));
+  const file = settingsFile;
   const loaded = await loadSettings(file);
   if (loaded.status === 'created') {
     return exitWith(`created ${loaded.file}; open it, set the model's api_key (or api_key_env), then run \`pnpm tui\` again`);
   }
   for (const warning of loaded.warnings) console.warn(`unagent-daemon: warning: ${warning}`);
-  loadedSettings = { path: file, hash: hashText(await readFile(file, 'utf8')) };
+  loadedSettings = {
+    path: file,
+    hash: hashText(await readFile(file, 'utf8')),
+    restartHash: await restartRequiredSettingsHash(file),
+  };
   const settings = applyEnvOverrides(loaded.settings, process.env);
   const chosen = selectedModel(settings);
-  sessionConfig = {
+  startupSessionConfig = {
     maxContextTokens: chosen.contextWindow,
     ...(settings.maxScriptCalls === undefined ? {} : { maxScriptCalls: settings.maxScriptCalls }),
     ...(settings.scriptHintAfter === undefined ? {} : { scriptHintEvery: settings.scriptHintAfter }),
@@ -80,7 +103,7 @@ const buildPlugins = async () => {
 };
 
 const plugins = await buildPlugins().catch((error: unknown) => exitWith(error instanceof Error ? error.message : String(error)));
-const kernel = await createKernel({ plugins, session: sessionConfig, ...(subagents === undefined ? {} : { subagents }), ...(models === undefined ? {} : { models }), ...(selected === undefined ? {} : { selectedModel: selected }), onModelChange: (choice) => void onModelChange?.(choice) }).catch((error: unknown) => exitWith(error instanceof Error ? error.message : String(error)));
+const kernel = await createKernel({ plugins, session: resolveSessionConfig, ...(subagents === undefined ? {} : { subagents }), ...(models === undefined ? {} : { models }), ...(selected === undefined ? {} : { selectedModel: selected }), onModelChange: (choice) => void onModelChange?.(choice) }).catch((error: unknown) => exitWith(error instanceof Error ? error.message : String(error)));
 const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
 const build = await computeBuildId(repoRoot);
 const control = {

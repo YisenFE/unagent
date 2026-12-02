@@ -81,10 +81,26 @@ describe('ensureDaemon', () => {
     expect(second.status === 'restarted' && first.status === 'started' && second.pid !== first.pid).toBe(true);
   });
 
-  it('restarts a daemon whose settings file changed', async () => {
+  it('does not restart when only per-session agent limits change', async () => {
+    const { options, home, socketPath } = await tempHome();
+    track(await ensureDaemon(options));
+    await appendFile(join(home, 'settings.toml'), '\n[agent]\nmax_script_calls = 3\nscript_hint_after = 2\n');
+    await expect(ensureDaemon(options)).resolves.toEqual({ status: 'running' });
+
+    const raw = await connectRaw(socketPath);
+    await raw.initialize();
+    const created = await raw.client.call('session.create', { cwd: tmpdir() });
+    expect(created.events[0]).toMatchObject({
+      type: 'session/created',
+      runtimeConfig: expect.objectContaining({ maxScriptCalls: 3, scriptHintEvery: 2 }),
+    });
+    raw.close();
+  });
+
+  it('restarts when restart-required settings change', async () => {
     const { options, home } = await tempHome();
     track(await ensureDaemon(options));
-    await appendFile(join(home, 'settings.toml'), '# edited\n');
+    await appendFile(join(home, 'settings.toml'), '\n[agent]\nmax_steps = 9\n');
     expect(track(await ensureDaemon(options))).toMatchObject({ status: 'restarted', reasons: [expect.stringContaining('changed since the daemon started')] });
     expect(await ensureDaemon(options)).toEqual({ status: 'running' });
   });
@@ -129,6 +145,34 @@ describe('ensureDaemon', () => {
     expect(progress).toEqual([expect.stringContaining('waiting for 1 running turn(s)')]);
     expect(asked).toEqual([1]);
     expect(await canConnect(socketPath)).toBe(true);
+  });
+
+  it('keeps an idle daemon when an attached TUI asks the launcher not to restart it', async () => {
+    const { options, socketPath } = await tempHome();
+    track(await ensureDaemon(options));
+    const raw = await connectRaw(socketPath);
+    await raw.initialize();
+    await raw.client.call('session.create', { cwd: tmpdir() });
+
+    const asked: number[] = [];
+    await expect(ensureDaemon({
+      ...options,
+      build: 'newer-build',
+      confirmAttachedClients: async (attachedClients) => {
+        asked.push(attachedClients);
+        return false;
+      },
+    })).resolves.toMatchObject({ status: 'stale', activeTurns: 0, attachedClients: 1 });
+    expect(asked).toEqual([1]);
+    expect(await canConnect(socketPath)).toBe(true);
+
+    const restarted = track(await ensureDaemon({
+      ...options,
+      build: 'newer-build',
+      confirmAttachedClients: async () => true,
+    }));
+    expect(restarted).toMatchObject({ status: 'restarted' });
+    raw.close();
   });
 
   it('restarts a busy daemon when interrupting is confirmed, and the turn recovers on resume', async () => {

@@ -5,6 +5,7 @@ const CODES = {
   dim: [2, 22],
   italic: [3, 23],
   underline: [4, 24],
+  strike: [9, 29],
   red: [31, 39],
   green: [32, 39],
   yellow: [33, 39],

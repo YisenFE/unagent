@@ -9,6 +9,8 @@ export { SessionClient, type SessionClientOptions } from './session-client.ts';
 export { createStyle, type Style } from './style.ts';
 export { displayWidth, graphemes, sanitize, splitAtWidth, truncate } from './text.ts';
 export { buildView } from './view.ts';
+export { renderMarkdown, MarkdownStream } from './markdown/index.ts';
+export type { MarkdownHost } from './markdown/index.ts';
 export { ensureDaemon, type LaunchOptions, type LaunchResult } from './daemon-launcher.ts';
 export { StatusTracker, emptyStatus, formatTokens, statusRows, type StatusState } from './status.ts';
 export { probeDaemon, staleReasons, type DaemonProbe } from './daemon-probe.ts';

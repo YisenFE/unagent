@@ -82,6 +82,10 @@ export interface SessionHandle {
    * Throws `model_unknown` for a name it does not have.
    */
   setModel(name: string, effort?: string | null): Promise<'now' | 'next-turn'>;
+  /** Current sticky tool presentation. */
+  presentation(): 'native' | 'code' | 'auto';
+  /** Switches tool presentation, logging `presentation/changed` for resume. */
+  setPresentation(presentation: 'native' | 'code' | 'auto'): Promise<void>;
   /**
    * Submits `text` as the user's input, as if typed, with an optional mode for the turn that takes it.
    * Needs the session.command grant. Used by commands such as /workflow <prompt>.

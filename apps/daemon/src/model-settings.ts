@@ -103,6 +103,16 @@ export const entryFromProvider = (provider: ProviderEntry, id: string): ModelEnt
 });
 
 /**
+ * The model an earlier `[model]` table means. It was written before models became a
+ * list, so it is the selection as well as the definition, and needs no
+ * `[selected_model]`; a `[models.<name>]` table is only one of the models to choose
+ * from, so the file has to say which one the main agent runs.
+ */
+const legacySelection = (file: string, legacy: ModelEntry | undefined): string => legacy === undefined
+  ? fail(file, '[selected_model] is required: [models.<name>] tables only list the models /model may switch to; add e.g. [selected_model] name = "a"')
+  : legacy.name;
+
+/**
  * `[models.<name>]` tables and `[selected_model]`, the model the main agent
  * runs on. An earlier `[model]` table still works: it is passed in as
  * `legacy` and becomes the model named "default".
@@ -125,15 +135,17 @@ export const readModels = (
       throw new HarnessError('config_invalid', `${file}: selected_model.provider "${named.provider}" is not a [providers.<name>] table`);
     }
     const entry = entryFromProvider(provider, named.model);
+    // A hand-written `[models.<same name>]` keeps its own endpoint, so the note above still
+    // holds: `[selected_model]` decides which model runs, not which config that name means.
     if (!models.some((model) => model.name === entry.name)) models.push(entry);
     return { models, selectedModel: entry.name, providers };
   }
-  const first = models[0];
-  if (first === undefined) {
-    fail(file, 'no model is configured: add [providers.<name>] + [selected_model] provider/model, or a [models.<name>] table');
+  if (models.length === 0) {
+    fail(file, 'no model is configured: add [providers.<name>] + [selected_model] provider/model, or a [models.<name>] table plus [selected_model]');
   }
-  const selected = readSelected(file, root.selected_model)
-    ?? (models.length === 1 || legacy !== undefined ? (first as ModelEntry).name : fail(file, '[selected_model] name = "<name>" is required when several models are configured'));
+  // Only `[selected_model]` picks the model: the `[models.<name>]` tables around it are
+  // the list `/model` switches between, never an implicit default.
+  const selected = readSelected(file, root.selected_model) ?? legacySelection(file, legacy);
   if (!models.some((model) => model.name === selected)) {
     fail(file, `selected_model "${selected}" is not one of the configured models: ${models.map((model) => model.name).join(', ')}`);
   }

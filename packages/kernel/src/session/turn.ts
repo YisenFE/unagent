@@ -22,8 +22,10 @@ export interface TurnEnv {
   sessionPolicy?: () => SessionApprovalPolicy | null;
   /** The session's thinking-effort override, read for every model request. */
   reasoningEffort?: () => string | null | undefined;
-  /** Workflow mode: run_script guidance in the prompt and in-turn hints. Absent: off. */
+  /** Workflow mode: multi-agent orchestration guidance. Absent: off. */
   workflowMode?: () => boolean;
+  /** Sticky tool presentation; `code` restricts direct data tools and injects SDK guidance. */
+  presentation?: () => 'native' | 'code' | 'auto';
   scriptHintEvery?: number;
   pluginEvents?: PluginEventRegistry;
   onCompactProgress?: (turnId: TurnId, progress: CompactProgress) => void;

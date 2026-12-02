@@ -141,6 +141,32 @@ describe('multiagent@1', () => {
     expect(k.sessions.get(childId as SessionId)).toBeUndefined();
   });
 
+  it('announces a closing agent while it is still under its parent, so observers can deliver the close', async () => {
+    const model = new FakeModel([
+      callTool('subagent', { task: 'first', name: 'helper', tools: ['echo'] }, 'c1'),
+      say('answer'),
+      callTool('agent_close', { name: 'helper', reason: 'done' }, 'c2'),
+      say('parent done'),
+    ]);
+    const { kernel: k } = await boot(model);
+    const parent = await k.sessions.create({ cwd: ROOT });
+    const tree = k.sessions.tree;
+    // The check the daemon's relay makes when a change arrives: does this agent belong to an attached session?
+    const underWhileClosing: boolean[] = [];
+    let closedId: SessionId | undefined;
+    const stop = tree.onChange((change) => {
+      if (change.type !== 'closed') return;
+      closedId = change.ref.sessionId;
+      underWhileClosing.push(tree.isUnder(change.ref.sessionId, parent.id));
+    });
+    await parent.submit('go', 'test');
+    await parent.whenIdle();
+    stop();
+    expect(underWhileClosing).toEqual([true]);
+    expect(tree.descendants(parent.id)).toEqual([]);
+    expect(tree.session(closedId as SessionId)).toBeUndefined();
+  });
+
   it('closes nested subagents with their parent subagent, and all of them when the daemon stops', async () => {
     const model = new FakeModel([
       callTool('subagent', { task: 'outer', name: 'outer' }, 'c1'),

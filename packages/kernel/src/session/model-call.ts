@@ -25,6 +25,8 @@ import type { EventLog } from '../log/event-log.ts';
 import { newCallId } from '../ids.ts';
 import { requireContext } from './context.ts';
 import { WORKFLOW_NOTE } from '../scripts/workflow.ts';
+import { isCodeDirectTool, renderCodeModeNote } from '../scripts/code-mode.ts';
+import { routeTask } from '../scripts/route.ts';
 
 export interface ModelCallEnv {
   scope: Scope;
@@ -47,6 +49,8 @@ export interface ModelCallEnv {
   sessionPolicy?: () => SessionApprovalPolicy | null;
   /** Thinking-effort override; a string is sent per request, null/undefined leave the provider config in charge. */
   reasoningEffort?: () => string | null | undefined;
+  /** Sticky tool presentation; `code` hides data-tool schemas and injects the script binding catalog. */
+  presentation?: () => 'native' | 'code' | 'auto';
   /** Workflow mode: adds the run_script guidance to the system prompt. */
   workflowMode?: () => boolean;
 }
@@ -103,9 +107,10 @@ export const SERVER_SEARCH_NOTE = [
 ].join('\n');
 
 /** run_script guidance is added only in workflow mode (/workflow); by default the model just has the tool. */
-const withNote = (system: string, serverTools: readonly string[], toolNames: readonly string[], workflow: boolean): string => {
+const withNote = (system: string, serverTools: readonly string[], toolNames: readonly string[], workflow: boolean, codeNote?: string): string => {
   const notes = [
     ...(serverTools.includes('web_search') ? [SERVER_SEARCH_NOTE] : []),
+    ...(codeNote === undefined ? [] : [codeNote]),
     ...(workflow && toolNames.includes('run_script') ? [WORKFLOW_NOTE] : []),
   ];
   return [system, ...notes].filter((part) => part !== '').join('\n\n');
@@ -118,15 +123,32 @@ const withSections = async (env: ModelCallEnv, system: string): Promise<string> 
   return [system, ...parts.filter((part): part is string => typeof part === 'string' && part !== '')].filter((part) => part !== '').join('\n\n');
 };
 
+/** Resolves sticky `code`, `native`, or per-turn `auto` task-shape routing. */
+const resolveCodePresentation = (env: ModelCallEnv): boolean => {
+  const setting = env.presentation?.() ?? 'native';
+  if (setting === 'code') return true;
+  if (setting === 'native') return false;
+  const latestInput = [...env.events()].reverse().find((event) => event.type === 'input/accepted');
+  return routeTask(latestInput?.type === 'input/accepted' ? latestInput.text : '').presentation === 'code';
+};
+
 /** Model-visible input comes only from the log ("model-visible means logged"), the prompt and the registered tools. */
 const buildRequest = async (env: ModelCallEnv): Promise<ModelRequest> => {
   const configured = env.scope.tryGet('prompt');
   const prompt = configured === undefined ? undefined : requireContract('prompt', configured, PROMPT_CONTRACTS, ['build'], '');
-  const tools = env.scope.get('tools').list().map(({ name, description, input }) => ({ name, description, input }));
-  const serverTools = allowedServerTools(env, tools.map((tool) => tool.name));
+  const allToolDefinitions = env.scope.get('tools').list();
+  const codePresentation = resolveCodePresentation(env);
+  const directDefinitions = codePresentation ? allToolDefinitions.filter((tool) => isCodeDirectTool(tool.name)) : allToolDefinitions;
+  const sdkDefinitions = codePresentation ? allToolDefinitions.filter((tool) => !isCodeDirectTool(tool.name)) : [];
+  const tools = directDefinitions.map(({ name, description, input }) => ({ name, description, input }));
+  // Shadow provider-run tools from the full registry even when their schemas move into the script SDK.
+  const serverTools = allowedServerTools(env, allToolDefinitions.map((tool) => tool.name));
   const effort = env.reasoningEffort?.();
+  const codeNote = codePresentation
+    ? renderCodeModeNote(sdkDefinitions.map(({ name, description, input }) => ({ name, description, input })))
+    : undefined;
   return {
-    system: withNote(await withSections(env, prompt === undefined ? '' : await prompt.build(env.cwd)), serverTools, tools.map((tool) => tool.name), env.workflowMode?.() === true),
+    system: withNote(await withSections(env, prompt === undefined ? '' : await prompt.build(env.cwd)), serverTools, allToolDefinitions.map((tool) => tool.name), env.workflowMode?.() === true, codeNote),
     messages: requireContext(env.scope).project(env.events()),
     tools,
     ...(serverTools.length === 0 ? {} : { serverTools }),

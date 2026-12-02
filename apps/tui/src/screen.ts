@@ -7,7 +7,7 @@ const SHOW_CURSOR = `${CSI}?25h`;
 
 const EMPTY_VIEW: Layout = { rows: [], cursorRow: 0, cursorCol: 0 };
 
-type HeldOutput = { kind: 'print'; text: string } | { kind: 'stream'; text: string } | { kind: 'end' };
+type HeldOutput = { kind: 'print'; text: string } | { kind: 'stream'; text: string } | { kind: 'partial'; text: string } | { kind: 'end' };
 
 /**
  * Scrollback plus a redrawable live region at the bottom (streaming partial
@@ -24,6 +24,12 @@ export class Screen {
   private readonly columns: () => number;
   private live: () => Layout = () => EMPTY_VIEW;
   private partial = '';
+  /**
+   * True when the partial is a redrawable snapshot (the markdown open block):
+   * committing it would print the same content again once the block finalizes,
+   * so print()/printRows() drop it instead.
+   */
+  private partialRedrawable = false;
   private atLineStart = true;
   private drawnCursorRow = 0;
   private closed = false;
@@ -43,6 +49,7 @@ export class Screen {
     for (const item of queued) {
       if (item.kind === 'print') this.print(item.text);
       else if (item.kind === 'stream') this.stream(item.text);
+      else if (item.kind === 'partial') this.setPartial(item.text);
       else this.endStream();
     }
   }
@@ -62,6 +69,18 @@ export class Screen {
     this.live = view;
   }
 
+  /**
+   * Takes the partial out of the live region. Raw streamed text still has to be
+   * committed; a redrawable snapshot is dropped because the renderer will
+   * repaint it (or commit its final form itself).
+   */
+  private drainPartial(): string[] {
+    const pending = this.partialRedrawable ? '' : this.partial;
+    this.partial = '';
+    this.partialRedrawable = false;
+    return pending === '' ? [] : wrap(pending, this.width);
+  }
+
   /** Commits text (which may span lines) to scrollback, followed by a newline. */
   print(text: string): void {
     if (this.closed) return;
@@ -76,9 +95,22 @@ export class Screen {
       return;
     }
     // Unfinished streamed text came first, so it is committed first.
-    const pending = this.partial;
-    this.partial = '';
-    this.frame([...(pending === '' ? [] : wrap(pending, this.width)), ...wrap(text, this.width)]);
+    this.frame([...this.drainPartial(), ...wrap(text, this.width)]);
+  }
+
+  /** Commits several rows in one frame; a redrawable partial is dropped, not committed. */
+  printRows(rows: readonly string[]): void {
+    if (this.closed || rows.length === 0) return;
+    if (this.held !== null) {
+      this.held.push({ kind: 'print', text: rows.join('\n') });
+      return;
+    }
+    if (!this.interactive) {
+      this.out.write(`${this.atLineStart ? '' : '\n'}${rows.join('\n').split(NO_WRAP).join('')}\n`);
+      this.atLineStart = true;
+      return;
+    }
+    this.frame([...this.drainPartial(), ...rows.flatMap((row) => wrap(row, this.width))]);
   }
 
   /** Appends streamed text. Complete lines go to scrollback; the unfinished line stays in the live region. */
@@ -98,6 +130,23 @@ export class Screen {
     this.frame(lines.flatMap((line) => wrap(line, this.width)));
   }
 
+  /**
+   * Replaces the unfinished streamed line wholesale. The markdown renderer uses
+   * it to redraw the open block (an unclosed fence or table) as its syntax
+   * becomes known. In plain mode there is no live region, so the call is a no-op.
+   */
+  setPartial(text: string): void {
+    if (this.closed) return;
+    if (this.held !== null) {
+      this.held.push({ kind: 'partial', text });
+      return;
+    }
+    if (!this.interactive) return;
+    this.partial = text;
+    this.partialRedrawable = true;
+    this.frame([]);
+  }
+
   /** Ends the streamed message: its last line is committed even without a trailing newline. */
   endStream(): void {
     if (this.closed) return;
@@ -111,6 +160,13 @@ export class Screen {
       return;
     }
     if (this.partial === '') return;
+    // A redrawable snapshot is not streamed text: its final form is committed by the renderer.
+    if (this.partialRedrawable) {
+      this.partial = '';
+      this.partialRedrawable = false;
+      this.frame([]);
+      return;
+    }
     const line = this.partial;
     this.partial = '';
     this.frame(wrap(line, this.width));
@@ -124,6 +180,7 @@ export class Screen {
       return;
     }
     this.partial = '';
+    this.partialRedrawable = false;
     this.drawnCursorRow = 0;
     let output = `${HIDE_CURSOR}${CSI}2J${CSI}3J${CSI}H`;
     for (const row of lines.flatMap((line) => wrap(line, this.width))) output += `${row}\r\n`;

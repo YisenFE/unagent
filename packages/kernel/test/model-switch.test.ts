@@ -145,6 +145,20 @@ describe('switching the model of a session', () => {
     expect(alpha.requests).toHaveLength(0);
   });
 
+  it('persists the tool presentation and restores it on resume', async () => {
+    const alpha = new FakeModel([say('ok')]);
+    const first = await boot({ model: alpha, models: [entry('alpha', alpha)], selectedModel: 'alpha' });
+    const session = await first.kernel.sessions.create({ cwd: '/w' });
+    expect(session.presentation()).toBe('native');
+    await session.setPresentation('code', 'test');
+    expect(session.presentation()).toBe('code');
+    expect(eventsOfType(session.log.events, 'presentation/changed').at(-1)).toMatchObject({ presentation: 'code' });
+
+    const second = await boot({ model: alpha, models: [entry('alpha', alpha)], selectedModel: 'alpha', store: first.store });
+    const { session: resumed } = await second.kernel.sessions.resume(session.id);
+    expect(resumed.presentation()).toBe('code');
+  });
+
   it('refuses to resume on a model the daemon no longer has', async () => {
     const alpha = new FakeModel([say('ok')]);
     const beta = new FakeModel();
