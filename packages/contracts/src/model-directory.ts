@@ -1,6 +1,17 @@
 import type { ModelProvider } from './model.ts';
 
 /** One model a session may run, as `/model` lists it. */
+/** What an endpoint says about a model beyond the name `/model` takes and its window. */
+export interface ModelInfo {
+  /** The endpoint's own id, when it differs from that name; written back when the model is chosen. */
+  id?: string;
+  displayName?: string;
+  ownedBy?: string;
+  maxOutputTokens?: number;
+  inputModalities?: readonly string[];
+  effortLevels?: readonly string[];
+}
+
 export interface ModelChoice {
   /** The name `/model <name>` takes: lowercase letters, digits and dashes. */
   name: string;
@@ -10,6 +21,8 @@ export interface ModelChoice {
   description: string;
   /** Requests estimated above this many prompt tokens fail instead of being sent. */
   contextWindow: number;
+  /** Shown dim under the name; absent for a hand-written entry that says nothing extra. */
+  info?: ModelInfo;
 }
 
 export interface OpenedModel {

@@ -1,5 +1,6 @@
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import type { ModelChoice } from '@unagent/contracts';
 import { createKernel, type AgentCatalog, type ModelEntrySpec } from '@unagent/kernel';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -8,7 +9,8 @@ import { BUILTIN_PLUGINS, defaultProfile, loadProfileFile, modelEntries } from '
 import { agentCatalog } from './agent-settings.ts';
 import { selectedModel } from './model-settings.ts';
 import { startServer } from './server.ts';
-import { applyEnvOverrides, loadSettings } from './settings.ts';
+import { applyEnvOverrides, loadSettings, type Settings } from './settings.ts';
+import { selectedModelTarget, writeSelectedModel } from './settings-write.ts';
 
 const { values } = parseArgs({
   options: {
@@ -38,6 +40,20 @@ let models: ModelEntrySpec[] | undefined;
 let selected: string | undefined;
 /** Settings file this daemon runs with, reported to clients so they can spot later edits. */
 let loadedSettings: { path: string; hash: string } | null = null;
+/** Writes a session's model back as `selected_model`; unset with --profile, which has no settings file. */
+let onModelChange: ((choice: ModelChoice) => Promise<void>) | undefined;
+
+/** Remember the model a session switched to, so the next daemon start runs it. */
+const rememberModel = (file: string, settings: Settings) => async (choice: ModelChoice): Promise<void> => {
+  const target = selectedModelTarget(choice, (settings.providers ?? []).map((provider) => provider.name));
+  try {
+    await writeSelectedModel(file, target);
+    // The daemon's own write is not a change it should be restarted for.
+    loadedSettings = { path: file, hash: hashText(await readFile(file, 'utf8')) };
+  } catch (error) {
+    console.error(`unagent-daemon: could not save selected_model: ${error instanceof Error ? error.message : String(error)}`);
+  }
+};
 
 const buildPlugins = async () => {
   if (values.profile !== undefined) return loadProfileFile(values.profile);
@@ -59,11 +75,12 @@ const buildPlugins = async () => {
   // Until cross-provider switching is handled, only the plugin the session starts on is offered.
   models = modelEntries(settings, chosen.plugin);
   selected = chosen.name;
+  onModelChange = rememberModel(file, settings);
   return defaultProfile(dataDir, settings);
 };
 
 const plugins = await buildPlugins().catch((error: unknown) => exitWith(error instanceof Error ? error.message : String(error)));
-const kernel = await createKernel({ plugins, session: sessionConfig, ...(subagents === undefined ? {} : { subagents }), ...(models === undefined ? {} : { models }), ...(selected === undefined ? {} : { selectedModel: selected }) }).catch((error: unknown) => exitWith(error instanceof Error ? error.message : String(error)));
+const kernel = await createKernel({ plugins, session: sessionConfig, ...(subagents === undefined ? {} : { subagents }), ...(models === undefined ? {} : { models }), ...(selected === undefined ? {} : { selectedModel: selected }), onModelChange: (choice) => void onModelChange?.(choice) }).catch((error: unknown) => exitWith(error instanceof Error ? error.message : String(error)));
 const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
 const build = await computeBuildId(repoRoot);
 const control = {

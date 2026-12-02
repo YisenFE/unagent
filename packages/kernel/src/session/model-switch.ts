@@ -12,6 +12,8 @@ export interface ModelSwitcherOptions {
   defaultModel?: string;
   /** The limit the session starts with, before any switch. */
   contextLimit: number;
+  /** Told after the switch is logged, so the daemon can remember it as `selected_model`. */
+  onChange?: (choice: ModelChoice) => void;
 }
 
 /**
@@ -109,5 +111,6 @@ export class ModelSwitcher {
       type: 'model/changed', model: opened.choice.name, provider: opened.choice.provider,
       contextWindow: opened.choice.contextWindow, by,
     });
+    this.options.onChange?.(opened.choice);
   }
 }

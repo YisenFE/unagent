@@ -1,3 +1,4 @@
+import type { ModelInfo } from './model-directory.ts';
 import type { PluginDefinition } from './plugin.ts';
 
 /** One model an endpoint says it serves, ready for the directory to load. */
@@ -12,6 +13,8 @@ export interface DiscoveredModel {
   plugin: PluginDefinition<unknown>;
   /** That plugin's config, with the endpoint's own `model` id filled in. */
   config: unknown;
+  /** The rest of what the endpoint said, for `/model` to show. */
+  info?: ModelInfo;
 }
 
 /**

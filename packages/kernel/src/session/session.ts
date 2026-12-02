@@ -1,5 +1,6 @@
-import { HarnessError, type CallId, type InputId, type JsonValue, type InputMode, type InputSource, type ModelChoice, type ModelDirectory, type SessionApprovalPolicy, type SpawnHandle, type SessionEvent, type SessionId, type SessionInfo, type TurnId, type Workspace } from '@unagent/contracts';
+import { HarnessError, type CallId, type CompactProgress, type InputId, type JsonValue, type InputMode, type InputSource, type ModelChoice, type ModelDirectory, type SessionApprovalPolicy, type SpawnHandle, type SessionEvent, type SessionId, type SessionInfo, type TurnId, type Workspace } from '@unagent/contracts';
 import { runEmit } from '../host/hooks.ts';
+import type { PluginEventRegistry } from '../host/profile-check.ts';
 import type { Scope } from '../host/scope.ts';
 import { newInputId } from '../ids.ts';
 import type { EventLog } from '../log/event-log.ts';
@@ -37,7 +38,8 @@ export type SessionState = 'idle' | 'running' | 'closed';
 export type SessionUpdate =
   | { kind: 'event'; event: SessionEvent }
   | { kind: 'delta'; turnId: TurnId; text: string }
-  | { kind: 'reasoning'; turnId: TurnId; text: string };
+  | { kind: 'reasoning'; turnId: TurnId; text: string }
+  | { kind: 'compact'; turnId: TurnId; progress: CompactProgress };
 
 export interface SessionInit {
   id: SessionId;
@@ -67,6 +69,10 @@ export interface SessionInit {
   models?: ModelDirectory;
   /** Name of the profile's model, for `/model` to mark: what the session runs until it switches. */
   defaultModel?: string;
+  /** Told after a switch is logged, so the daemon can write it back as `selected_model`. */
+  onModelChange?: (choice: ModelChoice) => void;
+  /** Plugin event registry, passed to model steps for compaction salvage writes. */
+  pluginEvents?: PluginEventRegistry;
 }
 
 const NO_SPAWN = (): SpawnHandle => {
@@ -111,6 +117,7 @@ export class Session {
       scope: init.scope, log: init.log, contextLimit: init.config.maxContextTokens,
       ...(init.models === undefined ? {} : { directory: init.models }),
       ...(init.defaultModel === undefined ? {} : { defaultModel: init.defaultModel }),
+      ...(init.onModelChange === undefined ? {} : { onChange: init.onModelChange }),
     });
     const store = init.scope.tryGet('pluginStore');
     this.mounts = new MountTable(init.scope, init.mountable ?? EMPTY_MOUNTS, init.log,
@@ -335,6 +342,8 @@ export class Session {
         sessionPolicy: () => this.approvalPolicyValue,
         workflowMode: () => this.workflowTurn,
         scriptHintEvery: this.init.config.scriptHintEvery,
+        ...(this.init.pluginEvents === undefined ? {} : { pluginEvents: this.init.pluginEvents }),
+        onCompactProgress: (turnId, progress) => this.publish({ kind: 'compact', turnId, progress }),
       }, inputIds);
       this.turnAbort = undefined;
       this.workflowTurn = false;

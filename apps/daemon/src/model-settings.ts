@@ -20,6 +20,8 @@ export interface ModelEntry {
   contextWindow: number;
   /** The plugin's own config with camelCase keys; the plugin validates it at startup. */
   config: Record<string, unknown>;
+  /** Set when `[selected_model]` named a provider and a model id rather than a `[models.x]` table. */
+  source?: { provider: string; model: string };
 }
 
 const fail = (file: string, message: string): never => {
@@ -76,6 +78,7 @@ export const entryFromProvider = (provider: ProviderEntry, id: string): ModelEnt
   plugin: provider.plugin,
   description: '',
   contextWindow: provider.contextWindow ?? DEFAULT_CONTEXT_WINDOW,
+  source: { provider: provider.name, model: id },
   config: {
     baseUrl: provider.baseUrl,
     model: id,

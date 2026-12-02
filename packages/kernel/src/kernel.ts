@@ -1,4 +1,4 @@
-import { MULTIAGENT_CONTRACTS, type MountablePlugin, type PluginEntry, type ToolDefinition } from '@unagent/contracts';
+import { MULTIAGENT_CONTRACTS, type ModelChoice, type MountablePlugin, type PluginEntry, type ToolDefinition } from '@unagent/contracts';
 import { requireContract } from './host/contracts.ts';
 import { CommandBus } from './bus/command-bus.ts';
 import { createCommandRegistry } from './commands/registry.ts';
@@ -31,6 +31,8 @@ export interface KernelOptions {
   models?: readonly ModelEntrySpec[];
   /** The model the profile runs (`selected_model`), so `/model` can mark it in the list. */
   selectedModel?: string;
+  /** Told after a session's model switches; the daemon writes it back as `selected_model`. */
+  onModelChange?: (choice: ModelChoice) => void;
   now?: () => number;
 }
 
@@ -108,7 +110,7 @@ export const createKernel = async (options: KernelOptions): Promise<Kernel> => {
   const entries = mergeModelEntries(options.models ?? [], discovered);
   // Loaded from the profile scope so a provider lives as long as the kernel; a session only shadows it.
   const models = entries.length === 0 ? undefined : createModelDirectory(profile, entries);
-  const sessions = new SessionManager(profile, { ...DEFAULT_SESSION_CONFIG, ...options.session }, events, teamTools, catalog, { registry: mounts, tools: mountTools }, models, options.selectedModel, options.now);
+  const sessions = new SessionManager(profile, { ...DEFAULT_SESSION_CONFIG, ...options.session }, events, teamTools, catalog, { registry: mounts, tools: mountTools }, models, options.selectedModel, options.now, options.onModelChange);
   return {
     root,
     profile,

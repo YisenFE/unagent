@@ -1,4 +1,4 @@
-import { HarnessError, type DiscoveredModel, type ModelChoice, type ModelDirectory, type OpenedModel, type PluginDefinition, type SessionEvent } from '@unagent/contracts';
+import { HarnessError, type DiscoveredModel, type ModelChoice, type ModelDirectory, type ModelInfo, type OpenedModel, type PluginDefinition, type SessionEvent } from '@unagent/contracts';
 import { loadPlugins } from '../host/plugin-host.ts';
 import type { Scope } from '../host/scope.ts';
 
@@ -11,6 +11,7 @@ export interface ModelEntrySpec {
   contextWindow: number;
   plugin: PluginDefinition<unknown>;
   config?: unknown;
+  info?: ModelInfo;
 }
 
 /**
@@ -26,6 +27,7 @@ export const mergeModelEntries = (explicit: readonly ModelEntrySpec[], discovere
     out.push({
       name: model.name, provider: model.provider, description: model.description,
       contextWindow: model.contextWindow, plugin: model.plugin, config: model.config,
+      ...(model.info === undefined ? {} : { info: model.info }),
     });
   }
   return out;
@@ -36,6 +38,7 @@ const choiceOf = (entry: ModelEntrySpec): ModelChoice => ({
   provider: entry.provider,
   description: entry.description,
   contextWindow: entry.contextWindow,
+  ...(entry.info === undefined ? {} : { info: entry.info }),
 });
 
 /** Loads one model's plugin in a scope of its own, so its provider lives as long as the directory. */

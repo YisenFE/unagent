@@ -1,4 +1,4 @@
-import { HarnessError, PROMPT_CONTRACTS, SESSION_FORMAT_VERSION, WORKSPACE_CONTRACTS, type AgentKind, type AgentProfileSpec, type CallId, type ModelDirectory, type PromptBuilder, type SessionId } from '@unagent/contracts';
+import { HarnessError, PROMPT_CONTRACTS, SESSION_FORMAT_VERSION, WORKSPACE_CONTRACTS, type AgentKind, type AgentProfileSpec, type CallId, type ModelChoice, type ModelDirectory, type PromptBuilder, type SessionId } from '@unagent/contracts';
 import { requireContract } from '../host/contracts.ts';
 import { loadPlugins } from '../host/plugin-host.ts';
 import { checkLoggedPluginEvents, runPluginRecovery } from '../host/plugin-events.ts';
@@ -51,6 +51,8 @@ export class SessionManager {
   private readonly models: ModelDirectory | undefined;
   /** Name of the profile's model, so `/model` can mark it before the session switches. */
   private readonly defaultModel: string | undefined;
+  /** Told after a session's model switches, so the daemon can persist it. */
+  private readonly onModelChange: ((choice: ModelChoice) => void) | undefined;
   /** Open subagents of live sessions. */
   readonly tree: AgentTree;
   protected readonly live = new Map<SessionId, Session>();
@@ -60,10 +62,12 @@ export class SessionManager {
   constructor(
     profile: Scope, config: SessionConfig, events: PluginEventRegistry, teamTools: ReadonlySet<string>, catalog: PreparedCatalog,
     mounts: { registry: MountRegistry; tools: ReadonlySet<string> }, models?: ModelDirectory, defaultModel?: string, now: () => number = Date.now,
+    onModelChange?: (choice: ModelChoice) => void,
   ) {
     this.mounts = mounts;
     this.models = models;
     this.defaultModel = defaultModel;
+    this.onModelChange = onModelChange;
     this.profile = profile;
     this.config = config;
     this.events = events;
@@ -227,6 +231,8 @@ export class SessionManager {
       mountTools: this.mounts.tools,
       ...(this.models === undefined ? {} : { models: this.models }),
       ...(this.defaultModel === undefined ? {} : { defaultModel: this.defaultModel }),
+      ...(this.onModelChange === undefined ? {} : { onModelChange: this.onModelChange }),
+      pluginEvents: this.events,
       maxScriptCalls: this.config.maxScriptCalls,
     });
     this.live.set(id, session);

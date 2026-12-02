@@ -31,7 +31,9 @@ describe('MenuPanel', () => {
     expect(panel.key('backspace')).toEqual({ type: 'run', command: 'plugin' });
     expect(panel.key('escape')).toEqual({ type: 'close' });
     const rows = panel.rows(style, 80).join('\n');
-    expect(rows).toContain('[Discover]');
+    // The active tab is bracketed and cyan; the other recedes to gray.
+    expect(rows).toContain('[ Discover ]');
+    expect(rows).toContain('Installed');
     expect(rows).toContain('❯ x');
   });
 

@@ -32,7 +32,7 @@ export const wordWrap = (text: string, width: number): string[] => {
 const block = (lines: readonly string[], width: number, max: number, style: Style): string[] => {
   // Every wrapped row keeps the indent, so a long description reads as one block.
   const rows = lines.flatMap((line) => (line === '' ? [''] : wordWrap(sanitize(line), Math.max(10, width - 2)).map((row) => `  ${row}`)));
-  return rows.length <= max ? rows : [...rows.slice(0, max - 1), style.dim('  …')];
+  return rows.length <= max ? rows : [...rows.slice(0, max - 1), style.gray('  …')];
 };
 
 export type PanelKey = 'up' | 'down' | 'left' | 'right' | 'enter' | 'escape' | 'tab' | 'backspace';
@@ -115,15 +115,15 @@ export class MenuPanel {
 
   private itemRows(style: Style, width: number): string[] {
     const items = this.items();
-    if (items.length === 0) return [style.dim(truncate(`  ${sanitize(this.view?.empty ?? 'nothing here')}`, width))];
+    if (items.length === 0) return [style.gray(truncate(`  ${sanitize(this.view?.empty ?? 'nothing here')}`, width))];
     const shown = items.slice(this.offset, this.offset + WINDOW).map((item, index) => {
       const active = this.offset + index === this.selected;
       const label = `${active ? '❯' : ' '} ${sanitize(item.label)}`;
-      const detail = item.detail === undefined ? '' : `  ${style.dim(sanitize(item.detail))}`;
+      const detail = item.detail === undefined ? '' : `  ${style.gray(sanitize(item.detail))}`;
       return truncate(active ? `${style.cyan(style.bold(label))}${detail}` : `${label}${detail}`, width);
     });
     const more = items.length - (this.offset + shown.length);
-    return more > 0 ? [...shown, style.dim(`  … ${more} more`)] : shown;
+    return more > 0 ? [...shown, style.gray(`  … ${more} more`)] : shown;
   }
 
   private switchTab(view: MenuView, delta: 1 | -1): PanelOutcome {
@@ -144,15 +144,15 @@ export class MenuPanel {
   rows(style: Style, width: number): string[] {
     const view = this.view;
     if (view === null) return [];
-    const tabs = (view.tabs ?? []).map((tab) => (tab.active ? style.bold(style.cyan(`[${sanitize(tab.label)}]`)) : style.dim(sanitize(tab.label)))).join('  ');
+    const tabs = (view.tabs ?? []).map((tab) => (tab.active ? style.bold(style.cyan(`[ ${sanitize(tab.label)} ]`)) : style.gray(sanitize(tab.label)))).join(style.gray(' · '));
     const rows = [truncate(`${style.bold(sanitize(view.title))}${tabs === '' ? '' : `   ${tabs}`}`, width)];
     rows.push(...block(view.lines ?? [], width, MAX_LINES, style));
-    if ((view.items.length > 0 && view.tabs !== undefined) || this.filter !== '') rows.push(truncate(style.dim(`  filter: ${sanitize(this.filter)}▏`), width));
+    if ((view.items.length > 0 && view.tabs !== undefined) || this.filter !== '') rows.push(truncate(style.gray(`  filter: ${sanitize(this.filter)}▏`), width));
     rows.push(...this.itemRows(style, width));
     const preview = this.items()[this.selected]?.preview ?? [];
-    if (preview.length > 0) rows.push(style.dim(`  ${'─'.repeat(Math.max(0, Math.min(40, width - 4)))}`), ...block(preview, width, MAX_PREVIEW, style));
-    const hints = ['↑/↓ choose', 'Enter open', ...(view.tabs?.length ? ['←/→ switch tab'] : view.back ? ['← back'] : []), 'Esc close', 'type to filter'];
-    rows.push(style.dim(truncate(`  ${hints.join(' · ')}`, width)));
+    if (preview.length > 0) rows.push(style.gray(`  ${'─'.repeat(Math.max(0, Math.min(40, width - 4)))}`), ...block(preview, width, MAX_PREVIEW, style));
+    const hints = ['↑/↓ choose', 'Enter open', ...(view.tabs?.length ? ['←/→ switch provider'] : view.back ? ['← back'] : []), 'Esc close', 'type to filter'];
+    rows.push(style.gray(truncate(`  ${hints.join(' · ')}`, width)));
     return rows;
   }
 }
@@ -178,7 +178,10 @@ export class PanelController {
     const { screen } = this.deps;
     if (!screen.interactive) {
       const items = view.items.map((item) => `  ${item.label}${item.detail === undefined ? '' : `  ${item.detail}`}`);
-      for (const line of [view.title, ...(view.lines ?? []), ...items]) screen.print(sanitize(line));
+      const tabs = (view.tabs ?? []).map((tab) => (tab.active ? `[ ${tab.label} ]` : tab.label)).join(' · ');
+      for (const line of [view.title, tabs, ...(view.lines ?? []), ...items]) {
+        if (line !== '') screen.print(sanitize(line));
+      }
       return;
     }
     this.deps.panel.show(view);

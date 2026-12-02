@@ -1,6 +1,6 @@
 import type { ApprovalInbox, Approver } from './approval.ts';
 import type { CommandRegistry } from './commands.ts';
-import type { ContextProvider } from './context.ts';
+import type { ContextCompactor, ContextProvider } from './context.ts';
 import type { AgentLoop } from './loop.ts';
 import type { Risk, SessionEvent } from './events.ts';
 import type { CallId, Disposer, JsonValue, SessionId } from './ids.ts';
@@ -33,6 +33,8 @@ export interface PromptBuilder {
 export interface Services {
   agentLoop: AgentLoop;
   context: ContextProvider;
+  /** Optional: summarizes history when a request estimate exceeds the guard limit. */
+  contextCompactor?: ContextCompactor;
   model: ModelProvider;
   modelSource: ModelSource;
   store: SessionStore;

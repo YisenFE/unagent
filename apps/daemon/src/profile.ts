@@ -26,7 +26,7 @@ import { toolsWeb } from '@unagent/plugin-tools-web';
 import { validatorAjv } from '@unagent/plugin-validator-ajv';
 import { workspaceLocal } from '@unagent/plugin-workspace-local';
 import type { Settings } from './settings.ts';
-import { DEFAULT_CONTEXT_WINDOW, selectedModel } from './model-settings.ts';
+import { DEFAULT_CONTEXT_WINDOW, selectedModel, type ModelEntry } from './model-settings.ts';
 
 /** Plugins a profile file may reference by name. */
 export const BUILTIN_PLUGINS: Record<string, PluginDefinition<unknown>> = {
@@ -65,14 +65,27 @@ const mainModel = (settings: Settings): PluginEntry => {
  * another plugin loses the provider-scoped `raw` blocks in the history (signed
  * thinking, server-side web search) — cross-provider switching comes later.
  */
+/** The endpoint a hand-written entry points at, e.g. "api.deepseek.com"; its name when that cannot be read. */
+const hostOf = (entry: ModelEntry): string => {
+  const baseUrl = (entry.config as { baseUrl?: unknown }).baseUrl;
+  if (typeof baseUrl !== 'string') return entry.name;
+  try {
+    return new URL(baseUrl).host;
+  } catch {
+    return entry.name;
+  }
+};
+
 export const modelEntries = (settings: Settings, only?: string): ModelEntrySpec[] => settings.models.filter((entry) => only === undefined || entry.plugin === only).map((entry) => ({
   name: entry.name,
-  // An explicit [models.x] entry is its own endpoint: its own base_url, its own key.
-  provider: entry.name,
+  // A [models.x] entry is its own endpoint: its own base_url, its own key. One that
+  // `[selected_model]` wrote from a provider keeps that provider's name and id.
+  provider: entry.source?.provider ?? hostOf(entry),
   description: entry.description,
   contextWindow: entry.contextWindow,
   plugin: BUILTIN_PLUGINS[entry.plugin] as PluginDefinition<unknown>,
   config: entry.config,
+  ...(entry.source === undefined ? {} : { info: { id: entry.source.model } }),
 }));
 
 /**

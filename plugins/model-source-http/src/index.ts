@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import {
   HarnessError, configNumber, configObject, configString, definePlugin, modelNameFor,
-  type DiscoveredModel, type JsonValue, type ModelSource, type PluginDefinition,
+  type DiscoveredModel, type JsonValue, type ModelInfo, type ModelSource, type PluginDefinition,
 } from '@unagent/contracts';
 
 /** One endpoint the operator listed; its key is inherited by every model it serves. */
@@ -31,10 +31,13 @@ export interface ModelSourceHttpConfig {
   timeoutMs: number;
 }
 
+/** One model as the endpoint described it; also what the cache keeps, so it is all JSON. */
+type Served = ModelInfo & { id: string; contextWindow: number; description: string };
+
 /** What one provider last served, so an offline start still knows the names. */
 interface Cached {
   at: number;
-  models: { id: string; contextWindow: number; description: string }[];
+  models: Served[];
 }
 
 const TIMEOUT_MS = 5_000;
@@ -52,12 +55,39 @@ const text = (value: unknown): string | undefined => (typeof value === 'string' 
 const number = (value: unknown): number | undefined => (typeof value === 'number' && Number.isInteger(value) && value >= 1_000 ? value : undefined);
 
 /** One row of `GET /models`, in the shapes the endpoints we know actually return. */
-const readModel = (raw: unknown, provider: HttpProviderConfig): Cached['models'][number] | null => {
+/** The vendor's effort ladder, e.g. DeepSeek's `{ supported_levels: ["low","high","max"] }`. */
+const levels = (value: unknown): string[] | undefined => {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const list = (value as Record<string, unknown>).supported_levels;
+  return Array.isArray(list) ? list.filter((item): item is string => typeof item === 'string') : undefined;
+};
+
+const strings = (value: unknown): string[] | undefined =>
+  Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : undefined;
+
+/** The optional half of a row: whatever this endpoint happened to describe. */
+const readInfo = (item: Record<string, unknown>): ModelInfo => {
+  const displayName = text(item.display_name) ?? text(item.name);
+  const ownedBy = text(item.owned_by);
+  const maxOutputTokens = number(item.max_output_tokens);
+  const inputModalities = strings(item.input_modalities);
+  const effortLevels = levels(item.effort);
+  return {
+    ...(displayName === undefined ? {} : { displayName }),
+    ...(ownedBy === undefined ? {} : { ownedBy }),
+    ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
+    ...(inputModalities === undefined ? {} : { inputModalities }),
+    ...(effortLevels === undefined ? {} : { effortLevels }),
+  };
+};
+
+const readModel = (raw: unknown, provider: HttpProviderConfig): Served | null => {
   if (typeof raw !== 'object' || raw === null) return null;
   const item = raw as Record<string, unknown>;
   const id = text(item.id) ?? text(item.model) ?? text(item.name);
   if (id === undefined) return null;
   return {
+    ...readInfo(item),
     id,
     // DeepSeek says context_window, most OpenAI-compatible relays say context_length.
     contextWindow: number(item.context_window) ?? number(item.context_length) ?? provider.contextWindow,
@@ -109,6 +139,14 @@ const toDiscovered = (provider: HttpProviderConfig, models: Cached['models']): D
   provider: provider.name,
   description: model.description,
   contextWindow: model.contextWindow,
+  info: {
+    id: model.id,
+    ...(model.displayName === undefined ? {} : { displayName: model.displayName }),
+    ...(model.ownedBy === undefined ? {} : { ownedBy: model.ownedBy }),
+    ...(model.maxOutputTokens === undefined ? {} : { maxOutputTokens: model.maxOutputTokens }),
+    ...(model.inputModalities === undefined ? {} : { inputModalities: model.inputModalities }),
+    ...(model.effortLevels === undefined ? {} : { effortLevels: model.effortLevels }),
+  },
   plugin: provider.plugin,
   config: {
     ...(provider.extra ?? {}), baseUrl: provider.baseUrl, model: model.id,

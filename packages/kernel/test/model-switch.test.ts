@@ -174,11 +174,19 @@ describe('switching the model of a session', () => {
     const session = await kernel.sessions.create({ cwd: '/w' });
 
     const listed = await kernel.bus.runCommand(me, session.id, 'model', '');
-    const menu = (listed.actions[0] as unknown as { type: string; menu: { title: string; items: { label: string; command?: string; preview?: string[] }[] } });
+    const menu = (listed.actions[0] as unknown as { type: string; menu: { title: string; tabs: { label: string; command: string; active: boolean }[]; items: { label: string; command?: string; preview?: string[] }[] } });
     expect(menu.type).toBe('menu');
     expect(menu.menu.title).toContain('now alpha');
-    expect(menu.menu.items.map((item) => item.label)).toEqual(['alpha  ✓', 'beta']);
-    expect(menu.menu.items[1]).toMatchObject({ command: 'model beta', preview: ['The careful one.'] });
+    // One tab per provider, the session's own one active; the list holds that tab's models.
+    expect(menu.menu.tabs.map((tab) => [tab.label, tab.command, tab.active])).toEqual([['alpha', 'model #alpha', true], ['beta', 'model #beta', false]]);
+    expect(menu.menu.items.map((item) => item.label)).toEqual(['alpha  ✓']);
+
+    const other = await kernel.bus.runCommand(me, session.id, 'model', '#beta');
+    const betaTab = (other.actions[0] as unknown as { menu: { items: { label: string; command?: string; preview?: string[] }[] } }).menu;
+    expect(betaTab.items.map((item) => item.label)).toEqual(['beta']);
+    expect(betaTab.items[0]?.command).toBe('model beta');
+    // The preview carries the description and what the endpoint said.
+    expect(betaTab.items[0]?.preview).toEqual(['The careful one.', 'provider: beta', 'context window: 128k']);
 
     const switched = await kernel.bus.runCommand(me, session.id, 'model', 'beta');
     expect(switched.actions).toEqual([{ type: 'print', text: 'model: beta (128k) · switched' }]);
