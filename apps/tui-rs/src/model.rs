@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Write;
 use std::os::unix::net::UnixStream;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 use unicode_segmentation::UnicodeSegmentation;
@@ -84,10 +84,26 @@ pub struct BlockRegion {
 }
 
 #[derive(Debug, Clone)]
+pub struct CopyRegion {
+    pub source_id: u64,
+    pub x: u16,
+    pub y: u16,
+    pub width: u16,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct CopyFeedback {
+    pub source_id: u64,
+    pub expires_at: Instant,
+}
+
+#[derive(Debug, Clone)]
 pub struct TranscriptRenderCache {
     pub fingerprint: u64,
     pub lines: Vec<ratatui::text::Line<'static>>,
     pub blocks: Vec<(String, usize, usize)>,
+    pub copies: Vec<crate::markdown::CopyTarget>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -309,6 +325,8 @@ pub struct App {
     pub selection_anchor: Option<usize>,
     pub expanded_blocks: HashSet<String>,
     pub block_regions: Vec<BlockRegion>,
+    pub copy_regions: Vec<CopyRegion>,
+    pub copy_feedback: Option<CopyFeedback>,
     pub transcript_render_cache: Option<TranscriptRenderCache>,
     pub commands: Vec<Value>,
     pub agents: Vec<Value>,
@@ -388,6 +406,8 @@ impl App {
             selection_anchor: None,
             expanded_blocks: HashSet::new(),
             block_regions: Vec::new(),
+            copy_regions: Vec::new(),
+            copy_feedback: None,
             transcript_render_cache: None,
             commands: Vec::new(),
             agents: Vec::new(),
@@ -828,6 +848,7 @@ impl App {
                 self.running = false;
                 self.stream_text.clear();
                 self.stream_reasoning.clear();
+                self.reasoning_started_at = None;
                 if let Some(outcome) = event.get("outcome") {
                     let status = outcome
                         .get("status")
@@ -849,13 +870,12 @@ impl App {
             "model/message" => {
                 self.stream_text.clear();
                 self.stream_reasoning.clear();
+                let reasoning_started_at = self.reasoning_started_at.take();
                 if let Some(message) = event.get("message") {
                     if let Some(reasoning) = message.get("reasoning").and_then(Value::as_str) {
                         if !reasoning.trim().is_empty() {
-                            let duration_ms = self
-                                .reasoning_started_at
-                                .take()
-                                .map(|at| at.elapsed().as_millis());
+                            let duration_ms =
+                                reasoning_started_at.map(|at| at.elapsed().as_millis());
                             self.rows.push(Row {
                                 text: reasoning.to_string(),
                                 tone: Tone::Dim,
@@ -1510,6 +1530,38 @@ impl App {
             }
         }
         self.clamp_agent_selection();
+    }
+
+    pub fn copy_text_at(&mut self, column: u16, row: u16) -> Option<String> {
+        let region = self
+            .copy_regions
+            .iter()
+            .find(|region| {
+                row == region.y
+                    && column >= region.x
+                    && column < region.x.saturating_add(region.width)
+            })
+            .cloned();
+        if let Some(region) = region {
+            self.copy_feedback = Some(CopyFeedback {
+                source_id: region.source_id,
+                expires_at: Instant::now() + Duration::from_secs(2),
+            });
+            self.transcript_selection_anchor = None;
+            self.transcript_selection_head = None;
+            return Some(region.text);
+        }
+        None
+    }
+
+    pub fn expire_copy_feedback(&mut self, now: Instant) -> bool {
+        let expired = self
+            .copy_feedback
+            .is_some_and(|feedback| feedback.expires_at <= now);
+        if expired {
+            self.copy_feedback = None;
+        }
+        expired
     }
 
     pub fn toggle_block_at_row(&mut self, row: u16) -> bool {

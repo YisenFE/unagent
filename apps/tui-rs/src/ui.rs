@@ -1,5 +1,6 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
+use std::time::Instant;
 
 use serde_json::Value;
 
@@ -18,6 +19,9 @@ const USER_MESSAGE_FG: Color = Color::Rgb(224, 242, 254);
 const RESULT_TEXT_COLOR: Color = Color::Rgb(148, 163, 184);
 const RESULT_TEXT_STYLE: Style = Style::new().fg(RESULT_TEXT_COLOR);
 const COMPOSER_PAD_X: u16 = 1;
+const REASONING_GUTTER_WIDTH: usize = 4;
+const REASONING_GUTTER: &str = "  │ ";
+const REASONING_GUTTER_COLOR: Color = Color::Rgb(71, 85, 105);
 
 pub fn draw(frame: &mut Frame, app: &mut App) {
     let approval_height = if app.current_approval().is_some() {
@@ -384,6 +388,7 @@ fn truncate_to_width(text: &str, max_width: usize) -> String {
 
 fn draw_agent_view(frame: &mut Frame, app: &mut App, area: Rect) {
     app.block_regions.clear();
+    app.copy_regions.clear();
     let Some(view) = app.agent_history.as_ref() else {
         return;
     };
@@ -423,8 +428,14 @@ fn draw_agent_view(frame: &mut Frame, app: &mut App, area: Rect) {
         app.tick,
     );
     let block_spans = rendered.blocks;
+    let copy_targets = rendered.copies;
     content.extend(rendered.lines);
+    apply_copy_feedback(&mut content, &copy_targets, app.copy_feedback);
 
+    let scroll = clamp_backlog(scroll, content.len(), height);
+    if let Some(view) = app.agent_history.as_mut() {
+        view.scroll = scroll;
+    }
     let range = visible_window(content.len(), height, scroll);
     app.transcript_origin_x = area.x;
     app.transcript_origin_y = area.y;
@@ -452,6 +463,8 @@ fn draw_agent_view(frame: &mut Frame, app: &mut App, area: Rect) {
             });
         }
     }
+
+    record_copy_regions(app, copy_targets, &range, area);
 
     let visible_content = content[range.clone()].to_vec();
     frame.render_widget(Paragraph::new(visible_content), area);
@@ -833,6 +846,7 @@ fn short_session(session_id: &str) -> &str {
 struct RenderedRows {
     lines: Vec<Line<'static>>,
     blocks: Vec<(String, usize, usize)>,
+    copies: Vec<crate::markdown::CopyTarget>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -847,6 +861,7 @@ fn render_transcript_rows(
 ) -> RenderedRows {
     let mut content = Vec::new();
     let mut block_spans = Vec::new();
+    let mut copy_targets = Vec::new();
 
     for row in rows {
         let start = offset + content.len();
@@ -857,24 +872,37 @@ fn render_transcript_rows(
 
         match row.kind {
             RowKind::Markdown => {
-                content.extend(crate::markdown::render(&row.text, width, false));
+                let rendered = crate::markdown::render_with_copies(&row.text, width, false);
+                for mut target in rendered.copies {
+                    target.line += start;
+                    copy_targets.push(target);
+                }
+                content.extend(rendered.lines);
             }
             RowKind::Reasoning => {
                 let duration = format_duration(row.duration_ms);
                 let marker = if expanded { "[-]" } else { "[+]" };
                 content.push(Line::from(Span::styled(
-                    format!("{marker} Thinking in {duration}"),
+                    format!("{marker} Thinking for {duration}"),
                     Style::default()
                         .fg(Color::Rgb(34, 211, 238))
                         .bold()
                         .italic(),
                 )));
                 if expanded {
-                    for line in wrap_text(&row.text, width.saturating_sub(2)) {
-                        content.push(Line::from(Span::styled(
-                            format!("  {line}"),
-                            Style::default().fg(Color::Rgb(148, 163, 184)).italic(),
-                        )));
+                    let markdown_start = start + content.len();
+                    let rendered = crate::markdown::render_with_copies(
+                        &row.text,
+                        width.saturating_sub(REASONING_GUTTER_WIDTH),
+                        true,
+                    );
+                    for mut target in rendered.copies {
+                        target.line += markdown_start;
+                        target.column = target.column.saturating_add(REASONING_GUTTER_WIDTH);
+                        copy_targets.push(target);
+                    }
+                    for line in rendered.lines {
+                        content.push(prefix_reasoning_line(line));
                     }
                 }
             }
@@ -949,6 +977,7 @@ fn render_transcript_rows(
     RenderedRows {
         lines: content,
         blocks: block_spans,
+        copies: copy_targets,
     }
 }
 
@@ -995,6 +1024,7 @@ fn draw_transcript(frame: &mut Frame, app: &mut App, area: Rect) {
     content.push(Line::from(""));
 
     app.block_regions.clear();
+    app.copy_regions.clear();
     let prefix = content.len();
     let fingerprint = transcript_fingerprint(app, width, prefix);
     let rendered_rows = if app
@@ -1006,6 +1036,7 @@ fn draw_transcript(frame: &mut Frame, app: &mut App, area: Rect) {
         RenderedRows {
             lines: cache.lines.clone(),
             blocks: cache.blocks.clone(),
+            copies: cache.copies.clone(),
         }
     } else {
         let rendered = render_transcript_rows(
@@ -1021,32 +1052,61 @@ fn draw_transcript(frame: &mut Frame, app: &mut App, area: Rect) {
             fingerprint,
             lines: rendered.lines.clone(),
             blocks: rendered.blocks.clone(),
+            copies: rendered.copies.clone(),
         });
         rendered
     };
     let block_spans = rendered_rows.blocks;
+    let mut copy_targets = rendered_rows.copies;
     content.extend(rendered_rows.lines);
 
     if !app.stream_reasoning.is_empty() {
-        let reasoning_lines = wrap_text(&app.stream_reasoning, width.saturating_sub(2));
-        let visible = reasoning_lines.iter().rev().take(3).rev();
+        let rendered = crate::markdown::render_with_copies(
+            &app.stream_reasoning,
+            width.saturating_sub(REASONING_GUTTER_WIDTH),
+            true,
+        );
+        let visible_start = rendered.lines.len().saturating_sub(3);
         let mut header = vec![Span::styled(
             "✻ ",
             Style::default().fg(Color::Rgb(34, 211, 238)).bold(),
         )];
-        header.extend(shimmer_text("thinking…", app.tick, (34, 211, 238), true));
+        let reasoning_duration = format_duration(
+            app.reasoning_started_at
+                .map(|started_at| started_at.elapsed().as_millis()),
+        );
+        let thinking_label = format!("Thinking for {reasoning_duration}");
+        header.extend(shimmer_text(
+            &thinking_label,
+            app.tick,
+            (34, 211, 238),
+            true,
+        ));
         content.push(Line::from(header));
-        for line in visible {
-            content.push(Line::from(Span::styled(
-                format!("  {line}"),
-                Style::default().fg(Color::Rgb(148, 163, 184)).italic(),
-            )));
+        let reasoning_start = content.len();
+        for mut target in rendered.copies {
+            if target.line >= visible_start {
+                target.line = reasoning_start + target.line - visible_start;
+                target.column = target.column.saturating_add(REASONING_GUTTER_WIDTH);
+                copy_targets.push(target);
+            }
+        }
+        for line in rendered.lines.into_iter().skip(visible_start).take(3) {
+            content.push(prefix_reasoning_line(line));
         }
     }
     if !app.stream_text.is_empty() {
-        content.extend(crate::markdown::render(&app.stream_text, width, false));
+        let stream_start = content.len();
+        let rendered = crate::markdown::render_with_copies(&app.stream_text, width, false);
+        for mut target in rendered.copies {
+            target.line += stream_start;
+            copy_targets.push(target);
+        }
+        content.extend(rendered.lines);
     }
 
+    apply_copy_feedback(&mut content, &copy_targets, app.copy_feedback);
+    app.backlog = clamp_backlog(app.backlog, content.len(), height);
     let range = visible_window(content.len(), height, app.backlog);
     app.transcript_origin_x = area.x;
     app.transcript_origin_y = area.y;
@@ -1075,9 +1135,74 @@ fn draw_transcript(frame: &mut Frame, app: &mut App, area: Rect) {
         }
     }
 
+    record_copy_regions(app, copy_targets, &range, area);
+
     let visible_content = content[range.clone()].to_vec();
     frame.render_widget(Paragraph::new(visible_content), area);
     paint_transcript_selection(frame, app, area, &range);
+}
+
+fn apply_copy_feedback(
+    content: &mut [Line<'static>],
+    targets: &[crate::markdown::CopyTarget],
+    feedback: Option<crate::model::CopyFeedback>,
+) {
+    let Some(feedback) = feedback else {
+        return;
+    };
+    if feedback.expires_at <= Instant::now() {
+        return;
+    }
+    for target in targets {
+        if target.source_id != feedback.source_id {
+            continue;
+        }
+        if let Some(line) = content.get_mut(target.line) {
+            crate::markdown::show_copied_feedback(line);
+        }
+    }
+}
+
+fn prefix_reasoning_line(mut line: Line<'static>) -> Line<'static> {
+    line.spans.insert(
+        0,
+        Span::styled(
+            REASONING_GUTTER,
+            Style::default().fg(REASONING_GUTTER_COLOR),
+        ),
+    );
+    line
+}
+
+fn record_copy_regions(
+    app: &mut App,
+    targets: impl IntoIterator<Item = crate::markdown::CopyTarget>,
+    range: &std::ops::Range<usize>,
+    area: Rect,
+) {
+    let feedback = app
+        .copy_feedback
+        .filter(|feedback| feedback.expires_at > Instant::now());
+    for target in targets {
+        if target.line < range.start || target.line >= range.end {
+            continue;
+        }
+        let copied = feedback.is_some_and(|feedback| feedback.source_id == target.source_id);
+        let extra = if copied {
+            crate::markdown::copy_feedback_extra_width()
+        } else {
+            0
+        };
+        app.copy_regions.push(crate::model::CopyRegion {
+            source_id: target.source_id,
+            x: area
+                .x
+                .saturating_add(target.column.saturating_sub(extra) as u16),
+            y: area.y.saturating_add((target.line - range.start) as u16),
+            width: (target.width + extra) as u16,
+            text: target.source,
+        });
+    }
 }
 
 #[allow(clippy::needless_range_loop)]
@@ -1302,11 +1427,34 @@ fn render_tool_row(
 }
 
 fn format_duration(duration_ms: Option<u128>) -> String {
-    match duration_ms {
-        Some(ms) if ms >= 1_000 => format!("{:.1}s", ms as f64 / 1_000.0),
-        Some(ms) => format!("{ms}ms"),
-        None => "…".to_string(),
+    let Some(ms) = duration_ms else {
+        return "…".to_string();
+    };
+
+    // Round to tenths first so a value like 59.96s changes directly to 01m00s
+    // instead of briefly rendering "60.0s" in the seconds-only format.
+    let tenths = (ms + 50) / 100;
+    if tenths < 600 {
+        return format!("{}.{}s", tenths / 10, tenths % 10);
     }
+
+    let total_seconds = (ms + 500) / 1_000;
+    let seconds = (total_seconds % 60) as u64;
+    let total_minutes = total_seconds / 60;
+    let minutes = (total_minutes % 60) as u64;
+    let total_hours = total_minutes / 60;
+
+    if total_hours == 0 {
+        return format!("{total_minutes:02}m{seconds:02}s");
+    }
+
+    let hours = (total_hours % 24) as u64;
+    let days = total_hours / 24;
+    if days == 0 {
+        return format!("{total_hours:02}h{minutes:02}m{seconds:02}s");
+    }
+
+    format!("{days:02}d{hours:02}h{minutes:02}m{seconds:02}s")
 }
 
 fn draw_approval(frame: &mut Frame, app: &App, area: Rect) {
@@ -1713,9 +1861,12 @@ fn wrap_text(text: &str, width: usize) -> Vec<String> {
 ///
 /// `backlog` counts lines held back from the latest line. It only has meaning when the content is
 /// taller than the viewport; short content must always show its first line (the pixel header).
+fn clamp_backlog(backlog: usize, line_count: usize, height: usize) -> usize {
+    backlog.min(line_count.saturating_sub(height))
+}
+
 fn visible_window(line_count: usize, height: usize, backlog: usize) -> std::ops::Range<usize> {
-    let max_backlog = line_count.saturating_sub(height);
-    let backlog = backlog.min(max_backlog);
+    let backlog = clamp_backlog(backlog, line_count, height);
     let end = line_count.saturating_sub(backlog);
     let start = end.saturating_sub(height);
     start..end
@@ -1731,6 +1882,198 @@ mod tests {
         assert_eq!(visible_window(8, 40, 0), 0..8);
         assert_eq!(visible_window(8, 40, 3), 0..8);
         assert_eq!(visible_window(8, 40, 5_000), 0..8);
+    }
+
+    #[test]
+    fn formats_reasoning_duration_as_adaptive_units() {
+        assert_eq!(super::format_duration(Some(0)), "0.0s");
+        assert_eq!(super::format_duration(Some(99)), "0.1s");
+        assert_eq!(super::format_duration(Some(1_234)), "1.2s");
+        assert_eq!(super::format_duration(Some(59_949)), "59.9s");
+        assert_eq!(super::format_duration(Some(59_950)), "01m00s");
+        assert_eq!(super::format_duration(Some(65_000)), "01m05s");
+        assert_eq!(super::format_duration(Some(600_000)), "10m00s");
+        assert_eq!(super::format_duration(Some(3_600_000)), "01h00m00s");
+        assert_eq!(super::format_duration(Some(3_661_000)), "01h01m01s");
+        assert_eq!(super::format_duration(Some(86_400_000)), "01d00h00m00s");
+        assert_eq!(super::format_duration(Some(90_061_000)), "01d01h01m01s");
+        assert_eq!(super::format_duration(None), "…");
+    }
+
+    #[test]
+    fn reasoning_row_uses_thinking_for_label() {
+        use std::collections::HashSet;
+
+        let rows = vec![Row {
+            text: "pondering".to_string(),
+            tone: crate::model::Tone::Dim,
+            kind: RowKind::Reasoning,
+            block_id: Some("reasoning-0".to_string()),
+            duration_ms: Some(1_234),
+        }];
+        let rendered = super::render_transcript_rows(
+            &rows,
+            120,
+            0,
+            &HashSet::new(),
+            &HashSet::new(),
+            &HashSet::new(),
+            0,
+        );
+        let text = rendered
+            .lines
+            .iter()
+            .flat_map(|line| line.spans.iter().map(|span| span.content.as_ref()))
+            .collect::<String>();
+
+        assert!(text.contains("[+] Thinking for 1.2s"));
+    }
+
+    #[test]
+    fn expanded_reasoning_content_is_rendered_as_markdown() {
+        use std::collections::HashSet;
+
+        let rows = vec![Row {
+            text: "**bold reasoning** and `code`".to_string(),
+            tone: crate::model::Tone::Dim,
+            kind: RowKind::Reasoning,
+            block_id: Some("reasoning-0".to_string()),
+            duration_ms: Some(1_234),
+        }];
+        let mut expanded = HashSet::new();
+        expanded.insert("reasoning-0".to_string());
+        let rendered = super::render_transcript_rows(
+            &rows,
+            120,
+            0,
+            &expanded,
+            &HashSet::new(),
+            &HashSet::new(),
+            0,
+        );
+        let text = rendered
+            .lines
+            .iter()
+            .flat_map(|line| line.spans.iter().map(|span| span.content.as_ref()))
+            .collect::<String>();
+
+        assert!(text.contains("bold reasoning"));
+        assert!(!text.contains("**bold reasoning**"));
+        assert!(text.contains("code"));
+        assert!(!text.contains("`code`"));
+
+        let reasoning_line = rendered
+            .lines
+            .iter()
+            .find(|line| {
+                line.spans
+                    .iter()
+                    .any(|span| span.content.contains("bold reasoning"))
+            })
+            .expect("reasoning markdown line");
+        assert_eq!(reasoning_line.spans[0].content.as_ref(), "  │ ");
+    }
+
+    #[test]
+    fn reasoning_timer_does_not_survive_turn_completion() {
+        use std::os::unix::net::UnixStream;
+
+        use serde_json::json;
+
+        use crate::model::App;
+
+        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let mut app = App::new("/tmp".to_string(), writer, json!({}));
+
+        app.handle_server_message(json!({
+            "method": "session.reasoning",
+            "params": { "text": "pondering" }
+        }));
+        assert!(app.reasoning_started_at.is_some());
+
+        app.handle_server_message(json!({
+            "method": "session.event",
+            "params": {
+                "event": {
+                    "type": "turn/completed",
+                    "outcome": { "status": "interrupted" }
+                }
+            }
+        }));
+        assert!(app.reasoning_started_at.is_none());
+    }
+
+    #[test]
+    fn streaming_reasoning_shows_live_elapsed_label() {
+        use std::os::unix::net::UnixStream;
+        use std::time::{Duration, Instant};
+
+        use ratatui::{backend::TestBackend, Terminal};
+        use serde_json::json;
+
+        use crate::model::App;
+
+        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let mut app = App::new("/tmp".to_string(), writer, json!({}));
+        app.stream_reasoning = "pondering".to_string();
+        app.reasoning_started_at = Some(
+            Instant::now()
+                .checked_sub(Duration::from_secs(2))
+                .expect("time shift"),
+        );
+
+        let mut terminal = Terminal::new(TestBackend::new(120, 40)).expect("terminal");
+        terminal
+            .draw(|frame| super::draw(frame, &mut app))
+            .expect("draw streaming reasoning");
+
+        let text = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(text.contains("Thinking for 2.0s"));
+    }
+
+    #[test]
+    fn drawing_releases_stale_backlog_after_content_shrinks() {
+        use std::os::unix::net::UnixStream;
+
+        use ratatui::{backend::TestBackend, Terminal};
+        use serde_json::json;
+
+        use crate::model::{App, Tone};
+
+        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let mut app = App::new("/tmp".to_string(), writer, json!({}));
+        for index in 0..80 {
+            app.rows.push(Row {
+                text: format!("row {index}"),
+                tone: Tone::Normal,
+                kind: RowKind::Plain,
+                block_id: None,
+                duration_ms: None,
+            });
+        }
+        app.backlog = 5_000;
+
+        let mut terminal = Terminal::new(TestBackend::new(80, 20)).expect("terminal");
+        terminal
+            .draw(|frame| super::draw_transcript(frame, &mut app, frame.area()))
+            .expect("draw transcript");
+
+        let max_backlog = app.transcript_lines.len().saturating_sub(20);
+        assert_eq!(app.backlog, max_backlog);
+        let first_start = app.transcript_window_start;
+        assert_eq!(first_start, 0);
+
+        app.backlog = app.backlog.saturating_sub(3);
+        terminal
+            .draw(|frame| super::draw_transcript(frame, &mut app, frame.area()))
+            .expect("draw after scroll");
+        assert_eq!(app.transcript_window_start, first_start + 3);
     }
 
     #[test]
@@ -2082,5 +2425,58 @@ mod tests {
             .expect("snapshot tool row");
         assert!(tool.text.contains("very/long/file.rs"));
         assert!(tool.text.contains("LAZY_DETAIL_MARKER"));
+    }
+
+    #[test]
+    fn markdown_copy_button_registers_a_clickable_screen_region() {
+        use std::os::unix::net::UnixStream;
+
+        use ratatui::{backend::TestBackend, Terminal};
+        use serde_json::json;
+
+        use crate::model::{App, Tone};
+
+        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let mut app = App::new("/tmp".to_string(), writer, json!({}));
+        let source = "| A | B |\n| --- | --- |\n| 1 | 2 |";
+        app.rows.push(Row {
+            text: source.to_string(),
+            tone: Tone::Normal,
+            kind: RowKind::Markdown,
+            block_id: None,
+            duration_ms: None,
+        });
+
+        let mut terminal = Terminal::new(TestBackend::new(120, 60)).expect("terminal");
+        terminal
+            .draw(|frame| super::draw(frame, &mut app))
+            .expect("draw markdown table");
+
+        let region = app
+            .copy_regions
+            .iter()
+            .find(|region| region.text == source)
+            .expect("visible copy region");
+        assert!(region.width >= 6);
+        let (x, y) = (region.x, region.y);
+        assert_eq!(app.copy_text_at(x + 1, y).as_deref(), Some(source));
+        assert!(app.copy_text_at(x.saturating_sub(1), y).is_none());
+
+        let expiry = app
+            .copy_feedback
+            .expect("copy feedback after click")
+            .expires_at;
+        assert!(!app.expire_copy_feedback(expiry - std::time::Duration::from_millis(1)));
+
+        terminal
+            .draw(|frame| super::draw(frame, &mut app))
+            .expect("draw copied state");
+        assert!(app
+            .transcript_lines
+            .iter()
+            .any(|line| line.contains("[copied ✅]")));
+
+        assert!(app.expire_copy_feedback(expiry));
+        assert!(app.copy_feedback.is_none());
     }
 }

@@ -163,6 +163,9 @@ fn run(
             received_server_message = true;
         }
         dirty |= received_server_message;
+        if app.expire_copy_feedback(Instant::now()) {
+            dirty = true;
+        }
 
         if dirty {
             terminal.draw(|frame| ui::draw(frame, app))?;
@@ -261,7 +264,11 @@ fn run(
                         MouseEventKind::Up(MouseButton::Left) => {
                             if let Some((_x, row, in_composer, dragged)) = mouse_press.take() {
                                 if !in_composer && !dragged {
-                                    app.toggle_block_at_row(row);
+                                    if let Some(text) = app.copy_text_at(mouse.column, mouse.row) {
+                                        copy_to_clipboard(&text);
+                                    } else {
+                                        app.toggle_block_at_row(row);
+                                    }
                                 } else if !in_composer && dragged {
                                     if let Some(text) = app.selected_transcript_text() {
                                         copy_to_clipboard(&text);
@@ -296,7 +303,8 @@ fn run(
             let animation_active = app.running
                 || !app.stream_text.is_empty()
                 || !app.stream_reasoning.is_empty()
-                || !app.running_tools.is_empty();
+                || !app.running_tools.is_empty()
+                || app.copy_feedback.is_some();
             // Avoid periodic full redraws while idle; continuous redraws can
             // interfere with terminal IME composition and waste input latency.
             if animation_active {

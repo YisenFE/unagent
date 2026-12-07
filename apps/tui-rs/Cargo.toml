@@ -9,6 +9,8 @@ description = "Parallel Ratatui client for unAgent; intended to reach parity wit
 ratatui = "0.29"
 serde_json = "1"
 syntect = { version = "5", features = ["default-themes"] }
+# Extended bat-curated syntax set; this is also used by recent Codex builds.
+two-face = "0.5.1"
 unicode-segmentation = "1.12"
 unicode-width = "0.2"
 
