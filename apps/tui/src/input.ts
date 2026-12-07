@@ -27,6 +27,10 @@ export interface InputHandlers {
   eof(): void;
   approvalPending(): boolean;
   approval(action: ApprovalAction): void;
+  /** True while an ask_human list/composer is open. Optional so narrow key-test doubles keep working. */
+  userInputPending?(): boolean;
+  userInputKey?(str: string | undefined, key: Key | undefined): void;
+  userInputLine?(text: string): void;
   /** True while a command's interactive list (menu panel) is open; it takes every key. */
   panelOpen(): boolean;
   panel(input: PanelKey | { text: string }): void;
@@ -133,8 +137,13 @@ export class RawInput implements InputDriver {
     const name = key.name ?? '';
     if (name === 'paste-start' || name === 'paste-end') this.togglePaste(name === 'paste-start');
     else if (this.pasting) this.handlePasted(str, key);
-    else if (key.ctrl === true && (name === 'c' || name === 'd')) this.handleControl(name);
+    else this.dispatchKey(str, key, name);
+  }
+
+  private dispatchKey(str: string | undefined, key: Key, name: string): void {
+    if (key.ctrl === true && (name === 'c' || name === 'd')) this.handleControl(name);
     else if (this.handlers.approvalPending()) this.handlers.approval(approvalAction(str, key));
+    else if (this.handlers.userInputPending?.() === true) this.handlers.userInputKey?.(str, key);
     else if (this.handlers.panelOpen()) this.handlePanelKey(str, key);
     else this.handleTyping(str, key);
   }
@@ -254,6 +263,7 @@ export class LineInput implements InputDriver {
     this.rl.on('line', (line) => {
       const text = line.trim();
       if (handlers.approvalPending()) handlers.approval(approvalAnswer(text));
+      else if (handlers.userInputPending?.() === true) handlers.userInputLine?.(text);
       else if (text !== '') handlers.submit(text);
     });
     this.rl.on('close', () => handlers.eof());

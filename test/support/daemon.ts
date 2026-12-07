@@ -10,6 +10,7 @@ import type { PluginEntry, SessionEvent, ToolDefinition } from '@unagent/contrac
 import { startServer, type DaemonServer } from '@unagent/daemon';
 import { createKernel, type Kernel } from '@unagent/kernel';
 import { approvalClient } from '@unagent/plugin-approval-client';
+import { userInput } from '@unagent/plugin-user-input';
 import { LineDecoder, PROTOCOL_VERSION, RpcPeer, typedClient, type TypedClient } from '@unagent/protocol';
 import { MemorySessionStore, acceptAllValidator, servicePlugin, toolsPlugin, type FakeModel } from '@unagent/testkit';
 
@@ -45,6 +46,7 @@ export const startTestDaemon = async (options: { model: FakeModel; tools?: ToolD
       servicePlugin('store', store),
       servicePlugin('validator', acceptAllValidator),
       { plugin: approvalClient, config: { mode: 'read-only' } },
+      { plugin: userInput },
       toolsPlugin(options.tools ?? []),
       ...(options.extra ?? []),
     ],

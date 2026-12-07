@@ -2,16 +2,22 @@ import type { Readable, Writable } from 'node:stream';
 import type { CommandInfo, SessionEvent, SessionSnapshot } from '@unagent/contracts';
 import { farewellLine } from './header.ts';
 import { runStartup } from './startup.ts';
-import { CommandMenu, executeSlashCommand, findCommand, parseSlashCommand, performAction, type CommandRunner } from './commands.ts';
+import { CommandMenu, performAction, type CommandRunner } from './commands.ts';
 import { createCommandRunner } from './command-runner.ts';
+import { submitText } from './submit-text.ts';
 import { MenuPanel, PanelController } from './menu-panel.ts';
 import { LineInput, RawInput, type InputDriver, type InputHandlers, type MenuAction } from './input.ts';
+import { applyMenuAction } from './menu-action.ts';
 import type { Layout } from './layout.ts';
 import { ApprovalQueue, type PendingApproval } from './approvals.ts';
+import { UserInputController } from './user-input-controller.ts';
+import type { PendingUserInput } from './user-inputs.ts';
+import { userInputPrompt } from './user-input-render.ts';
 import { approvalPrompt, renderEvent, renderSnapshot } from './render.ts';
 import { Screen } from './screen.ts';
 import { SessionClient } from './session-client.ts';
 import { Indicators } from './indicators.ts';
+import { InterruptController } from './interrupt.ts';
 import { ReasoningActivity } from './reasoning-activity.ts';
 import { createStyle, type Style } from './style.ts';
 import { sanitize } from './text.ts';
@@ -26,11 +32,9 @@ import { compactProgressHandler } from './compact-progress.ts';
 import { TextStreamBridge } from './markdown-bridge.ts';
 import type { TuiOptions } from './options.ts';
 
-const DOUBLE_PRESS_MS = 1500;
 const APPROVAL_PROMPT_DELAY_MS = 150;
 
 const isTty = (stream: Readable | Writable): boolean => (stream as { isTTY?: boolean }).isTTY === true;
-const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /**
  * Terminal client. Interactive mode owns the keyboard (raw mode) and redraws a
@@ -48,6 +52,7 @@ export class TuiApp {
   /** The approval shown now: the oldest one still open, of this session or of a subagent below it. */
   private approval: PendingApproval | null = null;
   private readonly approvals: ApprovalQueue;
+  private readonly userInputController: UserInputController;
   private readonly status = new StatusTracker();
   private readonly subagents: SubagentFeed;
   private readonly team = new TeamTracker();
@@ -64,7 +69,13 @@ export class TuiApp {
   private readonly textStream: TextStreamBridge;
   private readonly indicators: Indicators;
   private readonly reasoningActivity: ReasoningActivity;
-  private lastCtrlC = 0;
+  readonly interrupts = new InterruptController({
+    running: () => this.running,
+    interruptTurn: () => this.client.interrupt(),
+    notice: (message) => this.showNotice(message),
+    close: () => this.close(),
+    now: () => Date.now(),
+  });
   private isClosed = false;
   private closedResolve: (() => void) | undefined;
 
@@ -84,7 +95,14 @@ export class TuiApp {
     });
     this.views = new ViewManager(this.screen, this.style, (id) => this.client.agentHistory(id));
     this.textStream = new TextStreamBridge(this.screen, this.views, this.style);
-    this.subagents = new SubagentFeed(this.approvals, this.views, this.style);
+    this.userInputController = new UserInputController({
+      respond: (requestId, decision, sessionId) => this.client.respondUserInput(requestId, decision, sessionId ?? undefined),
+      refresh: () => this.screen.refresh(),
+      notice: (message) => this.showNotice(message),
+      fail: (message) => this.screen.print(this.style.red(`✗ ${sanitize(message)}`)),
+      onCurrent: (request) => this.showUserInput(request),
+    });
+    this.subagents = new SubagentFeed(this.approvals, this.userInputController.queue, this.views, this.style);
     this.answerer = new ApprovalAnswerer({
       current: () => this.approval,
       respond: (requestId, decision, scope, sessionId) => this.client.respond(requestId, decision, scope, sessionId),
@@ -128,11 +146,14 @@ export class TuiApp {
     });
     const handlers: InputHandlers = {
       submit: (text) => void this.submit(text),
-      interrupt: (source) => void this.onInterruptKey(source),
+      interrupt: (source) => void this.interrupts.handle(source),
       eof: () => this.close(),
       approvalPending: () => this.approval !== null,
       approval: (action) => this.answerer.act(action),
-      menuOpen: () => this.menu.open(this.input.editor?.text ?? '', this.approval !== null),
+      userInputPending: () => this.userInputController.pending(),
+      userInputKey: (str, key) => this.userInputController.key(str, key),
+      userInputLine: (text) => this.userInputController.line(text),
+      menuOpen: () => this.menu.open(this.input.editor?.text ?? '', this.approval !== null || this.userInputController.pending()),
       menu: (action) => this.onMenuAction(action),
       panelOpen: () => this.panel.open,
       panel: (input) => this.panels.input(input),
@@ -174,28 +195,12 @@ export class TuiApp {
     });
   }
 
-  /** Ctrl-C or Esc interrupts a running turn; when idle, Ctrl-C twice exits. */
-  async onInterruptKey(source: 'ctrl-c' | 'escape' = 'ctrl-c'): Promise<void> {
-    if (this.running) {
-      const { interrupted } = await this.client.interrupt().catch(() => ({ interrupted: false }));
-      this.showNotice(interrupted ? 'Interrupting…' : 'Nothing to interrupt');
-      return;
-    }
-    if (source === 'escape') return;
-    const now = Date.now();
-    if (now - this.lastCtrlC < DOUBLE_PRESS_MS) {
-      this.close();
-      return;
-    }
-    this.lastCtrlC = now;
-    this.showNotice('Press Ctrl-C again to exit');
-  }
-
   close(): void {
     if (this.isClosed) return;
     this.isClosed = true;
     this.indicators.stop();
     this.approvals.clear();
+    this.userInputController.clear();
     this.client.stop();
     this.input.close();
     this.screen.close();
@@ -207,12 +212,13 @@ export class TuiApp {
   private view(): Layout {
     const editor = this.input.editor;
     const approval = this.approval === null ? null : { ...this.approval, selected: this.answerer.selected, waiting: this.approvals.waiting };
+    const userInput = this.userInputController.viewState();
     return buildView(
       {
-        running: this.running, frame: this.indicators.frame, approval, text: editor?.text ?? '', cursor: editor?.cursor ?? 0,
+        running: this.running, frame: this.indicators.frame, approval, userInput, text: editor?.text ?? '', cursor: editor?.cursor ?? 0,
         status: this.status.state, sessionId: this.client.sessionId, cwd: this.cwd, notice: this.indicators.notice,
         activity: this.indicators.activity,
-        menu: this.menu.view(editor?.text ?? '', this.approval !== null), confirmedCommand: this.menu.confirmed, panelRows: this.panel.rows(this.style, this.screen.width), subagents: this.subagents.entries(), panel: this.nav.panel(), team: this.team.state,
+        menu: this.menu.view(editor?.text ?? '', this.approval !== null || this.userInputController.pending()), confirmedCommand: this.menu.confirmed, panelRows: this.panel.rows(this.style, this.screen.width), subagents: this.subagents.entries(), panel: this.nav.panel(), team: this.team.state,
       },
       this.style,
       this.screen.width,
@@ -220,52 +226,25 @@ export class TuiApp {
   }
 
   private menuItems(): CommandInfo[] | null {
-    return this.menu.items(this.input.editor?.text ?? '', this.approval !== null);
+    return this.menu.items(this.input.editor?.text ?? '', this.approval !== null || this.userInputController.pending());
   }
 
   private onMenuAction(action: MenuAction): void {
     const editor = this.input.editor;
     const items = this.menuItems();
     if (editor === null || items === null) return;
-    const outcome = this.menu.act(action, editor.text, items);
-    if (outcome.type === 'complete') {
-      editor.clear();
-      editor.insert(outcome.text);
-      // Enter/Tab selected this row: from here the input shows the chip, not the raw "/name".
-      this.menu.confirmed = outcome.name;
-    } else if (outcome.type === 'run') {
-      // Settings/actions (/model, /approval, /exit, …): selection runs the command, it does not fill the input.
-      this.menu.confirmed = undefined;
-      editor.clear();
-      void this.submit(`/${outcome.name}`);
-    }
-    this.screen.refresh();
+    applyMenuAction(action, {
+      menu: this.menu, editor, items, submit: (text) => void this.submit(text), refresh: () => this.screen.refresh(),
+    });
   }
 
-  private async submit(text: string): Promise<void> {
-    const command = parseSlashCommand(text);
-    // A leading "/word" is only a command when a command by that name exists.
-    // Anything else (e.g. "/tmp is broken") is ordinary prompt text and goes to the model.
-    if (command !== null && await this.isKnownCommand(command.name)) {
-      await executeSlashCommand(this.commandRunner, command, text);
-      return;
-    }
-    try {
-      await this.client.submit(text);
-    } catch (error) {
-      this.screen.print(this.style.red(`✗ ${sanitize(errorText(error))}`));
-    }
-  }
-
-  /**
-   * "/" alone and a still-unknown list (daemon unreachable) go to the command
-   * path, which knows best. The list arrives just after attach, so a command
-   * typed in that window triggers a refresh before it is judged unknown.
-   */
-  private async isKnownCommand(name: string): Promise<boolean> {
-    if (name === '') return true;
-    if (this.menu.commands.length === 0) await this.client.refreshCommands().catch(() => undefined);
-    return this.menu.commands.length === 0 || findCommand(this.menu.commands, name) !== undefined;
+  private submit(text: string): Promise<void> {
+    return submitText(text, {
+      client: this.client,
+      menu: this.menu,
+      runner: this.commandRunner,
+      printError: (message) => this.screen.print(this.style.red(sanitize(message))),
+    });
   }
 
   /** Assembled in the constructor via createCommandRunner. */
@@ -282,6 +261,7 @@ export class TuiApp {
     }
 
     if (event.type === 'turn/completed') this.setRunning(false);
+    if (this.userInputController.handleMainEvent(event)) return;
     if (event.type === 'approval/requested') {
       this.approvals.requested({ requestId: event.requestId, name: event.name, args: event.args, sessionId: null, subagent: null });
       return;
@@ -310,6 +290,9 @@ export class TuiApp {
     this.setRunning(snapshot.state === 'running');
     for (const line of renderSnapshot(snapshot, this.style)) this.views.print(line);
     for (const pending of snapshot.pendingApprovals) this.approvals.requested({ ...pending, sessionId: null, subagent: null }, true);
+    for (const pending of snapshot.pendingUserInputs ?? []) {
+      this.userInputController.queue.requested({ ...pending, sessionId: null, subagent: null });
+    }
   }
 
   private showApproval(approval: PendingApproval): void {
@@ -317,6 +300,11 @@ export class TuiApp {
     this.answerer.selected = 0;
     if (this.screen.interactive) this.screen.refresh();
     else this.screen.print(approvalPrompt(approval.name, approval.args, this.style, approval.subagent));
+  }
+
+  private showUserInput(request: PendingUserInput): void {
+    if (this.screen.interactive) this.screen.refresh();
+    else this.screen.print(userInputPrompt(request, this.style));
   }
 
   private finishStream(): void {

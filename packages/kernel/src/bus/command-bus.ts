@@ -1,4 +1,4 @@
-import { HarnessError, type ApprovalScope, type CommandInfo, type CommandResult, type InputId, type RequestId, type SessionHandle, type SessionId } from '@unagent/contracts';
+import { HarnessError, type ApprovalScope, type CommandInfo, type CommandResult, type InputId, type RequestId, type SessionHandle, type SessionId, type UserInputDecision } from '@unagent/contracts';
 import { appendPluginEvent } from '../host/plugin-events.ts';
 import type { PluginEventRegistry } from '../host/profile-check.ts';
 import type { Scope } from '../host/scope.ts';
@@ -161,6 +161,16 @@ export class CommandBus {
     const inbox = this.profile.tryGet('approvalInbox');
     if (inbox === undefined || !inbox.respond(sessionId, requestId, { decision, scope, by: principal.id })) {
       throw new HarnessError('approval_not_pending', `approval ${requestId} is not pending`);
+    }
+  }
+
+  /** Answers an ask_human/user-input request. First responder wins. */
+  answerUserInput(principal: Principal, sessionId: SessionId, requestId: RequestId, decision: UserInputDecision): void {
+    this.require(principal, 'session.approve');
+    this.sessions.require(sessionId);
+    const inbox = this.profile.tryGet('userInputInbox');
+    if (inbox === undefined || !inbox.respond(sessionId, requestId, { ...decision, by: principal.id })) {
+      throw new HarnessError('user_input_not_pending', `user input request ${requestId} is not pending`);
     }
   }
 

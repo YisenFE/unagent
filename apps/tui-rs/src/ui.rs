@@ -7,7 +7,9 @@ use ratatui::prelude::*;
 use ratatui::widgets::{Block, Paragraph};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::model::{App, Row, RowKind, Tone, TranscriptRenderCache, AGENT_PANEL_WINDOW};
+use crate::model::{
+    App, Row, RowKind, Tone, TranscriptRenderCache, AGENT_PANEL_WINDOW, APPROVAL_CHOICES,
+};
 
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const COMPOSER_BG: Color = Color::Rgb(30, 41, 59);
@@ -18,7 +20,11 @@ const RESULT_TEXT_STYLE: Style = Style::new().fg(RESULT_TEXT_COLOR);
 const COMPOSER_PAD_X: u16 = 1;
 
 pub fn draw(frame: &mut Frame, app: &mut App) {
-    let approval_height = u16::from(app.pending.is_some()) * 5;
+    let approval_height = if app.current_approval().is_some() {
+        9
+    } else {
+        0
+    };
     let composer_width = frame.area().width.saturating_sub(COMPOSER_PAD_X * 2);
     let composer_content_height = u16::try_from(
         wrap_input(&app.input, app.cursor, usize::from(composer_width.max(1)))
@@ -72,9 +78,6 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     } else {
         draw_transcript(frame, app, chunks[0]);
     }
-    if app.pending.is_some() {
-        draw_approval(frame, app, chunks[1]);
-    }
     // chunks[2] is the row above the composer; [4], [6], [8] are status gaps.
     draw_presentation_badge(frame, app, chunks[2]);
     draw_composer(frame, app, chunks[3]);
@@ -84,9 +87,11 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     draw_agent_panel(frame, app, chunks[11]);
     draw_slash_palette(frame, app, chunks[3]);
     draw_command_menu(frame, app, chunks[5]);
-    if app.pending.is_some() {
+    if app.current_approval().is_some() {
         // Approval input is highest-priority; paint it above agent/menu overlays.
         draw_approval(frame, app, chunks[1]);
+    } else if app.user_input.is_some() {
+        draw_user_input(frame, app, chunks[2]);
     }
 }
 
@@ -766,8 +771,10 @@ fn draw_context_status(frame: &mut Frame, app: &App, area: Rect) {
         .clone()
         .unwrap_or_else(|| "unknown".to_string());
     let ghostty = std::env::var("TERM_PROGRAM").as_deref() == Ok("ghostty");
-    let hint = if app.pending.is_some() {
-        "y once · a session · n/Esc deny".to_string()
+    let hint = if app.current_approval().is_some() {
+        "↑/↓ choose · Enter confirm · y/a/n shortcuts".to_string()
+    } else if app.user_input.is_some() {
+        "↑/↓ choose · type supplement · Enter confirm · Esc back/cancel".to_string()
     } else if !app.mouse_capture {
         "原生选择/复制 · F2 鼠标模式".to_string()
     } else if ghostty {
@@ -1303,26 +1310,157 @@ fn format_duration(duration_ms: Option<u128>) -> String {
 }
 
 fn draw_approval(frame: &mut Frame, app: &App, area: Rect) {
-    let Some(approval) = &app.pending else { return };
-    let text = vec![
-        Line::from(Span::styled(
-            "Approval required",
-            Style::default().bold().fg(Color::Yellow),
-        )),
-        Line::from(approval.title.clone()),
-        Line::from(Span::styled(
-            "y once · a session · n/Esc deny",
-            Style::default().dim(),
-        )),
-    ];
+    let Some(approval) = app.current_approval() else {
+        return;
+    };
+    let inner_width = usize::from(area.width.saturating_sub(2));
+    let mut lines = Vec::new();
+    lines.push(Line::from(Span::styled(
+        "需要授权 / Approval required",
+        Style::default().bold().fg(Color::Yellow),
+    )));
+    for title in wrap_text(&approval.title, inner_width).into_iter().take(2) {
+        lines.push(Line::from(Span::raw(title)));
+    }
+    lines.push(Line::from(""));
+
+    for (index, (_, _, label)) in APPROVAL_CHOICES.iter().enumerate() {
+        let active = index == app.approval_selected;
+        let marker = if active { "❯" } else { " " };
+        let style = if active {
+            Style::default().bg(Color::Blue).fg(Color::White).bold()
+        } else {
+            Style::default()
+        };
+        lines.push(Line::from(Span::styled(
+            format!("{marker} {}. {label}", index + 1),
+            style,
+        )));
+    }
+    lines.push(Line::from(Span::styled(
+        "↑/↓ choose · Enter confirm · y/a/n · Esc deny",
+        Style::default().dark_gray(),
+    )));
+
+    let waiting = app.approvals.len().saturating_sub(1);
+    let title = if waiting > 0 {
+        format!(" Permission · {waiting} more waiting ")
+    } else {
+        " Permission ".to_string()
+    };
     frame.render_widget(
-        Paragraph::new(text)
+        Paragraph::new(lines)
             .wrap(ratatui::widgets::Wrap { trim: false })
             .block(
                 Block::bordered()
-                    .title(" Permission ")
+                    .title(title)
                     .border_style(Style::default().fg(Color::Yellow)),
             ),
+        area,
+    );
+}
+
+fn draw_user_input(frame: &mut Frame, app: &App, anchor: Rect) {
+    let Some(state) = &app.user_input else { return };
+    let screen = frame.area();
+    let popup_width = screen.width;
+    let inner_width = usize::from(popup_width.saturating_sub(2));
+
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    for line in wrap_text(&state.question, inner_width) {
+        lines.push(Line::from(Span::styled(line, Style::default().bold())));
+    }
+    lines.push(Line::from(""));
+
+    for (index, option) in state.options.iter().enumerate() {
+        let active = !state.composing && index == state.selected;
+        let marker = if active { "❯" } else { " " };
+        let style = if active {
+            Style::default().bg(Color::Blue).fg(Color::White).bold()
+        } else {
+            Style::default()
+        };
+        lines.push(Line::from(Span::styled(
+            format!("{marker} {}. {}", index + 1, option.label),
+            style,
+        )));
+        if let Some(description) = &option.description {
+            for detail in wrap_text(description, inner_width.saturating_sub(5)) {
+                lines.push(Line::from(Span::styled(
+                    format!("     {detail}"),
+                    Style::default().dark_gray(),
+                )));
+            }
+        }
+    }
+
+    if state.allow_supplement {
+        let index = state.options.len();
+        let active = state.selected == index;
+        let marker = if active { "❯" } else { " " };
+        let style = if active {
+            Style::default().bg(Color::Blue).fg(Color::White).bold()
+        } else {
+            Style::default()
+        };
+        lines.push(Line::from(Span::styled(
+            format!("{marker} {}. 补充说明 / Type a custom answer", index + 1),
+            style,
+        )));
+    }
+
+    let composer = if state.composing {
+        let chars = state.draft.chars().collect::<Vec<_>>();
+        let cursor = state.draft_cursor.min(chars.len());
+        let before = chars[..cursor].iter().collect::<String>();
+        let at_cursor = chars.get(cursor).copied().unwrap_or(' ');
+        let after = chars[cursor.min(chars.len())..].iter().collect::<String>();
+        Line::from(vec![
+            Span::styled("  ❯ ", Style::default().cyan()),
+            Span::raw(before),
+            Span::styled(
+                at_cursor.to_string(),
+                Style::default().bg(Color::White).fg(Color::Black),
+            ),
+            Span::raw(after),
+        ])
+    } else {
+        Line::from(Span::styled(
+            "  ❯ Just start typing to add details…",
+            Style::default().dark_gray(),
+        ))
+    };
+    lines.push(composer);
+    lines.push(Line::from(Span::styled(
+        if state.composing {
+            "  Enter submit · Shift+Enter newline · Esc back"
+        } else {
+            "  ↑/↓ choose · 1-9 select · Enter confirm · type to supplement · Esc cancel"
+        },
+        Style::default().dark_gray(),
+    )));
+
+    let desired_height = u16::try_from(lines.len() + 2).unwrap_or(12);
+    let available_above_composer = anchor.y.saturating_sub(screen.y);
+    let popup_height = desired_height
+        .min(available_above_composer)
+        .max(6.min(available_above_composer));
+    let y = anchor.y.saturating_sub(popup_height);
+    let area = Rect::new(screen.x, y, popup_width, popup_height);
+    frame.render_widget(ratatui::widgets::Clear, area);
+
+    let title = state
+        .header
+        .as_deref()
+        .map(|header| format!(" ask_human · {header} "))
+        .unwrap_or_else(|| " ask_human ".to_string());
+    let block = Block::bordered()
+        .title(title)
+        .border_style(Style::default().yellow());
+    frame.render_widget(
+        Paragraph::new(lines)
+            .wrap(ratatui::widgets::Wrap { trim: false })
+            .block(block),
         area,
     );
 }

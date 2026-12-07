@@ -6,6 +6,7 @@ import type { MountTable } from '../mounts/table.ts';
 import { PLUGIN_CALL, PLUGIN_LOAD } from '../mounts/tools.ts';
 import { RUN_SCRIPT } from '../scripts/tool.ts';
 import { requestApproval } from './approval.ts';
+import { requestUserInput } from './user-input.ts';
 import { runAfterExecute, runBeforeApproval } from './stages.ts';
 
 export interface PipelineOptions {
@@ -205,7 +206,18 @@ export class ToolPipeline {
       ...(base.spawn === undefined ? {} : { spawn: (command: string) => base.spawn!(command, { sandbox }) }),
       ...(base.background === undefined ? {} : { background: () => base.background!() }),
     };
-    const ctx: ExecContext = { sessionId, turnId, callId: call.id, cwd, signal, fs: workspace.fs, shell };
+    const ctx: ExecContext = {
+      sessionId,
+      turnId,
+      callId: call.id,
+      cwd,
+      signal,
+      askHuman: (request) => requestUserInput({
+        log, sessionId, callId: call.id, request, signal, prompter: scope.tryGet('userInput'),
+      }),
+      fs: workspace.fs,
+      shell,
+    };
     if (this.options.teamTools.has(tool.name)) ctx.spawn = this.options.spawnHandle(call.id, signal, call.args);
     if (this.options.mountTools.has(tool.name)) ctx.mounts = this.options.mounts.handle();
     if (tool.name === RUN_SCRIPT && this.options.scripts !== undefined) {

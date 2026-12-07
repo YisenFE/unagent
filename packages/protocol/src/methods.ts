@@ -1,10 +1,10 @@
-import type { ApprovalScope, CommandInfo, CommandResult, CompactProgress, InputId, RequestId, SessionEvent, SessionId, SessionInfo, SessionSnapshot, SessionSummary, SessionView, AgentRef, AgentStatus, TurnId } from '@unagent/contracts';
+import type { ApprovalScope, CommandInfo, CommandResult, CompactProgress, InputId, RequestId, SessionEvent, SessionId, SessionInfo, SessionSnapshot, SessionSummary, SessionView, AgentRef, AgentStatus, TurnId, UserInputDecision } from '@unagent/contracts';
 
 export const PROTOCOL_VERSION = 1;
 export const SUPPORTED_VERSIONS: readonly number[] = [1];
 
 /** Capabilities a server may announce; clients ignore ones they do not know. */
-export type Capability = 'session.resume' | 'session.resync' | 'approval.multi-client' | 'daemon.control' | 'commands';
+export type Capability = 'session.resume' | 'session.resync' | 'approval.multi-client' | 'user-input' | 'daemon.control' | 'commands';
 
 /** What a daemon reports about itself; fields after `name` are optional so older daemons still parse. */
 export interface ServerInfo {
@@ -72,6 +72,10 @@ export interface Methods {
   };
   'approval.respond': {
     params: { sessionId: SessionId; requestId: RequestId; decision: 'allow' | 'deny'; scope: ApprovalScope };
+    result: { accepted: true };
+  };
+  'userInput.respond': {
+    params: { sessionId: SessionId; requestId: RequestId; decision: UserInputDecision };
     result: { accepted: true };
   };
 }

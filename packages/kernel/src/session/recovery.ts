@@ -27,6 +27,15 @@ const findPendingApprovals = (events: readonly SessionEvent[]): Map<RequestId, C
   return pending;
 };
 
+const findPendingUserInputs = (events: readonly SessionEvent[]): Map<RequestId, CallId> => {
+  const pending = new Map<RequestId, CallId>();
+  for (const event of events) {
+    if (event.type === 'user-input/requested') pending.set(event.requestId, event.callId);
+    else if (event.type === 'user-input/resolved') pending.delete(event.requestId);
+  }
+  return pending;
+};
+
 const findUnconsumedInputs = (events: readonly SessionEvent[]): InputId[] => {
   const consumed = new Set<InputId>();
   for (const event of events) if (event.type === 'turn/started') for (const id of event.inputIds) consumed.add(id);
@@ -43,6 +52,11 @@ export const recoverLog = async (log: EventLog, droppedBytes: number): Promise<R
   for (const [requestId, callId] of findPendingApprovals(log.events)) {
     await log.append({ type: 'approval/resolved', requestId, callId, decision: 'expired', scope: 'once', by: 'kernel:resume' });
     expiredApprovals.push(requestId);
+  }
+  for (const [requestId, callId] of findPendingUserInputs(log.events)) {
+    await log.append({
+      type: 'user-input/resolved', requestId, callId, outcome: 'cancelled', reason: 'resumed', by: 'kernel:resume',
+    });
   }
   const interruptedCalls: CallId[] = [];
   const turnId = findOpenTurn(log.events);

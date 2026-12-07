@@ -3,6 +3,7 @@ import type { JsonValue, RequestId, SessionId } from './ids.ts';
 import type { TokenUsage } from './model.ts';
 import type { AgentProgress } from './agent-progress.ts';
 import type { AgentKind, ChannelInfo, ChannelMessage, TeamTask } from './multiagent.ts';
+import type { PendingUserInput } from './user-input.ts';
 
 export type SessionView = 'idle' | 'running';
 
@@ -18,6 +19,7 @@ export interface SessionSnapshot {
   state: SessionView;
   transcript: TranscriptItem[];
   pendingApprovals: { requestId: RequestId; name: string; args: JsonValue }[];
+  pendingUserInputs: PendingUserInput[];
   usage: UsageTotals;
   /** Task board and channels of the team this session leads; optional so older daemons still parse. */
   team?: { tasks: TeamTask[]; channels: { info: ChannelInfo; messages: ChannelMessage[] }[] };
@@ -83,6 +85,7 @@ export interface AgentStatus {
   subagent: AgentRef;
   state: SessionView;
   pendingApprovals: SessionSnapshot['pendingApprovals'];
+  pendingUserInputs: SessionSnapshot['pendingUserInputs'];
   /** What it is doing; optional so older daemons still parse. */
   progress?: AgentProgress;
 }

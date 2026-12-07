@@ -2,6 +2,7 @@ import { PassThrough } from 'node:stream';
 import { projectAgentProgress, type SessionEvent } from '@unagent/contracts';
 import { describe, expect, it } from 'vitest';
 import { ApprovalQueue } from '../src/approvals.ts';
+import { UserInputQueue } from '../src/user-inputs.ts';
 import { AgentNavigator } from '../src/agent-nav.ts';
 import { AgentPicker } from '../src/agent-picker.ts';
 import { Screen } from '../src/screen.ts';
@@ -233,7 +234,8 @@ describe('agent navigator tabs', () => {
     const screen = new Screen(new PassThrough(), false, () => 80);
     const views = new ViewManager(screen, style, async () => []);
     const approvals = new ApprovalQueue(0, () => undefined, () => undefined);
-    const feed = new SubagentFeed(approvals, views, style);
+    const userInputs = new UserInputQueue(() => undefined, () => undefined);
+    const feed = new SubagentFeed(approvals, userInputs, views, style);
     const failures: string[] = [];
     const nav = new AgentNavigator(views, feed, () => undefined, (message) => failures.push(message));
     return { nav, feed, views, failures };

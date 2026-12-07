@@ -37,6 +37,8 @@ export const policyDecision = (config: ApprovalClientConfig, request: ApprovalRe
   if (config.denyTools.includes(request.toolName) || session?.denyTools.includes(request.toolName) === true) {
     return { decision: 'deny', scope: 'once', by: `${PLUGIN}:deny-list` };
   }
+  // ask_human already presents the actual user decision UI and has no side effect.
+  if (request.toolName === 'ask_human') return { decision: 'allow', scope: 'once', by: `${PLUGIN}:interactive-tool` };
   if (config.allowTools.includes(request.toolName) || session?.allowTools.includes(request.toolName) === true) {
     return { decision: 'allow', scope: 'once', by: `${PLUGIN}:allow-list` };
   }

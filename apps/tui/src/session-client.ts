@@ -1,5 +1,5 @@
 import { createConnection, type Socket } from 'node:net';
-import type { ApprovalScope, CommandInfo, CommandResult, CompactProgress, RequestId, SessionEvent, SessionId, SessionInfo, SessionSnapshot, AgentRef, AgentStatus, TurnId } from '@unagent/contracts';
+import type { ApprovalScope, CommandInfo, CommandResult, CompactProgress, RequestId, SessionEvent, SessionId, SessionInfo, SessionSnapshot, AgentRef, AgentStatus, TurnId, UserInputDecision } from '@unagent/contracts';
 import { LineDecoder, PROTOCOL_VERSION, RpcPeer, typedClient, type AttachResult, type TypedClient } from '@unagent/protocol';
 
 export interface SessionClientOptions {
@@ -84,6 +84,11 @@ export class SessionClient {
   /** Answers an approval of the attached session, or of a subagent when `sessionId` is the subagent's. */
   respond(requestId: RequestId, decision: 'allow' | 'deny', scope: ApprovalScope, sessionId?: SessionId): Promise<unknown> {
     return this.require().call('approval.respond', { sessionId: sessionId ?? this.requireSession(), requestId, decision, scope });
+  }
+
+  /** Answers an ask_human request of the attached session or a subagent. */
+  respondUserInput(requestId: RequestId, decision: UserInputDecision, sessionId?: SessionId): Promise<unknown> {
+    return this.require().call('userInput.respond', { sessionId: sessionId ?? this.requireSession(), requestId, decision });
   }
 
   private async connect(): Promise<void> {

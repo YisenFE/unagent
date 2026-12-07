@@ -43,7 +43,7 @@ describe('team view', () => {
   it('rebuilds from a snapshot', () => {
     const tracker = new TeamTracker();
     tracker.reset({
-      lastSeq: 1, state: 'idle', transcript: [], pendingApprovals: [], usage: { requests: 0, input: 0, output: 0, reasoning: 0, cached: 0, cacheBase: 0, lastInput: 0 },
+      lastSeq: 1, state: 'idle', transcript: [], pendingApprovals: [], pendingUserInputs: [], usage: { requests: 0, input: 0, output: 0, reasoning: 0, cached: 0, cacheBase: 0, lastInput: 0 },
       team: { tasks: [{ id: 't1', title: 'x', status: 'done', owner: null, note: '', artifacts: [], updatedBy: 'main' }], channels: [] },
     });
     expect(teamRows(tracker.state, style, 200)).toEqual(['board 0 open · 0 in progress · 0 blocked · 1 done']);

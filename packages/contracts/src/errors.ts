@@ -11,6 +11,7 @@ export type HarnessErrorCode =
   | 'workspace_escape'
   | 'unauthorized'
   | 'approval_not_pending'
+  | 'user_input_not_pending'
   | 'command_not_found'
   /** `/model <name>` named a model the daemon does not have. */
   | 'model_unknown'

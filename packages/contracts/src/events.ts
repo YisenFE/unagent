@@ -4,6 +4,7 @@ import type { AssistantMessage, ToolResult, TurnOutcome } from './messages.ts';
 import type { TokenUsage } from './model.ts';
 import type { MountSlot } from './mount.ts';
 import type { AgentKind, AgentProfileSpec, MessageKind, TaskStatus } from './multiagent.ts';
+import type { UserInputAnswer, UserInputOption } from './user-input.ts';
 
 export const SESSION_FORMAT_VERSION = 1;
 
@@ -61,6 +62,22 @@ export interface SessionEventMap {
   'tool/requested': { turnId: TurnId; callId: CallId; name: string; args: JsonValue; parent?: CallId };
   'approval/requested': { requestId: RequestId; callId: CallId; name: string; args: JsonValue; risk: Risk; expiresAt: number };
   'approval/resolved': { requestId: RequestId; callId: CallId; decision: ApprovalDecision; scope: ApprovalScope; by: string };
+  'user-input/requested': {
+    requestId: RequestId;
+    callId: CallId;
+    question: string;
+    header?: string;
+    options: UserInputOption[];
+    allowSupplement: boolean;
+  };
+  'user-input/resolved': {
+    requestId: RequestId;
+    callId: CallId;
+    outcome: 'answered' | 'cancelled';
+    answer?: UserInputAnswer;
+    reason?: 'user' | 'interrupted' | 'resumed' | 'unavailable';
+    by: string;
+  };
   /** The session's approval override changed; `null` resets it and clears tools allowed for the session. */
   'approval/policy-changed': { policy: SessionApprovalPolicy | null; by: string };
   /**
@@ -124,6 +141,7 @@ export const DURABLE_EVENTS: ReadonlySet<SessionEventType> = new Set<SessionEven
   'input/accepted',
   'tool/started',
   'approval/resolved',
+  'user-input/resolved',
   'approval/policy-changed',
   'model/changed',
   'presentation/changed',

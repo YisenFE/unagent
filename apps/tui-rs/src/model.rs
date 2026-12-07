@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Write;
 use std::os::unix::net::UnixStream;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -10,6 +10,11 @@ use unicode_width::UnicodeWidthChar;
 const MAX_ROWS: usize = 1_000;
 const RESUME_HISTORY_ROW_LIMIT: usize = 200;
 pub const AGENT_PANEL_WINDOW: usize = 4;
+pub const APPROVAL_CHOICES: [(&str, &str, &str); 3] = [
+    ("allow", "once", "允许一次 / Allow once"),
+    ("allow", "session", "本会话允许 / Allow for session"),
+    ("deny", "once", "拒绝 / Deny"),
+];
 
 fn now_unix_ms() -> u64 {
     SystemTime::now()
@@ -110,6 +115,157 @@ pub struct Approval {
     pub session_id: Option<String>,
 }
 
+#[derive(Debug, Clone)]
+pub struct UserInputOption {
+    pub label: String,
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct UserInputState {
+    pub request_id: String,
+    pub session_id: Option<String>,
+    pub header: Option<String>,
+    pub question: String,
+    pub options: Vec<UserInputOption>,
+    pub allow_supplement: bool,
+    pub selected: usize,
+    pub composing: bool,
+    pub draft: String,
+    pub draft_cursor: usize,
+}
+
+impl UserInputState {
+    fn from_json(value: &Value, session_id: Option<String>) -> Option<Self> {
+        let request_id = str_field(value, "requestId")?.to_string();
+        let question = str_field(value, "question")?.to_string();
+        let options = value
+            .get("options")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| {
+                        let label = match item {
+                            Value::String(label) => Some(label.clone()),
+                            Value::Object(_) => str_field(item, "label").map(str::to_string),
+                            _ => None,
+                        }?;
+                        let description = item
+                            .get("description")
+                            .and_then(Value::as_str)
+                            .map(str::to_string);
+                        Some(UserInputOption { label, description })
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let allow_supplement = value
+            .get("allowSupplement")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        if options.is_empty() && !allow_supplement {
+            return None;
+        }
+        Some(Self {
+            request_id,
+            session_id,
+            header: str_field(value, "header").map(str::to_string),
+            question,
+            options,
+            allow_supplement,
+            selected: 0,
+            composing: false,
+            draft: String::new(),
+            draft_cursor: 0,
+        })
+    }
+
+    pub fn row_count(&self) -> usize {
+        self.options.len() + usize::from(self.allow_supplement)
+    }
+
+    pub fn supplement_index(&self) -> Option<usize> {
+        self.allow_supplement.then_some(self.options.len())
+    }
+
+    pub fn move_selection(&mut self, delta: i32) {
+        let count = self.row_count();
+        if count == 0 {
+            return;
+        }
+        let next = if delta < 0 {
+            (self.selected + count - 1) % count
+        } else {
+            (self.selected + 1) % count
+        };
+        self.selected = next;
+        self.composing = false;
+    }
+
+    pub fn choose_digit(&mut self, digit: usize) -> bool {
+        let index = digit.saturating_sub(1);
+        if index >= self.row_count() {
+            return false;
+        }
+        self.selected = index;
+        true
+    }
+
+    pub fn begin_compose(&mut self) {
+        if self.supplement_index().is_some() {
+            if let Some(index) = self.supplement_index() {
+                self.selected = index;
+            }
+            self.composing = true;
+        }
+    }
+
+    pub fn insert_char(&mut self, c: char) {
+        let byte = self.byte_cursor();
+        self.draft.insert(byte, c);
+        self.draft_cursor += 1;
+    }
+
+    pub fn backspace(&mut self) {
+        if self.draft_cursor == 0 {
+            return;
+        }
+        let mut chars = self.draft.chars().collect::<Vec<_>>();
+        chars.remove(self.draft_cursor - 1);
+        self.draft_cursor -= 1;
+        self.draft = chars.into_iter().collect();
+    }
+
+    pub fn delete_forward(&mut self) {
+        let count = self.draft.chars().count();
+        if self.draft_cursor >= count {
+            return;
+        }
+        let mut chars = self.draft.chars().collect::<Vec<_>>();
+        chars.remove(self.draft_cursor);
+        self.draft = chars.into_iter().collect();
+    }
+
+    pub fn move_cursor(&mut self, delta: isize) {
+        let count = self.draft.chars().count();
+        let next = if delta < 0 {
+            self.draft_cursor.saturating_sub(delta.unsigned_abs())
+        } else {
+            (self.draft_cursor + delta as usize).min(count)
+        };
+        self.draft_cursor = next;
+    }
+
+    pub fn byte_cursor(&self) -> usize {
+        self.draft
+            .char_indices()
+            .nth(self.draft_cursor)
+            .map(|(index, _)| index)
+            .unwrap_or(self.draft.len())
+    }
+}
+
 pub struct App {
     pub cwd: String,
     pub model: Option<String>,
@@ -130,7 +286,10 @@ pub struct App {
     pub rows: Vec<Row>,
     pub call_names: HashMap<String, String>,
     pub running: bool,
-    pub pending: Option<Approval>,
+    pub approvals: VecDeque<Approval>,
+    pub approval_selected: usize,
+    pub user_input: Option<UserInputState>,
+    pub waiting_user_inputs: VecDeque<UserInputState>,
     pub input: String,
     pub cursor: usize,
     /// Number of wrapped transcript lines held above the latest line.
@@ -207,7 +366,10 @@ impl App {
             rows: Vec::new(),
             call_names: HashMap::new(),
             running: false,
-            pending: None,
+            approvals: VecDeque::new(),
+            approval_selected: 0,
+            user_input: None,
+            waiting_user_inputs: VecDeque::new(),
             input: String::new(),
             cursor: 0,
             backlog: 0,
@@ -434,8 +596,8 @@ impl App {
                 }
             }
             if let Some(approvals) = snapshot.get("pendingApprovals").and_then(Value::as_array) {
-                if let Some(approval) = approvals.first() {
-                    self.pending = Some(Approval {
+                for approval in approvals {
+                    self.enqueue_approval(Approval {
                         request_id: str_field(approval, "requestId")
                             .unwrap_or_default()
                             .to_string(),
@@ -446,6 +608,13 @@ impl App {
                         ),
                         session_id: None,
                     });
+                }
+            }
+            if let Some(inputs) = snapshot.get("pendingUserInputs").and_then(Value::as_array) {
+                for input in inputs {
+                    if let Some(state) = UserInputState::from_json(input, None) {
+                        self.enqueue_user_input(state);
+                    }
                 }
             }
         } else if let Some(events) = result.get("events").and_then(Value::as_array) {
@@ -468,28 +637,37 @@ impl App {
             self.tool_details_loaded.extend(replayed_tool_ids);
         }
 
-        if self.pending.is_none() {
-            for agent in &self.agents {
-                let Some(approval) = agent.pointer("/pendingApprovals/0") else {
-                    continue;
-                };
-                let agent_id = Self::agent_id(agent).to_string();
-                let agent_name = Self::agent_reference(agent)
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .unwrap_or("agent");
-                self.pending = Some(Approval {
-                    request_id: str_field(approval, "requestId")
-                        .unwrap_or_default()
-                        .to_string(),
-                    title: format!(
-                        "[{agent_name}] {} {}",
-                        str_field(approval, "name").unwrap_or("tool"),
-                        preview(approval.get("args").unwrap_or(&Value::Null), 100)
-                    ),
-                    session_id: Some(agent_id),
-                });
-                break;
+        let agents = self.agents.clone();
+        for agent in &agents {
+            let agent_id = Self::agent_id(agent).to_string();
+            let agent_name = Self::agent_reference(agent)
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("agent");
+            if let Some(approvals) = agent.pointer("/pendingApprovals").and_then(Value::as_array) {
+                for approval in approvals {
+                    self.enqueue_approval(Approval {
+                        request_id: str_field(approval, "requestId")
+                            .unwrap_or_default()
+                            .to_string(),
+                        title: format!(
+                            "[{agent_name}] {} {}",
+                            str_field(approval, "name").unwrap_or("tool"),
+                            preview(approval.get("args").unwrap_or(&Value::Null), 100)
+                        ),
+                        session_id: Some(agent_id.clone()),
+                    });
+                }
+            }
+            if let Some(inputs) = agent
+                .pointer("/pendingUserInputs")
+                .and_then(Value::as_array)
+            {
+                for input in inputs {
+                    if let Some(state) = UserInputState::from_json(input, Some(agent_id.clone())) {
+                        self.enqueue_user_input(state);
+                    }
+                }
             }
         }
         self.prune_rows();
@@ -773,7 +951,7 @@ impl App {
                 }
             }
             "approval/requested" => {
-                self.pending = Some(Approval {
+                self.enqueue_approval(Approval {
                     request_id: str_field(event, "requestId")
                         .unwrap_or_default()
                         .to_string(),
@@ -787,9 +965,7 @@ impl App {
             }
             "approval/resolved" => {
                 let id = str_field(event, "requestId").unwrap_or_default();
-                if self.pending.as_ref().is_some_and(|p| p.request_id == id) {
-                    self.pending = None;
-                }
+                self.resolve_approval(id);
                 let decision = match str_field(event, "decision").unwrap_or("resolved") {
                     "allow" => "allowed",
                     "deny" => "denied",
@@ -807,6 +983,15 @@ impl App {
                 } else {
                     self.push_line(approval_line, Tone::Dim);
                 }
+            }
+            "user-input/requested" => {
+                if let Some(state) = UserInputState::from_json(event, None) {
+                    self.enqueue_user_input(state);
+                }
+            }
+            "user-input/resolved" => {
+                let id = str_field(event, "requestId").unwrap_or_default();
+                self.resolve_user_input(id);
             }
             "session/resumed" => self.push_line("· session resumed", Tone::Dim),
             _ => {}
@@ -1268,14 +1453,14 @@ impl App {
         }
 
         match event_type {
-            "approval/requested" if self.pending.is_none() => {
+            "approval/requested" => {
                 let request_id = event
                     .get("requestId")
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_string();
                 let name = event.get("name").and_then(Value::as_str).unwrap_or("tool");
-                self.pending = Some(Approval {
+                self.enqueue_approval(Approval {
                     request_id,
                     title: format!(
                         "[{agent_name}] {name} {}",
@@ -1289,13 +1474,19 @@ impl App {
                     .get("requestId")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
-                if self
-                    .pending
-                    .as_ref()
-                    .is_some_and(|approval| approval.request_id == request_id)
-                {
-                    self.pending = None;
+                self.resolve_approval(request_id);
+            }
+            "user-input/requested" => {
+                if let Some(state) = UserInputState::from_json(event, Some(id.clone())) {
+                    self.enqueue_user_input(state);
                 }
+            }
+            "user-input/resolved" => {
+                let request_id = event
+                    .get("requestId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                self.resolve_user_input(request_id);
             }
             _ => {}
         }
@@ -1604,10 +1795,65 @@ impl App {
         self.send_rpc("turn.interrupt", json!({"sessionId": self.session_id}));
     }
 
+    pub fn current_approval(&self) -> Option<&Approval> {
+        self.approvals.front()
+    }
+
+    pub fn enqueue_approval(&mut self, approval: Approval) {
+        if self
+            .approvals
+            .iter()
+            .any(|existing| existing.request_id == approval.request_id)
+        {
+            return;
+        }
+        let was_empty = self.approvals.is_empty();
+        self.approvals.push_back(approval);
+        if was_empty {
+            self.approval_selected = 0;
+        }
+    }
+
+    pub fn resolve_approval(&mut self, request_id: &str) {
+        let position = self
+            .approvals
+            .iter()
+            .position(|approval| approval.request_id == request_id);
+        let Some(position) = position else { return };
+        self.approvals.remove(position);
+        if position == 0 {
+            self.approval_selected = 0;
+        }
+    }
+
+    pub fn move_approval_selection(&mut self, delta: i32) {
+        let count = APPROVAL_CHOICES.len();
+        self.approval_selected = if delta < 0 {
+            (self.approval_selected + count - 1) % count
+        } else {
+            (self.approval_selected + 1) % count
+        };
+    }
+
+    pub fn choose_approval_digit(&mut self, digit: usize) -> bool {
+        if (1..=APPROVAL_CHOICES.len()).contains(&digit) {
+            self.approval_selected = digit - 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn confirm_approval_selection(&mut self) {
+        let (decision, scope, _) = APPROVAL_CHOICES[self.approval_selected.min(2)];
+        self.respond_approval(decision, scope);
+    }
+
     pub fn respond_approval(&mut self, decision: &str, scope: &str) {
-        let Some(approval) = self.pending.take() else {
+        let Some(approval) = self.approvals.pop_front() else {
             return;
         };
+        self.approval_selected = 0;
         let session_id = approval
             .session_id
             .clone()
@@ -1621,6 +1867,123 @@ impl App {
                 "scope": scope,
             }),
         );
+    }
+
+    pub fn enqueue_user_input(&mut self, state: UserInputState) {
+        let duplicate = self
+            .user_input
+            .as_ref()
+            .is_some_and(|current| current.request_id == state.request_id)
+            || self
+                .waiting_user_inputs
+                .iter()
+                .any(|waiting| waiting.request_id == state.request_id);
+        if duplicate {
+            return;
+        }
+        if self.user_input.is_none() {
+            self.user_input = Some(state);
+        } else {
+            self.waiting_user_inputs.push_back(state);
+        }
+    }
+
+    pub fn resolve_user_input(&mut self, request_id: &str) {
+        if self
+            .user_input
+            .as_ref()
+            .is_some_and(|current| current.request_id == request_id)
+        {
+            self.user_input = self.waiting_user_inputs.pop_front();
+            return;
+        }
+        self.waiting_user_inputs
+            .retain(|state| state.request_id != request_id);
+    }
+
+    fn advance_user_input_after_answer(&mut self) {
+        if self.user_input.is_some() {
+            return;
+        }
+        self.user_input = self.waiting_user_inputs.pop_front();
+    }
+
+    /// Esc first leaves the free-text composer; a second Esc cancels the request.
+    pub fn user_input_escape(&mut self) {
+        let cancel = self.user_input.as_mut().is_some_and(|state| {
+            if state.composing {
+                state.composing = false;
+                false
+            } else {
+                true
+            }
+        });
+        if cancel {
+            self.cancel_user_input();
+        }
+    }
+
+    pub fn confirm_user_input(&mut self) {
+        let Some(state) = self.user_input.take() else {
+            return;
+        };
+        let session_id = state
+            .session_id
+            .clone()
+            .unwrap_or_else(|| self.session_id.clone());
+        let supplement = state.supplement_index() == Some(state.selected);
+        let decision = if state.composing || supplement {
+            let text = state.draft.trim().to_string();
+            if text.is_empty() {
+                self.user_input = Some(state);
+                return;
+            }
+            json!({
+                "outcome": "answered",
+                "answer": { "text": text, "selectedIndex": Value::Null, "custom": true }
+            })
+        } else {
+            let Some(option) = state.options.get(state.selected) else {
+                self.user_input = Some(state);
+                return;
+            };
+            json!({
+                "outcome": "answered",
+                "answer": {
+                    "text": option.label,
+                    "selectedIndex": state.selected,
+                    "custom": false,
+                }
+            })
+        };
+        self.send_rpc(
+            "userInput.respond",
+            json!({
+                "sessionId": session_id,
+                "requestId": state.request_id,
+                "decision": decision,
+            }),
+        );
+        self.advance_user_input_after_answer();
+    }
+
+    pub fn cancel_user_input(&mut self) {
+        let Some(state) = self.user_input.take() else {
+            return;
+        };
+        let session_id = state
+            .session_id
+            .clone()
+            .unwrap_or_else(|| self.session_id.clone());
+        self.send_rpc(
+            "userInput.respond",
+            json!({
+                "sessionId": session_id,
+                "requestId": state.request_id,
+                "decision": { "outcome": "cancelled", "reason": "user" },
+            }),
+        );
+        self.advance_user_input_after_answer();
     }
 
     /// Startup pixel animation timeline. The TypeScript intro played 12 frames once; the Rust
@@ -2287,5 +2650,131 @@ pub fn preview(value: &Value, max: usize) -> String {
             end -= 1;
         }
         format!("{}…", &collapsed[..end])
+    }
+}
+
+#[cfg(test)]
+mod user_input_tests {
+    use super::*;
+
+    fn state() -> UserInputState {
+        UserInputState {
+            request_id: "ui_1".to_string(),
+            session_id: None,
+            header: None,
+            question: "A or B?".to_string(),
+            options: vec![
+                UserInputOption {
+                    label: "A".to_string(),
+                    description: None,
+                },
+                UserInputOption {
+                    label: "B".to_string(),
+                    description: None,
+                },
+            ],
+            allow_supplement: true,
+            selected: 0,
+            composing: false,
+            draft: String::new(),
+            draft_cursor: 0,
+        }
+    }
+
+    #[test]
+    fn arrow_selection_wraps_through_supplement() {
+        let mut input = state();
+        assert_eq!(input.row_count(), 3);
+        input.move_selection(1);
+        assert_eq!(input.selected, 1);
+        input.move_selection(1);
+        assert_eq!(input.selected, 2);
+        input.move_selection(1);
+        assert_eq!(input.selected, 0);
+        input.move_selection(-1);
+        assert_eq!(input.selected, 2);
+    }
+
+    #[test]
+    fn digit_selection_rejects_out_of_range() {
+        let mut input = state();
+        assert!(input.choose_digit(2));
+        assert_eq!(input.selected, 1);
+        assert!(!input.choose_digit(9));
+        assert_eq!(input.selected, 1);
+    }
+
+    #[test]
+    fn typed_supplement_edits_cjk_text() {
+        let mut input = state();
+        input.begin_compose();
+        input.insert_char('补');
+        input.insert_char('充');
+        assert_eq!(input.draft, "补充");
+        input.move_cursor(-1);
+        input.backspace();
+        assert_eq!(input.draft, "充");
+    }
+
+    fn approval(id: &str) -> Approval {
+        Approval {
+            request_id: id.to_string(),
+            title: format!("tool {id}"),
+            session_id: None,
+        }
+    }
+
+    #[test]
+    fn parallel_approvals_queue_instead_of_overwriting() {
+        let (writer, _reader) = UnixStream::pair().expect("unix socket pair");
+        let mut app = App::new("/tmp".to_string(), writer, json!({}));
+
+        app.enqueue_approval(approval("a"));
+        app.enqueue_approval(approval("b"));
+        app.enqueue_approval(approval("c"));
+        assert_eq!(
+            app.current_approval().map(|a| a.request_id.as_str()),
+            Some("a")
+        );
+        assert_eq!(app.approvals.len(), 3);
+
+        // Resolving a background request removes it without changing the visible head.
+        app.resolve_approval("b");
+        assert_eq!(
+            app.current_approval().map(|a| a.request_id.as_str()),
+            Some("a")
+        );
+        assert_eq!(app.approvals.len(), 2);
+
+        app.resolve_approval("a");
+        assert_eq!(
+            app.current_approval().map(|a| a.request_id.as_str()),
+            Some("c")
+        );
+        assert_eq!(app.approval_selected, 0);
+    }
+
+    #[test]
+    fn simultaneous_user_inputs_also_queue() {
+        let (writer, _reader) = UnixStream::pair().expect("unix socket pair");
+        let mut app = App::new("/tmp".to_string(), writer, json!({}));
+        let mut first = state();
+        first.request_id = "ui-a".to_string();
+        let mut second = state();
+        second.request_id = "ui-b".to_string();
+
+        app.enqueue_user_input(first);
+        app.enqueue_user_input(second);
+        assert_eq!(
+            app.user_input.as_ref().map(|x| x.request_id.as_str()),
+            Some("ui-a")
+        );
+        assert_eq!(app.waiting_user_inputs.len(), 1);
+
+        app.resolve_user_input("ui-a");
+        assert_eq!(
+            app.user_input.as_ref().map(|x| x.request_id.as_str()),
+            Some("ui-b")
+        );
     }
 }

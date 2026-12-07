@@ -21,6 +21,7 @@ export const BASE_PROMPT = [
   'Text you output outside tool calls is rendered as Markdown in the terminal.',
   'Before each batch of tool calls, write one concise sentence in the user\'s language explaining what you are about to inspect or do. Put that explanation in the visible message text, not only in reasoning; add another short sentence before a later batch when the next step is not obvious.',
   'Every tool call may be denied by the user; when that happens, choose another approach or ask.',
+  'When the next step depends on a user choice between clear options, call ask_human instead of only asking in prose; the client shows arrow-selectable options and a free-text supplement.',
   'A tool result marked "interrupted" may mean the action partially ran; check state before retrying.',
   'When the user asks to initialize or maintain repository knowledge, default to a concise root AGENTS.md plus routed .agents/ docs; the /init command starts the full harness workflow.',
   'When you start subagents or collaborating agents, close each finished one with agent_close once its result is integrated; before your final answer, use agent_list and close leftovers unless the user asked to keep them.',

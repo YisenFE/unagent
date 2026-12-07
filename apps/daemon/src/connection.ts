@@ -12,13 +12,14 @@ import {
   readRequestId,
   readSessionId,
   readString,
+  readUserInputDecision,
   type AttachResult,
   type Capability,
   type RpcPeer,
   type ServerInfo,
 } from '@unagent/protocol';
 
-export const SERVER_CAPABILITIES: Capability[] = ['session.resume', 'session.resync', 'approval.multi-client', 'daemon.control', 'commands'];
+export const SERVER_CAPABILITIES: Capability[] = ['session.resume', 'session.resync', 'approval.multi-client', 'user-input', 'daemon.control', 'commands'];
 
 /** What the process that owns the server lets clients see and do. */
 export interface DaemonControl {
@@ -142,7 +143,8 @@ export class ClientConnection {
       const child = tree.session(ref.sessionId);
       if (child === undefined) return [];
       const state = child.state === 'running' ? 'running' : 'idle';
-      return [{ subagent: ref, state, pendingApprovals: projectSnapshot(child.log.events, state).pendingApprovals, progress: projectAgentProgress(child.log.events) }];
+      const snapshot = projectSnapshot(child.log.events, state);
+      return [{ subagent: ref, state, pendingApprovals: snapshot.pendingApprovals, pendingUserInputs: snapshot.pendingUserInputs, progress: projectAgentProgress(child.log.events) }];
     });
   }
 
@@ -214,6 +216,15 @@ export class ClientConnection {
         readRequestId(params),
         readEnum(params, 'decision', ['allow', 'deny'] as const),
         readEnum(params, 'scope', ['once', 'session'] as const),
+      );
+      return { accepted: true };
+    },
+    'userInput.respond': (params) => {
+      this.kernel.bus.answerUserInput(
+        this.principal,
+        readSessionId(params),
+        readRequestId(params),
+        readUserInputDecision(params),
       );
       return { accepted: true };
     },

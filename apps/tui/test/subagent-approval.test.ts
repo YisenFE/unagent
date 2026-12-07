@@ -98,7 +98,7 @@ describe('subagent approvals in the TUI', () => {
     const attached = await second.client.call('session.attach', { sessionId, afterSeq: 0 });
     expect(attached.subagents).toEqual([
       {
-        subagent: expect.objectContaining({ name: 'late', depth: 1, parentId: sessionId }), state: 'running', pendingApprovals: [expect.objectContaining({ name: 'write' })],
+        subagent: expect.objectContaining({ name: 'late', depth: 1, parentId: sessionId }), state: 'running', pendingApprovals: [expect.objectContaining({ name: 'write' })], pendingUserInputs: [],
         progress: expect.objectContaining({ task: 't', running: true, pendingApprovals: 1, activeTool: expect.objectContaining({ name: 'write' }) }),
       },
     ]);

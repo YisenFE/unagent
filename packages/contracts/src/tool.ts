@@ -2,6 +2,7 @@ import type { CallId, JsonSchema, JsonValue, SessionId, TurnId } from './ids.ts'
 import type { ToolResult } from './messages.ts';
 import type { MountHandle } from './mount.ts';
 import type { SpawnHandle } from './multiagent.ts';
+import type { AskHumanRequest, UserInputAnswer } from './user-input.ts';
 
 export interface DirEntry {
   name: string;
@@ -64,6 +65,8 @@ export interface ExecContext {
   callId: CallId;
   cwd: string;
   signal: AbortSignal;
+  /** Kernel-backed interactive user question; null when the user cancels. */
+  askHuman?(request: AskHumanRequest): Promise<UserInputAnswer | null>;
   fs: FsCapability;
   shell: ShellCapability;
   /** Present only for tools declared by a multiagent@1 plugin. */

@@ -41,6 +41,13 @@ describe('approval-client', () => {
     expect(policyDecision(config({ allowTools: ['write_file'] }), request('r', { tool: 'write_file' }))).toMatchObject({ decision: 'allow', by: 'approval-client:allow-list' });
   });
 
+  it('never adds a second approval prompt for ask_human unless denied', () => {
+    expect(policyDecision(config({ mode: 'ask' }), request('r', { tool: 'ask_human', readOnly: true })))
+      .toMatchObject({ decision: 'allow', by: 'approval-client:interactive-tool' });
+    expect(policyDecision(config({ mode: 'ask', denyTools: ['ask_human'] }), request('r', { tool: 'ask_human' })))
+      .toMatchObject({ decision: 'deny', by: 'approval-client:deny-list' });
+  });
+
   it('resolves config with defaults, the legacy autoAllow key and validation', () => {
     expect(resolveApprovalConfig(undefined)).toEqual(config({ mode: 'read-only' }));
     expect(resolveApprovalConfig({ autoAllow: 'none' })).toEqual(config({ mode: 'ask' }));

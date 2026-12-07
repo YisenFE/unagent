@@ -1,5 +1,6 @@
 import type { SessionEvent, AgentRef, AgentStatus } from '@unagent/contracts';
 import type { ApprovalQueue } from './approvals.ts';
+import type { UserInputQueue } from './user-inputs.ts';
 import { preview, renderSubagentChange } from './render.ts';
 import type { Style } from './style.ts';
 import { SubagentTracker, type SubagentEntry } from './subagents.ts';
@@ -14,11 +15,13 @@ import { sanitize } from './text.ts';
 export class SubagentFeed {
   private readonly tracker = new SubagentTracker();
   private readonly approvals: ApprovalQueue;
+  private readonly userInputs: UserInputQueue;
   private readonly views: ViewManager;
   private readonly style: Style;
 
-  constructor(approvals: ApprovalQueue, views: ViewManager, style: Style) {
+  constructor(approvals: ApprovalQueue, userInputs: UserInputQueue, views: ViewManager, style: Style) {
     this.approvals = approvals;
+    this.userInputs = userInputs;
     this.views = views;
     this.style = style;
   }
@@ -33,6 +36,9 @@ export class SubagentFeed {
     for (const status of statuses) {
       for (const pending of status.pendingApprovals) {
         this.approvals.requested({ ...pending, sessionId: status.subagent.sessionId, subagent: status.subagent }, true);
+      }
+      for (const pending of status.pendingUserInputs ?? []) {
+        this.userInputs.requested({ ...pending, sessionId: status.subagent.sessionId, subagent: status.subagent });
       }
     }
     this.views.print(null);
@@ -50,6 +56,19 @@ export class SubagentFeed {
       this.approvals.requested({ requestId: event.requestId, name: event.name, args: event.args, sessionId: subagent.sessionId, subagent });
     } else if (event.type === 'approval/resolved') {
       this.approvals.resolved(event.requestId);
+    } else if (event.type === 'user-input/requested') {
+      this.userInputs.requested({
+        requestId: event.requestId,
+        callId: event.callId,
+        question: event.question,
+        options: event.options,
+        allowSupplement: event.allowSupplement,
+        ...(event.header === undefined ? {} : { header: event.header }),
+        sessionId: subagent.sessionId,
+        subagent,
+      });
+    } else if (event.type === 'user-input/resolved') {
+      this.userInputs.resolved(event.requestId);
     }
     this.views.agentEvent(subagent, event);
     this.views.print(this.highlight(subagent, event));

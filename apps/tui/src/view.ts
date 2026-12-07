@@ -8,6 +8,8 @@ import { statusRows, type StatusState } from './status.ts';
 import { subagentRows, type PanelState, type SubagentEntry } from './subagents.ts';
 import { teamRows } from './team-view.ts';
 import type { TeamState } from '@unagent/contracts';
+import type { PendingUserInput } from './user-inputs.ts';
+import type { UserInputMode } from './user-input-answer.ts';
 import { displayWidth, sanitize, truncate } from './text.ts';
 
 /** Approval menu entries, in display order. `key` is the shortcut shown next to each. */
@@ -24,6 +26,14 @@ export interface ViewState {
   frame: number;
   /** `subagent` says who is asking when it is not the attached session; `waiting` counts approvals queued behind it. */
   approval: { name: string; args: JsonValue; selected: number; subagent?: AgentRef | null; waiting?: number } | null;
+  userInput?: {
+    request: PendingUserInput;
+    selected: number;
+    mode: UserInputMode;
+    text: string;
+    cursor: number;
+    waiting?: number;
+  } | null;
   text: string;
   cursor: number;
   status: StatusState;
@@ -87,6 +97,57 @@ const scriptRows = (name: string, args: JsonValue, style: Style, width: number):
   ];
 };
 
+const userInputView = (state: ViewState, style: Style, width: number): Layout | null => {
+  const ui = state.userInput;
+  if (ui == null) return null;
+  const request = ui.request;
+  const rows: string[] = [];
+  if (request.subagent !== null) {
+    rows.push(...wrap(`${style.magenta('⏺')} ${style.magenta(style.bold(describeSubagent(request.subagent)))} asks`, width));
+  }
+  const heading = request.header === undefined ? '' : `${style.cyan(`[${sanitize(request.header)}]`)} `;
+  rows.push(...wrap(`${style.yellow('?')} ${heading}${style.bold(sanitize(request.question))}`, width));
+
+  request.options.forEach((option, index) => {
+    const active = ui.mode === 'choose' && index === ui.selected;
+    const label = `${active ? '❯' : ' '} ${index + 1}. ${sanitize(option.label)}`;
+    rows.push(active ? selectedRow(label, width, style) : truncate(label, width));
+    if (option.description !== undefined && option.description !== '') {
+      for (const line of wrap(sanitize(option.description), Math.max(10, width - 8))) {
+        rows.push(style.dim(truncate(`     ${line}`, width)));
+      }
+    }
+  });
+
+  if (request.allowSupplement) {
+    const supplementIndex = request.options.length;
+    const active = ui.selected === supplementIndex;
+    const label = `${active ? '❯' : ' '} ${supplementIndex + 1}. ${sanitize('补充说明 / Type a custom answer')}`;
+    rows.push(active ? selectedRow(label, width, style) : truncate(label, width));
+  }
+
+  const prompt = '  ❯ ';
+  const composer = layoutInput(
+    `  ${style.cyan('❯')} `,
+    '    ',
+    ui.mode === 'compose' ? ui.text : '',
+    ui.mode === 'compose' ? ui.cursor : 0,
+    width,
+  );
+  const composerOffset = rows.length;
+  if (ui.mode !== 'compose') composer.rows[0] = `${composer.rows[0] ?? ''}${style.dim('Just start typing to add details')}`;
+  rows.push(...composer.rows);
+  const cursorRow = composerOffset + composer.cursorRow;
+  const cursorCol = ui.mode === 'compose' ? composer.cursorCol : displayWidth(prompt);
+
+  const hint = ui.mode === 'compose'
+    ? 'Enter submit · Shift+Enter newline · Esc back to choices'
+    : '↑/↓ choose · 1-9 select · Enter confirm · type to supplement · Esc cancel';
+  rows.push(style.dim(truncate(`  ${hint}`, width)));
+  if ((ui.waiting ?? 0) > 0) rows.push(style.yellow(truncate(`  ${ui.waiting} more question(s) waiting`, width)));
+  return { rows, cursorRow, cursorCol };
+};
+
 /**
  * The redrawable bottom region: activity or approval, then the input box and
  * a footer. Every row fits in `width`, so the row count the screen erases
@@ -120,9 +181,12 @@ const activityRows = (state: ViewState, style: Style, width: number): string[] =
 
 /** The slash-command completions above the input; hidden while an approval waits or a command panel is open. */
 const listRows = (state: ViewState, style: Style, width: number): string[] =>
-  state.approval !== null || panelOpen(state) || state.menu === null ? [] : menuRows(state.menu, style, width);
+  state.approval !== null || (state.userInput ?? null) !== null || panelOpen(state) || state.menu === null
+    ? []
+    : menuRows(state.menu, style, width);
 
-const panelOpen = (state: ViewState): boolean => state.approval === null && (state.panelRows?.length ?? 0) > 0;
+const panelOpen = (state: ViewState): boolean =>
+  state.approval === null && (state.userInput ?? null) === null && (state.panelRows?.length ?? 0) > 0;
 
 /** Top divider; in code/PTC mode the active presentation is labeled at its right edge. */
 const topRule = (width: number, style: Style, presentation: StatusState['presentation']): string => {
@@ -134,17 +198,35 @@ const topRule = (width: number, style: Style, presentation: StatusState['present
 };
 
 export const buildView = (state: ViewState, style: Style, width: number): Layout => {
-  const rows: string[] = [...activityRows(state, style, width), ...listRows(state, style, width)];
+  // A permission prompt is modal first; its queue keeps the user question behind it.
+  const visibleUserInput = state.approval === null ? (state.userInput ?? null) : null;
+  const userInput = visibleUserInput === null
+    ? null
+    : userInputView({ ...state, userInput: visibleUserInput }, style, width);
+  const rows: string[] = userInput === null
+    ? [...activityRows(state, style, width), ...listRows(state, style, width)]
+    : [...userInput.rows];
   const rule = style.dim('─'.repeat(width));
-  rows.push(topRule(width, style, state.status.presentation));
-  const decorations = commandDecorations(state.text, style, state.confirmedCommand);
-  const input = layoutInput(style.cyan('❯ '), '  ', state.text, state.cursor, width, decorations);
-  const offset = rows.length;
-  rows.push(...input.rows, rule);
+  let cursorRow: number;
+  let cursorCol: number;
+
+  if (userInput !== null) {
+    rows.push(rule);
+    cursorRow = userInput.cursorRow;
+    cursorCol = userInput.cursorCol;
+  } else {
+    rows.push(topRule(width, style, state.status.presentation));
+    const decorations = commandDecorations(state.text, style, state.confirmedCommand);
+    const input = layoutInput(style.cyan('❯ '), '  ', state.text, state.cursor, width, decorations);
+    const offset = rows.length;
+    rows.push(...input.rows, rule);
+    cursorRow = offset + input.cursorRow;
+    cursorCol = input.cursorCol;
+  }
   // A command panel (e.g. /plugin) opens under the input box, above the status rows.
   if (panelOpen(state)) rows.push(...(state.panelRows ?? []), rule);
   rows.push(...statusRows(state.status, { sessionId: state.sessionId, cwd: state.cwd }, style, width));
   rows.push(...subagentRows(state.subagents ?? [], state.now ?? Date.now(), style, width, state.panel));
   if (state.team !== undefined) rows.push(...teamRows(state.team, style, width));
-  return { rows, cursorRow: offset + input.cursorRow, cursorCol: input.cursorCol };
+  return { rows, cursorRow, cursorCol };
 };

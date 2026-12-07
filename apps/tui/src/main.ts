@@ -123,7 +123,7 @@ const app = new TuiApp({
   ...(values.plain ? { interactive: false } : {}),
 });
 // Raw mode delivers Ctrl-C as a key; this handler only fires in plain (piped) mode.
-process.on('SIGINT', () => void app.onInterruptKey());
+process.on('SIGINT', () => void app.interrupts.handle());
 // Always give the terminal back (cooked mode, visible cursor) even on an unexpected exit.
 process.on('exit', () => app.close());
 await app.start();

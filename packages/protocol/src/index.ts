@@ -1,7 +1,7 @@
 export { typedClient, type TypedClient } from './client.ts';
 export { ERRORS, RpcError, toRpcError, type ErrorKind, type RpcErrorData } from './errors.ts';
 export * from './methods.ts';
-export { paramsObject, readEnum, readInteger, readRequestId, readSessionId, readString } from './params.ts';
+export { paramsObject, readEnum, readInteger, readRequestId, readSessionId, readString, readUserInputDecision } from './params.ts';
 export { LineDecoder, RemoteError, RpcPeer, type NotificationHandler, type RequestHandler } from './peer.ts';
 export { HOME_DIR_NAME, defaultSocketPath, settingsPath, unagentHome } from './paths.ts';
 export { canConnect } from './socket.ts';

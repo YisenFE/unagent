@@ -1,4 +1,5 @@
 import type { ApprovalInbox, Approver } from './approval.ts';
+import type { UserInputInbox, UserInputPrompter } from './user-input.ts';
 import type { CommandRegistry } from './commands.ts';
 import type { ContextCompactor, ContextProvider } from './context.ts';
 import type { AgentLoop } from './loop.ts';
@@ -41,6 +42,9 @@ export interface Services {
   multiagent: MultiagentProvider;
   approver: Approver;
   approvalInbox: ApprovalInbox;
+  /** Interactive ask_human backend; optional in headless/test profiles. */
+  userInput?: UserInputPrompter;
+  userInputInbox?: UserInputInbox;
   validator: SchemaValidator;
   workspace: WorkspaceProvider;
   tools: ToolRegistry;

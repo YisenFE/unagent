@@ -24,6 +24,7 @@ import { toolsFs } from '@unagent/plugin-tools-fs';
 import { toolsPlan } from '@unagent/plugin-tools-plan';
 import { toolsShell } from '@unagent/plugin-tools-shell';
 import { toolsWeb } from '@unagent/plugin-tools-web';
+import { userInput } from '@unagent/plugin-user-input';
 import { validatorAjv } from '@unagent/plugin-validator-ajv';
 import { workspaceLocal } from '@unagent/plugin-workspace-local';
 import type { Settings } from './settings.ts';
@@ -51,6 +52,7 @@ export const BUILTIN_PLUGINS: Record<string, PluginDefinition<unknown>> = {
   'tools-plan': toolsPlan,
   'tools-shell': toolsShell,
   'tools-web': toolsWeb,
+  'user-input': userInput,
   'validator-ajv': validatorAjv,
   'workspace-local': workspaceLocal,
 } as Record<string, PluginDefinition<unknown>>;
@@ -175,6 +177,7 @@ export const defaultProfile = (dataDir: string, settings: Settings): PluginEntry
   ...discovery(dataDir, settings),
   mainModel(settings),
   { plugin: approvalClient, config: settings.approval },
+  { plugin: userInput },
   { plugin: validatorAjv },
   { plugin: toolsFs },
   { plugin: toolsShell },

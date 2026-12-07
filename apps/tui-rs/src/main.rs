@@ -334,6 +334,103 @@ fn is_exit_alias(input: &str) -> bool {
     )
 }
 
+fn handle_user_input_key(app: &mut App, key: KeyEvent) {
+    let composing = app.user_input.as_ref().is_some_and(|input| input.composing);
+
+    if composing {
+        match key.code {
+            KeyCode::Esc => app.user_input_escape(),
+            KeyCode::Enter
+                if key
+                    .modifiers
+                    .intersects(KeyModifiers::SHIFT | KeyModifiers::ALT) =>
+            {
+                if let Some(input) = app.user_input.as_mut() {
+                    input.insert_char('\n');
+                }
+            }
+            KeyCode::Enter => app.confirm_user_input(),
+            KeyCode::Backspace => {
+                if let Some(input) = app.user_input.as_mut() {
+                    input.backspace();
+                }
+            }
+            KeyCode::Delete => {
+                if let Some(input) = app.user_input.as_mut() {
+                    input.delete_forward();
+                }
+            }
+            KeyCode::Left => {
+                if let Some(input) = app.user_input.as_mut() {
+                    input.move_cursor(-1);
+                }
+            }
+            KeyCode::Right => {
+                if let Some(input) = app.user_input.as_mut() {
+                    input.move_cursor(1);
+                }
+            }
+            KeyCode::Home => {
+                if let Some(input) = app.user_input.as_mut() {
+                    input.draft_cursor = 0;
+                }
+            }
+            KeyCode::End => {
+                if let Some(input) = app.user_input.as_mut() {
+                    input.draft_cursor = input.draft.chars().count();
+                }
+            }
+            KeyCode::Char(c)
+                if !key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
+                if let Some(input) = app.user_input.as_mut() {
+                    input.insert_char(c);
+                }
+            }
+            _ => {}
+        }
+        return;
+    }
+
+    match key.code {
+        KeyCode::Up | KeyCode::Char('k') => {
+            if let Some(input) = app.user_input.as_mut() {
+                input.move_selection(-1);
+            }
+        }
+        KeyCode::Down | KeyCode::Char('j') | KeyCode::Tab => {
+            if let Some(input) = app.user_input.as_mut() {
+                input.move_selection(1);
+            }
+        }
+        KeyCode::Enter => app.confirm_user_input(),
+        KeyCode::Esc => app.cancel_user_input(),
+        KeyCode::Char(c) if c.is_ascii_digit() && c != '0' => {
+            let digit = c.to_digit(10).unwrap_or(0) as usize;
+            let selected = app
+                .user_input
+                .as_mut()
+                .is_some_and(|input| input.choose_digit(digit));
+            if selected {
+                app.confirm_user_input();
+            }
+        }
+        KeyCode::Char(c)
+            if !key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+        {
+            if let Some(input) = app.user_input.as_mut() {
+                input.begin_compose();
+                input.insert_char(c);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn handle_key(app: &mut App, key: KeyEvent) {
     if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
         // Standard composer behavior: copy an active selection before treating Ctrl-C as interrupt.
@@ -354,13 +451,26 @@ fn handle_key(app: &mut App, key: KeyEvent) {
         return;
     }
 
-    if app.pending.is_some() {
+    if app.current_approval().is_some() {
         match key.code {
-            KeyCode::Char('y') | KeyCode::Enter => app.respond_approval("allow", "once"),
+            KeyCode::Up | KeyCode::Char('k') => app.move_approval_selection(-1),
+            KeyCode::Down | KeyCode::Char('j') | KeyCode::Tab => app.move_approval_selection(1),
+            KeyCode::Enter => app.confirm_approval_selection(),
+            KeyCode::Char('y') => app.respond_approval("allow", "once"),
             KeyCode::Char('a') => app.respond_approval("allow", "session"),
             KeyCode::Char('n') | KeyCode::Esc => app.respond_approval("deny", "once"),
+            KeyCode::Char(c) if c.is_ascii_digit() && c != '0' => {
+                if app.choose_approval_digit(c.to_digit(10).unwrap_or(0) as usize) {
+                    app.confirm_approval_selection();
+                }
+            }
             _ => {}
         }
+        return;
+    }
+
+    if app.user_input.is_some() {
+        handle_user_input_key(app, key);
         return;
     }
 
