@@ -23,7 +23,7 @@ describe('status rows', () => {
     tracker.apply(usage(10_000, 500, { cached: 0 }));
     tracker.apply(usage(30_000, 700, { cached: 20_000, reasoning: 300 }));
     expect(statusRows(tracker.state, extra, plain, 200)).toEqual([
-      'deepseek-flash · thinking high · context 15% 30k/200k',
+      'deepseek-flash · effort high · context 15% 30k/200k',
       'tokens 40k in / 1.2k out · cache 50% · reasoning 300 · 2 req',
       'session abcdef12 · approval allow-all -shell · /w · Enter send · Shift+Enter newline · Ctrl-D quit',
     ]);
@@ -34,11 +34,11 @@ describe('status rows', () => {
     tracker.attached(info({ contextLimit: 1_000_000 }));
     tracker.apply(usage(500_000, 1_000));
     tracker.apply(event({ type: 'model/changed', model: 'deepseek-v4-pro', provider: 'big', contextWindow: 128_000, by: 'user' }));
-    expect(statusRows(tracker.state, extra, plain, 200)[0]).toBe('deepseek-v4-pro · thinking high · context 391% 500k/128k');
+    expect(statusRows(tracker.state, extra, plain, 200)[0]).toBe('deepseek-v4-pro · effort high · context 391% 500k/128k');
     expect(tracker.state.info?.contextLimit).toBe(128_000);
     // A model/effort change carries the new thinking label with it.
     tracker.apply(event({ type: 'model/changed', model: 'deepseek-v4-pro', provider: 'big', contextWindow: 128_000, reasoning: 'max', by: 'user' }));
-    expect(statusRows(tracker.state, extra, plain, 200)[0]).toBe('deepseek-v4-pro · thinking max · context 391% 500k/128k');
+    expect(statusRows(tracker.state, extra, plain, 200)[0]).toBe('deepseek-v4-pro · effort max · context 391% 500k/128k');
   });
 
   it('shows zero tokens instead of "none yet" before the first request, and "connecting" only while detached', () => {
@@ -46,7 +46,7 @@ describe('status rows', () => {
     const tracker = new StatusTracker();
     tracker.attached(info());
     expect(statusRows(tracker.state, extra, plain, 200).slice(0, 2)).toEqual([
-      'deepseek-flash · thinking high · context 0% 0/200k',
+      'deepseek-flash · effort high · context 0% 0/200k',
       'tokens 0 in · 0 out',
     ]);
     tracker.disconnected();
@@ -83,7 +83,7 @@ describe('status rows', () => {
     tracker.apply(event({ type: 'approval/requested', requestId: asRequestId('r1'), callId: 'c', name: 'shell', args: {}, risk: 'high', expiresAt: 0 }));
     tracker.apply(event({ type: 'approval/resolved', requestId: asRequestId('r1'), callId: 'c', decision: 'allow', scope: 'session', by: 'u' }));
     const rows = statusRows(tracker.state, extra, plain, 200);
-    expect(rows[0]).toContain('thinking default');
+    expect(rows[0]).toContain('effort default');
     expect(rows[2]).toContain('approval read-only session +shell');
     tracker.attached(info({ approval: null }));
     expect(statusRows(tracker.state, extra, plain, 200)[2]).toContain('approval none (all tools denied)');

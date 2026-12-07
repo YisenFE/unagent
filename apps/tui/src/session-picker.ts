@@ -185,6 +185,9 @@ export const pickSession = (options: PickSessionOptions): Promise<SessionId | nu
       done = true;
       input.off('keypress', onKey);
       if (input.isTTY === true) input.setRawMode?.(false);
+      // Stop readline's flowing stdin listener from racing the spawned Rust TUI
+      // for the same inherited TTY after the picker resolves.
+      input.pause();
       output.write(erase(lineCount) + SHOW_CURSOR);
       resolve(id);
     };

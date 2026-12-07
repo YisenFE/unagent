@@ -85,6 +85,74 @@ describe('multiagent@1', () => {
     await expect(planChild(shallow, { task: 't', name: 'agent-1' }, new Set(['agent-1']))).rejects.toThrow(/already used in this team/);
   });
 
+  it('passes agent-launch tools to a default child so nested agents are supported', async () => {
+    const model = new FakeModel([
+      callTool('subagent', { task: 'child' }, 'c1'),
+      say('child done'),
+      say('parent done'),
+    ]);
+    const { kernel: k, store } = await boot(model);
+    const parent = await k.sessions.create({ cwd: ROOT });
+    await parent.submit('go', 'test');
+    await parent.whenIdle();
+
+    const [childId] = await children(store, parent.id);
+    const created = store.events(childId as SessionId).find((event) => event.type === 'session/created');
+    expect(created?.tools).toContain('subagent');
+    expect(model.requests[1]?.tools.map((tool) => tool.name)).toContain('subagent');
+  });
+
+  it('withholds launch tools from the deepest allowed tier while keeping them above it', async () => {
+    const launcherTools = () => ['echo', 'subagent', 'start_agent'];
+    const leafParent = {
+      depth: MAX_AGENT_DEPTH - 1,
+      toolNames: launcherTools,
+      resolvePath: async (path: string) => path,
+    } as never;
+    await expect(planChild(leafParent, { task: 't', tools: launcherTools() }, new Set())).resolves.toMatchObject({
+      depth: MAX_AGENT_DEPTH,
+      tools: ['echo'],
+    });
+
+    const middleParent = { depth: 1, toolNames: launcherTools, resolvePath: async (path: string) => path } as never;
+    await expect(planChild(middleParent, { task: 't' }, new Set())).resolves.toMatchObject({
+      depth: 2,
+      tools: launcherTools(),
+    });
+  });
+
+  it('hides launch tools from a depth-cap session in a real nested chain', async () => {
+    const model = new FakeModel([
+      callTool('subagent', { task: 'one', name: 'one' }, 'c1'),
+      callTool('subagent', { task: 'two', name: 'two' }, 'c2'),
+      callTool('subagent', { task: 'three', name: 'three' }, 'c3'),
+      say('leaf done'),
+      say('two done'),
+      say('one done'),
+      say('parent done'),
+    ]);
+    const { kernel: k, store } = await boot(model);
+    const parent = await k.sessions.create({ cwd: ROOT });
+    await parent.submit('go', 'test');
+    await parent.whenIdle();
+
+    const requestTools = (index: number) => model.requests[index]?.tools.map((tool) => tool.name) ?? [];
+    expect(requestTools(1)).toContain('subagent');
+    expect(requestTools(2)).toContain('subagent');
+    expect(requestTools(3)).not.toContain('subagent');
+    expect(requestTools(3)).not.toContain('start_agent');
+    expect(requestTools(3)).toContain('echo');
+
+    const created = (await store.list())
+      .flatMap((id) => store.events(id))
+      .find((event) => event.type === 'session/created' && event.depth === MAX_AGENT_DEPTH);
+    expect(created?.type).toBe('session/created');
+    if (created?.type === 'session/created') {
+      expect(created.tools).not.toContain('subagent');
+      expect(created.tools).not.toContain('start_agent');
+    }
+  });
+
   it('gives the child its parent approval override, which the child cannot loosen', async () => {
     const model = new FakeModel([callTool('subagent', { task: 't' }, 'c1'), say('child'), say('parent')]);
     const { kernel: k, store } = await boot(model);

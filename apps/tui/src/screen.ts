@@ -125,6 +125,8 @@ export class Screen {
       this.atLineStart = text.endsWith('\n');
       return;
     }
+    // Raw streamed text owns the pending line; a previous markdown snapshot flag must not survive.
+    this.partialRedrawable = false;
     const lines = `${this.partial}${text}`.split('\n');
     this.partial = lines.pop() ?? '';
     this.frame(lines.flatMap((line) => wrap(line, this.width)));
@@ -159,7 +161,10 @@ export class Screen {
       this.atLineStart = true;
       return;
     }
-    if (this.partial === '') return;
+    if (this.partial === '') {
+      this.partialRedrawable = false;
+      return;
+    }
     // A redrawable snapshot is not streamed text: its final form is committed by the renderer.
     if (this.partialRedrawable) {
       this.partial = '';
@@ -169,6 +174,7 @@ export class Screen {
     }
     const line = this.partial;
     this.partial = '';
+    this.partialRedrawable = false;
     this.frame(wrap(line, this.width));
   }
 

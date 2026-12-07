@@ -112,6 +112,31 @@ describe('daemon protocol', () => {
     expect(second.events[0]?.seq).toBe(seenSeq + 1);
   });
 
+  it('returns full tool events through session.tool for compact snapshots', async () => {
+    const model = new FakeModel([callTool('echo', { text: 'DETAIL_MARKER' }, 'tool-1'), say('done')]);
+    daemon = await startTestDaemon({ model, tools: [echoTool] });
+    const raw = await daemon.connect();
+    await raw.initialize();
+    const { sessionId } = await raw.client.call('session.create', { cwd: '/tmp' });
+
+    await raw.client.call('turn.submit', { sessionId, text: 'echo it' });
+    await raw.waitFor('turn/completed');
+
+    await expect(raw.client.call('session.tool', { sessionId, callId: 'tool-1' })).resolves.toMatchObject({
+      requested: {
+        type: 'tool/requested',
+        callId: 'tool-1',
+        name: 'echo',
+        args: { text: 'DETAIL_MARKER' },
+      },
+      result: {
+        type: 'tool/result',
+        callId: 'tool-1',
+        result: { status: 'ok', output: { text: 'DETAIL_MARKER' } },
+      },
+    });
+  });
+
   it('accepts only the first of two concurrent approval responses', async () => {
     const model = new FakeModel([callTool('write', { text: 'x' }, 'c1'), say('done')]);
     daemon = await startTestDaemon({ model, tools: [writeTool] });
@@ -187,7 +212,7 @@ describe('daemon protocol', () => {
     expect(resync.events).toEqual([]);
     expect(resync.snapshot?.transcript).toEqual([
       { kind: 'user', text: 'hello' },
-      { kind: 'assistant', text: 'first answer', partial: false },
+      { kind: 'assistant', text: 'first answer', partial: false, source: 'text' },
     ]);
     await next.client.call('turn.submit', { sessionId, text: 'again' });
     await next.waitFor('turn/completed');

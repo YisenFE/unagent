@@ -1,0 +1,22 @@
+[package]
+name = "unagent-tui"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Parallel Ratatui client for unAgent; intended to reach parity with apps/tui"
+
+[dependencies]
+ratatui = "0.29"
+serde_json = "1"
+syntect = { version = "5", features = ["default-themes"] }
+unicode-segmentation = "1.12"
+unicode-width = "0.2"
+
+# Keep local iteration rebuilds quick while avoiding unoptimized string/layout
+# hot paths in the interactive TUI.
+[profile.dev]
+opt-level = 1
+
+# Markdown/syntax highlighting is interactive-path work. Optimize dependencies more.
+[profile.dev.package."*"]
+opt-level = 2

@@ -151,9 +151,9 @@ describe('acceptance: replay (script 6)', () => {
     expect(deriveMessages(stored.events)).toEqual(online.messages);
     expect(online.snapshot.transcript).toEqual([
       { kind: 'user', text: 'hello' },
-      { kind: 'assistant', text: 'calling', partial: false },
+      { kind: 'assistant', text: 'calling', partial: false, source: 'text' },
       { kind: 'tool', callId: 'c1', name: 'echo', status: 'ok', summary: '{"text":"hi"}' },
-      { kind: 'assistant', text: 'done', partial: false },
+      { kind: 'assistant', text: 'done', partial: false, source: 'text' },
     ]);
   });
 });

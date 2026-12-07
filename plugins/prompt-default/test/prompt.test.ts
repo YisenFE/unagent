@@ -121,9 +121,11 @@ describe('layered AGENTS.md prompt files', () => {
     expect(result.section).not.toContain('ROOT_rrrrrr');
   });
 
-  it('includes agent cleanup hygiene in the base prompt', () => {
+  it('includes agent cleanup hygiene and visible tool narration in the base prompt', () => {
     expect(BASE_PROMPT).toContain('close each finished one with agent_close');
     expect(BASE_PROMPT).toContain('use agent_list and close leftovers');
+    expect(BASE_PROMPT).toContain('Before each batch of tool calls');
+    expect(BASE_PROMPT).toContain('not only in reasoning');
   });
 
   it('returns the base prompt when no AGENTS.md exists and appends the section through the builder', async () => {

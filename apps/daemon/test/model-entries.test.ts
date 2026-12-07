@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { modelEntries } from '../src/profile.ts';
+import { DEFAULT_MEMORY_SETTINGS } from '../src/memory-settings.ts';
 import type { Settings } from '../src/settings.ts';
 
 const settings = (models: Settings['models'], providers: Settings['providers'] = []): Settings => ({
   models,
   selectedModel: models[0]?.name ?? 'claude',
   approval: { mode: 'read-only', allowTools: [], denyTools: [] },
+  memory: DEFAULT_MEMORY_SETTINGS,
   providers,
 });
 

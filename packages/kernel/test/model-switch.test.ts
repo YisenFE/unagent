@@ -42,7 +42,7 @@ const openWorkspace: Services['workspace'] = {
   }),
 };
 
-const boot = async (options: { models: ModelEntrySpec[]; selectedModel?: string; store?: MemorySessionStore; model?: ModelProvider; extra?: PluginEntry[]; workspace?: Services['workspace'] }) => {
+const boot = async (options: { models: ModelEntrySpec[]; selectedModel?: string; initialEffort?: string; store?: MemorySessionStore; model?: ModelProvider; extra?: PluginEntry[]; workspace?: Services['workspace'] }) => {
   const { plugins, store } = testProfile({
     model: options.model ?? new FakeModel([]), store: options.store,
     ...(options.workspace === undefined ? {} : { workspace: options.workspace }),
@@ -51,6 +51,7 @@ const boot = async (options: { models: ModelEntrySpec[]; selectedModel?: string;
     plugins: [...plugins, { plugin: commandsCore }, ...(options.extra ?? [])],
     models: options.models,
     ...(options.selectedModel === undefined ? {} : { selectedModel: options.selectedModel }),
+    ...(options.initialEffort === undefined ? {} : { initialEffort: options.initialEffort }),
   });
   kernels.push(kernel);
   return { kernel, store: store as MemorySessionStore };
@@ -184,6 +185,36 @@ describe('switching the model of a session', () => {
     const child = childId === undefined ? undefined : kernel.sessions.get(childId as SessionId);
     expect(child?.depth).toBe(1);
     await expect(child?.setModel('beta', 'user')).rejects.toThrow(/follows its launcher/);
+  });
+
+  it('adopts the persisted [selected_model] effort only before the session logs its own switch', async () => {
+    const alpha = new FakeModel([say('alpha')]);
+    const models = [entry('alpha', alpha)];
+    const kernel = await boot({ model: alpha, models, selectedModel: 'alpha', initialEffort: 'max' });
+
+    // A fresh session starts on the daemon's persisted effort without a synthetic model/changed event.
+    const session = await kernel.kernel.sessions.create({ cwd: '/w' });
+    expect(session.reasoningEffort()).toBe('max');
+    expect(session.info().reasoning).toBe('max');
+    expect(eventsOfType(session.log.events, 'model/changed')).toHaveLength(0);
+  });
+
+  it('sends the initial effort with requests and lets an in-session reset win on resume', async () => {
+    const alpha = new FakeModel([say('alpha one'), say('alpha two')]);
+    const models = [entry('alpha', alpha)];
+    const first = await boot({ model: alpha, models, selectedModel: 'alpha', initialEffort: 'max' });
+    const session = await first.kernel.sessions.create({ cwd: '/w' });
+    await ask(first.kernel, session.id, 'one');
+    expect(alpha.requests.at(-1)?.reasoningEffort).toBe('max');
+
+    // An explicit reset is logged as null and must beat the persisted initial effort on resume.
+    await session.setModel('alpha', 'test', null);
+    expect(session.reasoningEffort()).toBeNull();
+    const second = await boot({ model: alpha, models, selectedModel: 'alpha', initialEffort: 'max', store: first.store });
+    const { session: resumed } = await second.kernel.sessions.resume(session.id);
+    expect(resumed.reasoningEffort()).toBeNull();
+    await ask(second.kernel, resumed.id, 'two');
+    expect(alpha.requests.at(-1)?.reasoningEffort).toBeUndefined();
   });
 
   it('sends the chosen thinking effort with every request and restores it on resume', async () => {

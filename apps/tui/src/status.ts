@@ -88,7 +88,7 @@ const modelRow = (status: StatusState, style: Style): string => {
   if (info === null) {
     return style.yellow('daemon is older than this client: model and usage are unavailable · restart it: pkill -f apps/daemon/src/main.ts');
   }
-  const thinking = `${style.cyan('thinking')} ${info.reasoning === null ? style.dim('default') : style.magenta(sanitize(info.reasoning))}`;
+  const thinking = `${style.cyan('effort')} ${info.reasoning === null ? style.dim('default') : style.magenta(sanitize(info.reasoning))}`;
   const ratio = usage.requests === 0 ? 0 : usage.lastInput / info.contextLimit;
   const fill = contextColor(ratio, style)(percent(ratio));
   const context = `${style.cyan('context')} ${fill} ${style.dim(`${formatTokens(usage.lastInput)}/${formatTokens(info.contextLimit)}`)}`;

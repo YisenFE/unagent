@@ -12,6 +12,8 @@ export interface TuiArgs {
   cwd?: string;
   plain: boolean;
   noDaemon: boolean;
+  /** Interactive renderer: the shipped TypeScript TUI or the parallel Ratatui client. */
+  ui: 'legacy' | 'ratatui';
   help: boolean;
 }
 
@@ -21,6 +23,7 @@ const OPTIONS = {
   cwd: { type: 'string' },
   plain: { type: 'boolean' },
   'no-daemon': { type: 'boolean' },
+  ui: { type: 'string' },
   help: { type: 'boolean', short: 'h' },
 } as const;
 
@@ -34,6 +37,7 @@ Options:
       --session <id>   resume a specific session id
       --cwd <path>     working directory for a new session
       --plain          line-oriented output (pipes/tests, no raw TUI)
+      --ui <name>      interactive UI: legacy (default) or ratatui
       --no-daemon      do not auto-start the background daemon
       --socket <path>  use a non-default daemon socket
   -h, --help           show this help`;
@@ -63,6 +67,10 @@ export const parseTuiArgs = (argv: readonly string[]): TuiArgs => {
 
   const positionalSession = first === 'resume' ? positionals[1] : undefined;
   const session = positionalSession ?? values.session;
+  const ui = values.ui ?? 'legacy';
+  if (ui !== 'legacy' && ui !== 'ratatui') {
+    throw new Error(`unknown --ui "${ui}"; expected "legacy" or "ratatui"`);
+  }
   return {
     command: first === 'resume' || session !== undefined ? 'resume' : 'new',
     session,
@@ -71,6 +79,7 @@ export const parseTuiArgs = (argv: readonly string[]): TuiArgs => {
     cwd: values.cwd,
     plain: values.plain === true,
     noDaemon: values['no-daemon'] === true,
+    ui,
     help: values.help === true,
   };
 };

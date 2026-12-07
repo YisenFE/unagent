@@ -1,3 +1,5 @@
+import { AGENT_LAUNCH_TOOL_NAMES } from '@unagent/contracts';
+
 /**
  * Code/PTC presentation: data-plane tools are hidden from the model's direct
  * tool schemas and documented here as bindings a `run_script` program can call.
@@ -5,7 +7,7 @@
  * plugins and coordinate agents without going through another script.
  */
 
-const CONTROL_TOOLS = new Set([
+const CONTROL_TOOLS = new Set<string>([
   'run_script',
   'plugin_list',
   'plugin_load',
@@ -14,8 +16,7 @@ const CONTROL_TOOLS = new Set([
   'plugin_unload',
   'plugin_call',
   'update_plan',
-  'subagent',
-  'start_agent',
+  ...AGENT_LAUNCH_TOOL_NAMES,
 ]);
 
 export const isCodeDirectTool = (name: string): boolean =>

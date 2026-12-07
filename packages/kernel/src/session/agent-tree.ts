@@ -1,4 +1,5 @@
 import {
+  AGENT_LAUNCH_TOOL_NAMES,
   HarnessError,
   MAIN_AGENT,
   MAX_AGENT_DEPTH,
@@ -23,6 +24,7 @@ import { Team } from './team.ts';
 
 const violation = (message: string): HarnessError => new HarnessError('contract_violation', message);
 const NAME = /^[a-z][a-z0-9-]{0,31}$/;
+const LAUNCH_TOOL_NAMES = new Set<string>(AGENT_LAUNCH_TOOL_NAMES);
 
 export interface ChildPlan {
   task: string;
@@ -48,7 +50,10 @@ export const planChild = async (
   if (depth > MAX_AGENT_DEPTH) throw violation(`agents may nest at most ${MAX_AGENT_DEPTH} levels deep`);
   if (typeof spec.task !== 'string' || spec.task.trim() === '') throw violation('an agent needs a non-empty task');
   const pool = available ?? parent.toolNames();
-  const tools = withWorkflowTools(parent, childTools(spec.tools, pool, kind), pool);
+  const inheritedTools = withWorkflowTools(parent, childTools(spec.tools, pool, kind), pool);
+  // A depth-cap leaf cannot launch another tier; omit the tools so the model,
+  // direct calls and scripts all see one consistent restricted registry.
+  const tools = depth === MAX_AGENT_DEPTH ? inheritedTools.filter((name) => !LAUNCH_TOOL_NAMES.has(name)) : inheritedTools;
   const name = childName(spec.name, taken);
   // Reserved before the first await, so agents started in parallel never pick the same name.
   reserve(name);

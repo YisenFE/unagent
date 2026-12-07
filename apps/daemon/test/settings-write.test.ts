@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ModelChoice } from '@unagent/contracts';
 import { describe, expect, it } from 'vitest';
+import { parseSettings } from '../src/settings.ts';
 import { renderSelectedModel, selectedModelTarget, writeSelectedModel } from '../src/settings-write.ts';
 
 const choice = (overrides: Partial<ModelChoice> = {}): ModelChoice => ({
@@ -67,5 +68,76 @@ describe('writing selected_model back', () => {
     await writeFile(file, text, { mode: 0o600 });
     await writeSelectedModel(file, { name: 'a' });
     expect(await readFile(file, 'utf8')).toBe(text);
+  });
+});
+
+describe('writing reasoning_effort inside [selected_model]', () => {
+  it('adds the effort to the rewritten provider block', () => {
+    const next = renderSelectedModel(FILE, { provider: 'relay', model: 'm' }, 'max');
+    expect(next).toContain('[selected_model]\nprovider = "relay"\nmodel = "m"\nreasoning_effort = "max"\n');
+    // It never revives the legacy [model] table.
+    expect(next).not.toMatch(/^\[model\]\s*$/m);
+  });
+
+  it('replaces an existing effort in the block', () => {
+    const text = '[selected_model]\nname = "a"\nreasoning_effort = "high"\n\n[approval]\nmode = "ask"\n';
+    const next = renderSelectedModel(text, { name: 'a' }, 'max');
+    expect(next).toContain('[selected_model]\nname = "a"\nreasoning_effort = "max"\n');
+    expect(next).toContain('[approval]\nmode = "ask"');
+    expect(next.match(/reasoning_effort/g)).toHaveLength(1);
+  });
+
+  it('removes the effort on an explicit null reset', () => {
+    const text = '[selected_model]\nname = "a"\nreasoning_effort = "high"\n';
+    const next = renderSelectedModel(text, { name: 'a' }, null);
+    expect(next).toBe('[selected_model]\nname = "a"\n');
+  });
+
+  it('clears a stale effort on a model-only switch (undefined), matching the session reset', () => {
+    const text = '[selected_model]\nprovider = "relay"\nmodel = "old"\nreasoning_effort = "max"\n';
+    const next = renderSelectedModel(text, { provider: 'relay', model: 'new' });
+    expect(next).toBe('[selected_model]\nprovider = "relay"\nmodel = "new"\n');
+  });
+
+  it('adds no effort when the block had none and none is given', () => {
+    const text = '[selected_model]\nname = "a"\n[approval]\nmode = "ask"\n';
+    expect(renderSelectedModel(text, { name: 'b' })).toBe('[selected_model]\nname = "b"\n[approval]\nmode = "ask"\n');
+  });
+
+  // Regression: persisting effort used to append a bare `[model] reasoning_effort=...`
+  // table to a file on the provider/new format whose [model] was only a commented
+  // template. parseSettings then failed with "model.base_url is required" and the
+  // daemon could not start. Writing into [selected_model] must keep the file valid.
+  it('never creates a base_url-less [model] table for a provider-format settings file', () => {
+    const userFile = `[selected_model]
+provider = "relay"
+model = "model_api/example-lite"
+
+[providers.relay]
+base_url = "https://relay.example/v1"
+api_key_env = "RELAY_API_KEY"
+
+# [model]
+# base_url = "https://api.deepseek.com"
+# model = "deepseek-flash"
+# reasoning_effort = "high"
+`;
+    const next = renderSelectedModel(userFile, { provider: 'relay', model: 'model_api/example-lite' }, 'max');
+    expect(next).not.toMatch(/^\[model\]\s*$/m);
+    expect(next).toContain('[selected_model]\nprovider = "relay"\nmodel = "model_api/example-lite"\nreasoning_effort = "max"\n');
+    const settings = parseSettings('/Users/tester/.unAgent/settings.toml', next, { RELAY_API_KEY: 'k' });
+    expect(settings.selectedModel).toBe('model-api-example-lite');
+    expect(settings.selectedEffort).toBe('max');
+  });
+
+  it('round-trips an effort choice through an atomic write', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'unagent-effort-'));
+    const file = join(dir, 'settings.toml');
+    await writeFile(file, FILE, { mode: 0o600 });
+    await writeSelectedModel(file, { name: 'deepseek-flash' }, 'high');
+    const text = await readFile(file, 'utf8');
+    expect(text).toContain('[selected_model]\nname = "deepseek-flash"\nreasoning_effort = "high"\n');
+    await writeSelectedModel(file, { name: 'deepseek-flash' }, null);
+    expect(await readFile(file, 'utf8')).not.toContain('reasoning_effort');
   });
 });

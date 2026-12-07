@@ -70,8 +70,10 @@ export interface SessionInit {
   models?: ModelDirectory;
   /** Name of the profile's model, for `/model` to mark: what the session runs until it switches. */
   defaultModel?: string;
-  /** Told after a switch is logged, so the daemon can write it back as `selected_model`. */
-  onModelChange?: (choice: ModelChoice) => void;
+  /** Persisted `[selected_model].reasoning_effort`, adopted only before the session's own switch. */
+  initialEffort?: string;
+  /** Told after a switch is logged, so the daemon can write model/effort back to settings.toml. */
+  onModelChange?: (choice: ModelChoice, effort: string | null | undefined) => void;
   /** Plugin event registry, passed to model steps for compaction salvage writes. */
   pluginEvents?: PluginEventRegistry;
 }
@@ -119,6 +121,7 @@ export class Session {
     this.presentationValue = latestPresentation(init.log.events) ?? 'native';
     this.modelSwitch = new ModelSwitcher({
       scope: init.scope, log: init.log, contextLimit: init.config.maxContextTokens,
+      initialEffort: init.initialEffort,
       ...(init.models === undefined ? {} : { directory: init.models }),
       ...(init.defaultModel === undefined ? {} : { defaultModel: init.defaultModel }),
       ...(init.onModelChange === undefined ? {} : { onChange: init.onModelChange }),

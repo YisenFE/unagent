@@ -9,7 +9,7 @@ export interface ProviderEntry {
   apiKey?: string;
   apiKeyEnv?: string;
   headers?: Record<string, string>;
-  /** Only ids matching these globs reach `/model`; without it, experimental and router models are dropped. */
+  /** Only ids matching these globs reach `/model`; omitted keeps every discovered model. */
   allow?: string[];
   /** Window for a model the endpoint does not describe; the daemon default otherwise. */
   contextWindow?: number;

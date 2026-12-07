@@ -10,10 +10,12 @@ export interface ModelSwitcherOptions {
   directory?: ModelDirectory;
   /** Name of the profile's model, shown by `/model` until the session switches. */
   defaultModel?: string;
+  /** Persisted `[selected_model].reasoning_effort` for a fresh top-level session. */
+  initialEffort?: string;
   /** The limit the session starts with, before any switch. */
   contextLimit: number;
-  /** Told after the switch is logged, so the daemon can remember it as `selected_model`. */
-  onChange?: (choice: ModelChoice) => void;
+  /** Told after the switch is logged, so the daemon can persist model and effort. */
+  onChange?: (choice: ModelChoice, effort: string | null | undefined) => void;
 }
 
 /**
@@ -35,7 +37,9 @@ export class ModelSwitcher {
     this.options = options;
     const latest = latestModel(options.log.events);
     this.value = latest?.model ?? null;
-    this.effortValue = latest?.effort;
+    // A logged switch (including an explicit reset to null) always wins; only a
+    // fresh session with no model/changed event adopts the persisted selection effort.
+    this.effortValue = latest === null ? options.initialEffort : latest.effort;
     this.limit = options.contextLimit;
   }
 
@@ -122,6 +126,6 @@ export class ModelSwitcher {
       type: 'model/changed', model: opened.choice.name, provider: opened.choice.provider,
       contextWindow: opened.choice.contextWindow, ...(effort === undefined ? {} : { effort }), reasoning, by,
     });
-    this.options.onChange?.(opened.choice);
+    this.options.onChange?.(opened.choice, effort);
   }
 }

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { SETTINGS_TEMPLATE, applyEnvOverrides, defaultProfile, loadSettings, parseSettings } from '../src/index.ts';
+import { DEFAULT_MEMORY_SETTINGS, readMemorySettings } from '../src/memory-settings.ts';
 
 const tempDir = async (): Promise<string> => mkdtemp(join(tmpdir(), 'unagent-settings-'));
 const MODEL = '[model]\nbase_url = "https://api.deepseek.com"\nmodel = "deepseek-flash"\napi_key = "sk-secret"\n';
@@ -37,6 +38,7 @@ describe('settings.toml', () => {
       }],
       selectedModel: 'default',
       approval: { mode: 'allow-all', allowTools: [], denyTools: ['shell'] },
+      memory: DEFAULT_MEMORY_SETTINGS,
     });
     // No [agent] table: the loop runs without a step limit.
     expect(defaultProfile('/data', settings).find((entry) => entry.plugin.name === 'loop-default')?.config).toBeUndefined();
@@ -52,6 +54,7 @@ describe('settings.toml', () => {
       models: [{ name: 'default', plugin: 'model-openai-compat', description: '', contextWindow: 1_000_000, config: { baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash', apiKey: 'sk-secret' } }],
       selectedModel: 'default',
       approval: { mode: 'read-only', allowTools: [], denyTools: [] },
+      memory: DEFAULT_MEMORY_SETTINGS,
     });
   });
 
@@ -96,10 +99,30 @@ describe('settings.toml', () => {
       models: [{ name: 'default', plugin: 'model-openai-compat', description: '', contextWindow: 500_000, config: { baseUrl: 'https://api.deepseek.com', model: 'deepseek-v4-pro', apiKey: 'sk-old', thinking: 'disabled' } }],
       selectedModel: 'default',
       approval: { mode: 'ask', allowTools: [], denyTools: ['shell'] },
+      memory: DEFAULT_MEMORY_SETTINGS,
     });
     expect((await stat(file)).mode & 0o777).toBe(0o600);
     const again = await loadSettings(file);
     expect(again.status === 'loaded' && again.warnings).toEqual([]);
+  });
+
+  it('reads an effort pinned under [selected_model] for either selection form', () => {
+    const provider = `[providers.relay]
+base_url = "https://relay.example/v1"
+api_key_env = "RELAY_KEY"
+[selected_model]
+provider = "relay"
+model = "model_api/example-lite"
+reasoning_effort = "max"
+`;
+    expect(parse(provider).selectedEffort).toBe('max');
+    const named = parse(`[models.a]\nbase_url = "https://x"\nmodel = "m"\napi_key_env = "K"\n[selected_model]\nname = "a"\nreasoning_effort = "high"\n`);
+    expect(named.selectedEffort).toBe('high');
+    // Absent for the inline string form and when simply omitted.
+    expect(parse('selected_model = "a"\n[models.a]\nbase_url = "x"\nmodel = "m"\napi_key_env = "K"\n').selectedEffort).toBeUndefined();
+    expect(parse(provider.replace('reasoning_effort = "max"\n', '')).selectedEffort).toBeUndefined();
+    expect(() => parse(provider.replace('"max"', '7'))).toThrow('selected_model.reasoning_effort must be a non-empty string');
+    expect(() => parse(provider.replace('"max"', '""'))).toThrow('selected_model.reasoning_effort must be a non-empty string');
   });
 
   it('lets environment variables override single fields', () => {
@@ -108,5 +131,158 @@ describe('settings.toml', () => {
       baseUrl: 'https://api.deepseek.com', model: 'deepseek-v4-pro', apiKeyEnv: 'DS_KEY',
     });
     expect(applyEnvOverrides(settings, {})).toEqual(settings);
+  });
+});
+
+describe('[memory] settings', () => {
+  it('fills every default when [memory] is absent', () => {
+    expect(parse(MODEL).memory).toEqual({
+      mode: 'manual',
+      useMemories: true,
+      registerTools: true,
+      maxSectionChars: 12_000,
+      extraction: {
+        enabled: false,
+        maxSessionAgeDays: 30,
+        minSessionIdleHours: 6,
+        maxSessionsPerTick: 2,
+        redactSecrets: true,
+      },
+      consolidation: {
+        enabled: false,
+        maxRecords: 128,
+        cooldownMinutes: 60,
+        summaryMaxChars: 10_000,
+      },
+    });
+    expect(parse(MODEL).memory).toBe(DEFAULT_MEMORY_SETTINGS);
+  });
+
+  it('parses snake_case TOML keys into camelCase settings', () => {
+    const settings = parse(`${MODEL}
+[memory]
+mode = "auto"
+use_memories = false
+register_tools = false
+max_section_chars = 20000
+
+[memory.extraction]
+enabled = true
+max_session_age_days = 7
+min_session_idle_hours = 1.5
+max_sessions_per_tick = 4
+redact_secrets = false
+
+[memory.consolidation]
+enabled = true
+max_records = 64
+cooldown_minutes = 30
+summary_max_chars = 5000
+`);
+    expect(settings.memory).toEqual({
+      mode: 'auto',
+      useMemories: false,
+      registerTools: false,
+      maxSectionChars: 20_000,
+      extraction: {
+        enabled: true,
+        maxSessionAgeDays: 7,
+        minSessionIdleHours: 1.5,
+        maxSessionsPerTick: 4,
+        redactSecrets: false,
+      },
+      consolidation: {
+        enabled: true,
+        maxRecords: 64,
+        cooldownMinutes: 30,
+        summaryMaxChars: 5000,
+      },
+    });
+  });
+
+  it('fills defaults inside partial tables and accepts boundary values', () => {
+    const settings = parse(`${MODEL}
+[memory]
+mode = "off"
+max_section_chars = 1000
+
+[memory.extraction]
+min_session_idle_hours = 0
+
+[memory.consolidation]
+max_records = 1000
+cooldown_minutes = 10080
+summary_max_chars = 100000
+`);
+    expect(settings.memory.mode).toBe('off');
+    expect(settings.memory.maxSectionChars).toBe(1000);
+    expect(settings.memory.useMemories).toBe(true);
+    expect(settings.memory.extraction).toMatchObject({ minSessionIdleHours: 0, maxSessionAgeDays: 30 });
+    expect(settings.memory.consolidation).toMatchObject({ maxRecords: 1000, cooldownMinutes: 10080, summaryMaxChars: 100_000 });
+    const upper = parse(`${MODEL}[memory]\nmax_section_chars = 100000\n[memory.extraction]\nmax_session_age_days = 365\nmin_session_idle_hours = 168\nmax_sessions_per_tick = 20\n`);
+    expect(upper.memory.maxSectionChars).toBe(100_000);
+    expect(upper.memory.extraction).toMatchObject({ maxSessionAgeDays: 365, minSessionIdleHours: 168, maxSessionsPerTick: 20 });
+  });
+
+  it('ignores unknown keys like the other settings sections', () => {
+    expect(() => parse(`${MODEL}[memory]\nfuture_flag = true\n[memory.extraction]\nunknown = 1\n`)).not.toThrow();
+  });
+
+  it('documents the defaults in SETTINGS_TEMPLATE', () => {
+    expect(SETTINGS_TEMPLATE).toContain('[memory]');
+    expect(SETTINGS_TEMPLATE).toContain('mode = "manual"');
+    expect(SETTINGS_TEMPLATE).toContain('max_section_chars = 12000');
+    expect(SETTINGS_TEMPLATE).toContain('[memory.extraction]');
+    expect(SETTINGS_TEMPLATE).toContain('[memory.consolidation]');
+  });
+
+  it('rejects invalid mode, table and boolean/number types with file and [memory] path', () => {
+    const bad = (toml: string) => expect(() => parse(`${MODEL}\n${toml}`));
+    bad('[memory]\nmode = "maybe"').toThrow(/s\.toml: \[memory\] mode must be one of off, manual, assist, auto/);
+    bad('[memory]\nmode = 3').toThrow(/s\.toml: \[memory\] mode must be one of/);
+    expect(() => readMemorySettings('s.toml', 'manual')).toThrow(/s\.toml: \[memory\] must be a table/);
+    expect(() => readMemorySettings('s.toml', [])).toThrow(/s\.toml: \[memory\] must be a table/);
+    bad('[memory]\nuse_memories = "yes"').toThrow(/s\.toml: \[memory\] use_memories must be true or false/);
+    bad('[memory]\nregister_tools = 1').toThrow(/s\.toml: \[memory\] register_tools must be true or false/);
+    bad('[memory]\nmax_section_chars = 12.5').toThrow(/s\.toml: \[memory\] max_section_chars must be an integer/);
+    bad('[memory]\nmax_section_chars = 999').toThrow(/s\.toml: \[memory\] max_section_chars must be between 1000 and 100000/);
+    bad('[memory]\nmax_section_chars = 100001').toThrow(/between 1000 and 100000/);
+  });
+
+  it('rejects invalid [memory.extraction] values with the nested path', () => {
+    const bad = (toml: string) => expect(() => parse(`${MODEL}\n${toml}`));
+    bad('[memory.extraction]\nenabled = "yes"').toThrow(/s\.toml: \[memory\.extraction\] enabled must be true or false/);
+    bad('[memory.extraction]\nmax_session_age_days = 0').toThrow(/\[memory\.extraction\] max_session_age_days must be between 1 and 365/);
+    bad('[memory.extraction]\nmax_session_age_days = 366').toThrow(/between 1 and 365/);
+    bad('[memory.extraction]\nmax_session_age_days = 1.5').toThrow(/max_session_age_days must be an integer/);
+    bad('[memory.extraction]\nmin_session_idle_hours = "6"').toThrow(/min_session_idle_hours must be a number/);
+    bad('[memory.extraction]\nmin_session_idle_hours = -0.1').toThrow(/min_session_idle_hours must be between 0 and 168/);
+    bad('[memory.extraction]\nmin_session_idle_hours = 169').toThrow(/between 0 and 168/);
+    bad('[memory.extraction]\nmax_sessions_per_tick = 0').toThrow(/max_sessions_per_tick must be between 1 and 20/);
+    bad('[memory.extraction]\nredact_secrets = 0').toThrow(/redact_secrets must be true or false/);
+    bad('[memory]\nextraction = []').toThrow(/\[memory\.extraction\] must be a table/);
+  });
+
+  it('rejects invalid [memory.consolidation] values with the nested path', () => {
+    const bad = (toml: string) => expect(() => parse(`${MODEL}\n${toml}`));
+    bad('[memory.consolidation]\nenabled = 1').toThrow(/\[memory\.consolidation\] enabled must be true or false/);
+    bad('[memory.consolidation]\nmax_records = 0').toThrow(/max_records must be between 1 and 1000/);
+    bad('[memory.consolidation]\nmax_records = 1001').toThrow(/between 1 and 1000/);
+    bad('[memory.consolidation]\nmax_records = 12.5').toThrow(/max_records must be an integer/);
+    bad('[memory.consolidation]\ncooldown_minutes = 0').toThrow(/cooldown_minutes must be between 1 and 10080/);
+    bad('[memory.consolidation]\ncooldown_minutes = 10081').toThrow(/between 1 and 10080/);
+    bad('[memory.consolidation]\nsummary_max_chars = 999').toThrow(/summary_max_chars must be between 1000 and 100000/);
+    bad('[memory.consolidation]\nsummary_max_chars = "many"').toThrow(/summary_max_chars must be an integer/);
+    bad('[memory]\nconsolidation = false').toThrow(/\[memory\.consolidation\] must be a table/);
+  });
+
+  it('throws config_invalid carrying the given file name', () => {
+    try {
+      readMemorySettings('/home/u/.unAgent/settings.toml', { mode: 'nope' });
+      throw new Error('expected readMemorySettings to throw');
+    } catch (error) {
+      expect((error as { code?: string }).code).toBe('config_invalid');
+      expect((error as Error).message).toMatch(/^\/home\/u\/\.unAgent\/settings\.toml: \[memory\] /);
+    }
   });
 });

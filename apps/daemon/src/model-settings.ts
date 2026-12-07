@@ -85,6 +85,20 @@ const readSelected = (file: string, raw: unknown): string | undefined => {
   return name as string;
 };
 
+/**
+ * `[selected_model] reasoning_effort = "high"`: the effort fresh top-level sessions
+ * start with. Absent (or the inline string form) leaves the endpoint/plugin default.
+ * The level is not checked against the ladder here: discovery may be offline, and
+ * `/model <name> <effort>` performs ladder validation for live switches.
+ */
+const readSelectedEffort = (file: string, raw: unknown): string | undefined => {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined;
+  const effort = (raw as Record<string, unknown>).reasoning_effort;
+  if (effort === undefined) return undefined;
+  if (typeof effort !== 'string' || effort === '') fail(file, 'selected_model.reasoning_effort must be a non-empty string');
+  return effort as string;
+};
+
 /** The `[models.x]` entry a `[selected_model] provider + model` pair means: the endpoint's config, one model id. */
 export const entryFromProvider = (provider: ProviderEntry, id: string): ModelEntry => ({
   name: modelNameFor(id),
@@ -119,9 +133,10 @@ const legacySelection = (file: string, legacy: ModelEntry | undefined): string =
  */
 export const readModels = (
   file: string, root: Record<string, unknown>, builtins: Record<string, PluginDefinition<unknown>>, legacy?: ModelEntry,
-): { models: ModelEntry[]; selectedModel: string; providers: ProviderEntry[] } => {
+): { models: ModelEntry[]; selectedModel: string; selectedEffort?: string; providers: ProviderEntry[] } => {
   const models = Object.entries(root.models === undefined ? {} : table(file, root.models, 'models')).map(([name, raw]) => readEntry(file, name, raw, builtins));
   const providers = readProviders(file, root.providers, builtins);
+  const selectedEffort = readSelectedEffort(file, root.selected_model);
   if (legacy !== undefined) {
     if (models.some((model) => model.name === legacy.name)) fail(file, `[model] and [models.${legacy.name}] both define the "${legacy.name}" model; keep one`);
     models.unshift(legacy);
@@ -138,7 +153,7 @@ export const readModels = (
     // A hand-written `[models.<same name>]` keeps its own endpoint, so the note above still
     // holds: `[selected_model]` decides which model runs, not which config that name means.
     if (!models.some((model) => model.name === entry.name)) models.push(entry);
-    return { models, selectedModel: entry.name, providers };
+    return { models, selectedModel: entry.name, ...(selectedEffort === undefined ? {} : { selectedEffort }), providers };
   }
   if (models.length === 0) {
     fail(file, 'no model is configured: add [providers.<name>] + [selected_model] provider/model, or a [models.<name>] table plus [selected_model]');
@@ -149,7 +164,7 @@ export const readModels = (
   if (!models.some((model) => model.name === selected)) {
     fail(file, `selected_model "${selected}" is not one of the configured models: ${models.map((model) => model.name).join(', ')}`);
   }
-  return { models, selectedModel: selected, providers };
+  return { models, selectedModel: selected, ...(selectedEffort === undefined ? {} : { selectedEffort }), providers };
 };
 
 /** The entry the main agent runs on. */

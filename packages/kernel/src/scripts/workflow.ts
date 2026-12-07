@@ -1,3 +1,4 @@
+import { MAX_AGENT_DEPTH } from '@unagent/contracts';
 import type { SessionEvent } from '@unagent/contracts';
 
 /** A turn works in workflow mode when any input it takes asked for it. */
@@ -22,6 +23,8 @@ export const WORKFLOW_NOTE = [
   '  Use agent_send in a later script for follow-up work. For one-shot agents, call agent_close in the same script after their answers are integrated; never leave finished agents idle.',
   '  Before your final answer, call agent_list and close any leftover agents from direct calls or earlier scripts unless the user asked to keep them.',
   '  Agents you start in this mode work the same way: they get run_script with the tools you give them and orchestrate their own tool calls.',
+  '  If a child should delegate too, include subagent in its explicit tools and in any run_script tools list that calls it; omit its tools to inherit all of yours.',
+  '  Nesting is capped at ' + MAX_AGENT_DEPTH + ' delegation tiers below main; the deepest leaf does not receive subagent or start_agent.',
   '- Do tool work in scripts too: chain dependent steps (find, read, extract), branch on results in code, run independent calls in parallel, and return only what you need.',
   '- Before every tool call, check whether it and the steps after it can be one run_script. If they can, write the script.',
   '- A script must combine at least two calls. For a single call, call the tool directly: a one-call script only adds an approval and a process.',

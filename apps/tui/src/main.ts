@@ -7,6 +7,7 @@ import { computeBuildId, defaultSocketPath, unagentHome } from '@unagent/protoco
 import { TuiApp } from './app.ts';
 import { CLI_USAGE, parseTuiArgs } from './args.ts';
 import { ensureDaemon, type LaunchResult } from './daemon-launcher.ts';
+import { launchRatatui } from './ratatui-launcher.ts';
 import { fetchSessionSummaries, pickSession } from './session-picker.ts';
 
 let values: ReturnType<typeof parseTuiArgs>;
@@ -101,6 +102,16 @@ if (values.pickSession) {
   const picked = await pickSession({ sessions: summaries, cwd, input: process.stdin, output: process.stdout });
   if (picked === null) process.exit(0);
   sessionId = picked;
+}
+
+if (values.ui === 'ratatui') {
+  const exitCode = await launchRatatui({
+    socketPath,
+    cwd,
+    ...(sessionId === undefined ? {} : { sessionId }),
+    pickSession: values.pickSession,
+  });
+  process.exit(exitCode);
 }
 
 const app = new TuiApp({

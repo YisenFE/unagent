@@ -45,14 +45,12 @@ interface Cached {
 }
 
 const TIMEOUT_MS = 5_000;
-// A router picks a model for you and experiments move under your feet: both are opt-in via `allow`.
-const DENY = [/experimental/i, /^auto_model\//i];
 
 const glob = (pattern: string): RegExp => new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`, 'i');
 
 const allowed = (id: string, allow: readonly string[] | undefined): boolean => {
-  if (allow === undefined || allow.length === 0) return !DENY.some((pattern) => pattern.test(id));
-  return allow.some((pattern) => glob(pattern).test(id));
+  // Discovery is unfiltered unless the operator explicitly supplies an `allow` whitelist.
+  return allow === undefined || allow.length === 0 || allow.some((pattern) => glob(pattern).test(id));
 };
 
 const text = (value: unknown): string | undefined => (typeof value === 'string' && value !== '' ? value : undefined);

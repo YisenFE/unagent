@@ -1,0 +1,2291 @@
+use std::collections::{HashMap, HashSet};
+use std::io::Write;
+use std::os::unix::net::UnixStream;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use serde_json::{json, Value};
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthChar;
+
+const MAX_ROWS: usize = 1_000;
+const RESUME_HISTORY_ROW_LIMIT: usize = 200;
+pub const AGENT_PANEL_WINDOW: usize = 4;
+
+fn now_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn plain_rows(text: impl AsRef<str>, tone: Tone) -> Vec<Row> {
+    let text = text.as_ref();
+    let mut rows = text
+        .lines()
+        .map(|line| Row {
+            text: line.to_string(),
+            tone,
+            kind: RowKind::Plain,
+            block_id: None,
+            duration_ms: None,
+        })
+        .collect::<Vec<_>>();
+    if text.is_empty() {
+        rows.push(Row {
+            text: String::new(),
+            tone,
+            kind: RowKind::Plain,
+            block_id: None,
+            duration_ms: None,
+        });
+    }
+    rows
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    Normal,
+    User,
+    Dim,
+    Tool,
+    Ok,
+    Error,
+    Warn,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RowKind {
+    #[default]
+    Plain,
+    Markdown,
+    Reasoning,
+    Tool,
+}
+
+#[derive(Debug, Clone)]
+pub struct Row {
+    pub text: String,
+    pub tone: Tone,
+    pub kind: RowKind,
+    pub block_id: Option<String>,
+    pub duration_ms: Option<u128>,
+}
+
+#[derive(Debug, Clone)]
+pub struct BlockRegion {
+    pub id: String,
+    pub y: u16,
+    pub height: u16,
+}
+
+#[derive(Debug, Clone)]
+pub struct TranscriptRenderCache {
+    pub fingerprint: u64,
+    pub lines: Vec<ratatui::text::Line<'static>>,
+    pub blocks: Vec<(String, usize, usize)>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct AgentHistoryView {
+    pub id: String,
+    pub name: String,
+    pub rows: Vec<Row>,
+    /// Number of wrapped output lines held above the latest edge.
+    pub scroll: usize,
+    pub error: Option<String>,
+    pub running_tools: HashSet<String>,
+    pub nested_tools: HashSet<String>,
+}
+
+#[derive(Debug, Clone)]
+struct PendingAgentHistory {
+    id: String,
+    name: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct Approval {
+    pub request_id: String,
+    pub title: String,
+    pub session_id: Option<String>,
+}
+
+pub struct App {
+    pub cwd: String,
+    pub model: Option<String>,
+    pub reasoning: Option<String>,
+    pub context_limit: Option<u64>,
+    pub approval_mode: Option<String>,
+    pub presentation: Option<String>,
+    pub requests: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub reasoning_tokens: u64,
+    pub cache_read: u64,
+    pub cache_base: u64,
+    pub last_input_tokens: u64,
+    pub started_at: Instant,
+    pub session_id: String,
+    pub last_seq: u64,
+    pub rows: Vec<Row>,
+    pub call_names: HashMap<String, String>,
+    pub running: bool,
+    pub pending: Option<Approval>,
+    pub input: String,
+    pub cursor: usize,
+    /// Number of wrapped transcript lines held above the latest line.
+    pub backlog: usize,
+    pub stream_text: String,
+    pub stream_reasoning: String,
+    pub tick: usize,
+    pub should_exit: bool,
+    pub mouse_capture: bool,
+    pub last_ctrl_c: Option<Instant>,
+    pub composer_x: u16,
+    pub composer_y: u16,
+    pub composer_width: u16,
+    pub composer_scroll: usize,
+    pub composer_cursor_line: usize,
+    pub composer_line_bounds: Vec<(usize, usize)>,
+    pub selection_anchor: Option<usize>,
+    pub expanded_blocks: HashSet<String>,
+    pub block_regions: Vec<BlockRegion>,
+    pub transcript_render_cache: Option<TranscriptRenderCache>,
+    pub commands: Vec<Value>,
+    pub agents: Vec<Value>,
+    pub command_index: usize,
+    pub confirmed_command: Option<String>,
+    pub command_input_waiters: Vec<u64>,
+    pub command_menu: Option<Value>,
+    pub menu_index: usize,
+    pub menu_filter: String,
+    pub agent_picker_open: bool,
+    /// Row 0 is main; rows 1..=panel_agents().len() are agents.
+    pub agent_picker_index: usize,
+    pub agent_panel_offset: usize,
+    pub agent_panel_tab: String,
+    pub agent_history: Option<AgentHistoryView>,
+    pending_agent_history: HashMap<u64, PendingAgentHistory>,
+    pending_tool_details: HashMap<u64, String>,
+    tool_details_loaded: HashSet<String>,
+    pub pending_commands: HashSet<u64>,
+    pub running_tools: HashSet<String>,
+    pub nested_tools: HashSet<String>,
+    pub transcript_window_start: usize,
+    pub transcript_origin_x: u16,
+    pub transcript_origin_y: u16,
+    pub transcript_lines: Vec<String>,
+    pub transcript_selection_anchor: Option<(usize, u16)>,
+    pub transcript_selection_head: Option<(usize, u16)>,
+    pub reasoning_started_at: Option<Instant>,
+    last_click_at: Option<Instant>,
+    last_click_position: (u16, u16),
+    click_count: u8,
+    writer: UnixStream,
+    next_rpc_id: u64,
+}
+
+impl App {
+    pub fn new(cwd: String, writer: UnixStream, attach: Value) -> Self {
+        let mut app = Self {
+            cwd,
+            model: None,
+            reasoning: None,
+            context_limit: None,
+            approval_mode: None,
+            presentation: None,
+            requests: 0,
+            input_tokens: 0,
+            output_tokens: 0,
+            reasoning_tokens: 0,
+            cache_read: 0,
+            cache_base: 0,
+            last_input_tokens: 0,
+            started_at: Instant::now(),
+            session_id: String::new(),
+            last_seq: 0,
+            rows: Vec::new(),
+            call_names: HashMap::new(),
+            running: false,
+            pending: None,
+            input: String::new(),
+            cursor: 0,
+            backlog: 0,
+            stream_text: String::new(),
+            stream_reasoning: String::new(),
+            tick: 0,
+            should_exit: false,
+            mouse_capture: true,
+            last_ctrl_c: None,
+            composer_x: 0,
+            composer_y: 0,
+            composer_width: 0,
+            composer_scroll: 0,
+            composer_cursor_line: 0,
+            composer_line_bounds: Vec::new(),
+            selection_anchor: None,
+            expanded_blocks: HashSet::new(),
+            block_regions: Vec::new(),
+            transcript_render_cache: None,
+            commands: Vec::new(),
+            agents: Vec::new(),
+            running_tools: HashSet::new(),
+            nested_tools: HashSet::new(),
+            command_index: 0,
+            confirmed_command: None,
+            command_input_waiters: Vec::new(),
+            command_menu: None,
+            menu_index: 0,
+            menu_filter: String::new(),
+            agent_picker_open: false,
+            agent_picker_index: 0,
+            agent_panel_offset: 0,
+            agent_panel_tab: "subagents".to_string(),
+            agent_history: None,
+            pending_agent_history: HashMap::new(),
+            pending_tool_details: HashMap::new(),
+            tool_details_loaded: HashSet::new(),
+            pending_commands: HashSet::new(),
+            transcript_window_start: 0,
+            transcript_origin_x: 0,
+            transcript_origin_y: 0,
+            transcript_lines: Vec::new(),
+            transcript_selection_anchor: None,
+            transcript_selection_head: None,
+            reasoning_started_at: None,
+            last_click_at: None,
+            last_click_position: (0, 0),
+            click_count: 0,
+            writer,
+            next_rpc_id: 100,
+        };
+        app.apply_attach(attach);
+        let cwd_display = app.cwd.clone();
+        app.push_line(format!("connected · cwd {cwd_display}"), Tone::Dim);
+        app
+    }
+
+    fn prune_rows(&mut self) {
+        if self.rows.len() > MAX_ROWS {
+            let extra = self.rows.len() - MAX_ROWS;
+            self.rows.drain(..extra);
+        }
+    }
+
+    pub fn push_line(&mut self, text: impl Into<String>, tone: Tone) {
+        let text = text.into();
+        for line in text.lines() {
+            self.rows.push(Row {
+                text: line.to_string(),
+                tone,
+                kind: RowKind::Plain,
+                block_id: None,
+                duration_ms: None,
+            });
+        }
+        if text.is_empty() {
+            self.rows.push(Row {
+                text: String::new(),
+                tone,
+                kind: RowKind::Plain,
+                block_id: None,
+                duration_ms: None,
+            });
+        }
+        self.prune_rows();
+    }
+
+    pub fn handle_server_message(&mut self, message: Value) {
+        if message.get("method").and_then(Value::as_str).is_none() {
+            self.handle_rpc_response(message);
+            return;
+        }
+        if let Some(error) = message.get("error") {
+            self.push_line(format!("RPC error: {error}"), Tone::Error);
+            return;
+        }
+        let Some(method) = message.get("method").and_then(Value::as_str) else {
+            return;
+        };
+        let params = message.get("params").cloned().unwrap_or(Value::Null);
+        match method {
+            "session.event" => {
+                if let Some(event) = params.get("event") {
+                    self.apply_event(event);
+                }
+            }
+            "session.delta" => {
+                if let Some(text) = params.get("text").and_then(Value::as_str) {
+                    self.stream_text.push_str(text);
+                    self.backlog = 0;
+                }
+            }
+            "session.reasoning" => {
+                if params.get("text").and_then(Value::as_str).is_some()
+                    && self.reasoning_started_at.is_none()
+                {
+                    self.reasoning_started_at = Some(Instant::now());
+                }
+                if let Some(text) = params.get("text").and_then(Value::as_str) {
+                    self.stream_reasoning.push_str(text);
+                    if self.stream_reasoning.len() > 12_000 {
+                        let start = self.stream_reasoning.floor_char_boundary(4_000);
+                        self.stream_reasoning.drain(..start);
+                    }
+                }
+            }
+            "agent.changed" => {
+                let change = params
+                    .get("change")
+                    .and_then(Value::as_str)
+                    .unwrap_or("opened");
+                if let Some(agent) = params.get("subagent").cloned() {
+                    self.upsert_agent(agent, change);
+                }
+            }
+            "agent.event" => {
+                let for_session = params.get("sessionId").and_then(Value::as_str);
+                if for_session.is_none_or(|id| id == self.session_id) {
+                    if let Some(agent) = params.get("subagent").cloned() {
+                        let event = params.get("event").cloned().unwrap_or(Value::Null);
+                        self.apply_agent_event(agent, &event);
+                    }
+                }
+            }
+            _ => {}
+        }
+        self.prune_rows();
+    }
+
+    fn apply_attach(&mut self, result: Value) {
+        if let Some(subagents) = result.get("subagents").and_then(Value::as_array) {
+            self.agents = subagents.clone();
+        }
+        self.session_id = result
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown")
+            .to_string();
+        // Keep last_seq at zero while replaying attach events: apply_event uses it
+        // for live-notification deduplication and would otherwise skip every event.
+        self.last_seq = 0;
+        self.running = result.get("state").and_then(Value::as_str) == Some("running");
+        if let Some(info) = result.get("info") {
+            self.model = info
+                .get("model")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            self.reasoning = Some(
+                info.get("reasoning")
+                    .and_then(Value::as_str)
+                    .unwrap_or("default")
+                    .to_string(),
+            );
+            self.context_limit = info
+                .get("contextLimit")
+                .and_then(Value::as_u64)
+                .or_else(|| info.get("contextWindow").and_then(Value::as_u64));
+            self.approval_mode = info
+                .get("approval")
+                .and_then(|approval| approval.get("mode"))
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            self.presentation = info
+                .get("presentation")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+        }
+
+        let mut replayed_events = false;
+        if let Some(snapshot) = result.get("snapshot").filter(|v| !v.is_null()) {
+            if let Some(usage) = snapshot.get("usage") {
+                self.apply_usage(usage);
+            }
+            if let Some(items) = snapshot.get("transcript").and_then(Value::as_array) {
+                let mut snapshot_rows = items
+                    .iter()
+                    .flat_map(Self::rows_from_snapshot_item)
+                    .collect::<Vec<_>>();
+                if snapshot_rows.len() > RESUME_HISTORY_ROW_LIMIT {
+                    let omit = snapshot_rows.len() - RESUME_HISTORY_ROW_LIMIT;
+                    snapshot_rows.drain(..omit);
+                    snapshot_rows.insert(
+                        0,
+                        Row {
+                            text: format!(
+                                "… omitted {omit} older transcript entries; the complete session remains in the local event log"
+                            ),
+                            tone: Tone::Dim,
+                            kind: RowKind::Plain,
+                            block_id: None,
+                            duration_ms: None,
+                        },
+                    );
+                }
+                self.rows = snapshot_rows;
+                for item in items {
+                    if item.get("kind").and_then(Value::as_str) == Some("tool")
+                        && item.get("status").and_then(Value::as_str) == Some("pending")
+                    {
+                        if let Some(call_id) = item.get("callId").and_then(Value::as_str) {
+                            self.running_tools.insert(call_id.to_string());
+                        }
+                    }
+                }
+            }
+            if let Some(approvals) = snapshot.get("pendingApprovals").and_then(Value::as_array) {
+                if let Some(approval) = approvals.first() {
+                    self.pending = Some(Approval {
+                        request_id: str_field(approval, "requestId")
+                            .unwrap_or_default()
+                            .to_string(),
+                        title: format!(
+                            "{} {}",
+                            str_field(approval, "name").unwrap_or("tool"),
+                            preview(approval.get("args").unwrap_or(&Value::Null), 100)
+                        ),
+                        session_id: None,
+                    });
+                }
+            }
+        } else if let Some(events) = result.get("events").and_then(Value::as_array) {
+            replayed_events = true;
+            for event in events {
+                self.apply_event(event);
+            }
+        }
+        self.last_seq = result
+            .get("lastSeq")
+            .and_then(Value::as_u64)
+            .unwrap_or(self.last_seq);
+        if replayed_events {
+            let replayed_tool_ids = self
+                .rows
+                .iter()
+                .filter(|row| row.kind == RowKind::Tool)
+                .filter_map(|row| row.block_id.clone())
+                .collect::<Vec<_>>();
+            self.tool_details_loaded.extend(replayed_tool_ids);
+        }
+
+        if self.pending.is_none() {
+            for agent in &self.agents {
+                let Some(approval) = agent.pointer("/pendingApprovals/0") else {
+                    continue;
+                };
+                let agent_id = Self::agent_id(agent).to_string();
+                let agent_name = Self::agent_reference(agent)
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("agent");
+                self.pending = Some(Approval {
+                    request_id: str_field(approval, "requestId")
+                        .unwrap_or_default()
+                        .to_string(),
+                    title: format!(
+                        "[{agent_name}] {} {}",
+                        str_field(approval, "name").unwrap_or("tool"),
+                        preview(approval.get("args").unwrap_or(&Value::Null), 100)
+                    ),
+                    session_id: Some(agent_id),
+                });
+                break;
+            }
+        }
+        self.prune_rows();
+    }
+
+    fn apply_usage(&mut self, usage: &Value) {
+        self.requests = usage
+            .get("requests")
+            .and_then(Value::as_u64)
+            .unwrap_or(self.requests);
+        self.input_tokens = usage.get("input").and_then(Value::as_u64).unwrap_or(0);
+        self.output_tokens = usage.get("output").and_then(Value::as_u64).unwrap_or(0);
+        self.reasoning_tokens = usage.get("reasoning").and_then(Value::as_u64).unwrap_or(0);
+        self.cache_read = usage.get("cached").and_then(Value::as_u64).unwrap_or(0);
+        self.cache_base = usage.get("cacheBase").and_then(Value::as_u64).unwrap_or(0);
+        self.last_input_tokens = usage.get("lastInput").and_then(Value::as_u64).unwrap_or(0);
+    }
+
+    fn record_usage(&mut self, usage: &Value) {
+        self.requests += 1;
+        let input = usage.get("input").and_then(Value::as_u64).unwrap_or(0);
+        self.input_tokens += input;
+        self.last_input_tokens = input;
+        self.output_tokens += usage.get("output").and_then(Value::as_u64).unwrap_or(0);
+        self.reasoning_tokens += usage.get("reasoning").and_then(Value::as_u64).unwrap_or(0);
+        if let Some(cached) = usage.get("cached").and_then(Value::as_u64) {
+            self.cache_read += cached;
+            self.cache_base += input;
+        }
+    }
+
+    fn rows_from_snapshot_item(item: &Value) -> Vec<Row> {
+        match item.get("kind").and_then(Value::as_str) {
+            Some("user") => plain_rows(
+                format!(
+                    "❯ {}",
+                    item.get("text").and_then(Value::as_str).unwrap_or("")
+                ),
+                Tone::User,
+            ),
+            Some("assistant") => {
+                let text = item.get("text").and_then(Value::as_str).unwrap_or("");
+                if text.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![Row {
+                        text: text.to_string(),
+                        tone: Tone::Normal,
+                        kind: RowKind::Markdown,
+                        block_id: None,
+                        duration_ms: None,
+                    }]
+                }
+            }
+            Some("tool") => {
+                let status = item
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .unwrap_or("pending");
+                let name = item.get("name").and_then(Value::as_str).unwrap_or("tool");
+                let summary = item.get("summary").and_then(Value::as_str).unwrap_or("");
+                let call_id = item
+                    .get("callId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                // Compact snapshots keep one summary. Completed calls put the result
+                // summary here and omit args; use a placeholder so expanding either
+                // section lazily loads the full requested/result events by callId.
+                let text = if status == "pending" {
+                    format!("⏺ {name} {summary}")
+                } else {
+                    format!("⏺ {name} loading params…\n⎿ {status} {summary}")
+                };
+                vec![Row {
+                    text,
+                    tone: Tone::Tool,
+                    kind: RowKind::Tool,
+                    block_id: if call_id.is_empty() {
+                        None
+                    } else {
+                        Some(call_id)
+                    },
+                    duration_ms: None,
+                }]
+            }
+            Some("turn") => plain_rows(
+                format!(
+                    "⚠ {}: {}",
+                    item.get("outcome")
+                        .and_then(Value::as_str)
+                        .unwrap_or("unknown"),
+                    item.get("detail").and_then(Value::as_str).unwrap_or("")
+                ),
+                Tone::Warn,
+            ),
+            _ => Vec::new(),
+        }
+    }
+
+    fn apply_event(&mut self, event: &Value) {
+        let seq = event.get("seq").and_then(Value::as_u64).unwrap_or(0);
+        if seq != 0 && seq <= self.last_seq {
+            return;
+        }
+        if seq > self.last_seq {
+            self.last_seq = seq;
+        }
+
+        let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
+        match kind {
+            "model/usage" => {
+                if let Some(usage) = event.get("usage") {
+                    self.record_usage(usage);
+                }
+            }
+            "model/changed" => {
+                if let Some(model) = event.get("model").and_then(Value::as_str) {
+                    self.model = Some(model.to_string());
+                }
+                if let Some(effort) = event.get("effort") {
+                    self.reasoning = Some(
+                        effort
+                            .as_str()
+                            .map(str::to_string)
+                            .unwrap_or_else(|| "default".to_string()),
+                    );
+                } else if let Some(reasoning) = event.get("reasoning").and_then(Value::as_str) {
+                    self.reasoning = Some(reasoning.to_string());
+                }
+                if let Some(window) = event.get("contextWindow").and_then(Value::as_u64) {
+                    self.context_limit = Some(window);
+                }
+            }
+            "presentation/changed" => {
+                if let Some(presentation) = event.get("presentation").and_then(Value::as_str) {
+                    self.presentation = Some(presentation.to_string());
+                }
+            }
+            "input/accepted" => {
+                if !self.command_input_waiters.is_empty() {
+                    self.command_input_waiters.remove(0);
+                } else {
+                    self.push_line(
+                        format!(
+                            "❯ {}",
+                            event.get("text").and_then(Value::as_str).unwrap_or("")
+                        ),
+                        Tone::User,
+                    );
+                }
+            }
+            "turn/started" => {
+                self.running = true;
+                self.backlog = 0;
+            }
+            "turn/completed" => {
+                self.running = false;
+                self.stream_text.clear();
+                self.stream_reasoning.clear();
+                if let Some(outcome) = event.get("outcome") {
+                    let status = outcome
+                        .get("status")
+                        .and_then(Value::as_str)
+                        .unwrap_or("completed");
+                    if status == "failed" {
+                        self.push_line(
+                            format!(
+                                "✗ turn failed: {}",
+                                outcome.get("error").and_then(Value::as_str).unwrap_or("")
+                            ),
+                            Tone::Error,
+                        );
+                    } else if status == "interrupted" {
+                        self.push_line("⚠ interrupted", Tone::Warn);
+                    }
+                }
+            }
+            "model/message" => {
+                self.stream_text.clear();
+                self.stream_reasoning.clear();
+                if let Some(message) = event.get("message") {
+                    if let Some(reasoning) = message.get("reasoning").and_then(Value::as_str) {
+                        if !reasoning.trim().is_empty() {
+                            let duration_ms = self
+                                .reasoning_started_at
+                                .take()
+                                .map(|at| at.elapsed().as_millis());
+                            self.rows.push(Row {
+                                text: reasoning.to_string(),
+                                tone: Tone::Dim,
+                                kind: RowKind::Reasoning,
+                                block_id: Some(format!("reasoning-{}", self.rows.len())),
+                                duration_ms,
+                            });
+                        }
+                    }
+                    let text = message.get("text").and_then(Value::as_str).unwrap_or("");
+                    if !text.trim().is_empty() {
+                        self.rows.push(Row {
+                            text: text.to_string(),
+                            tone: Tone::Normal,
+                            kind: RowKind::Markdown,
+                            block_id: None,
+                            duration_ms: None,
+                        });
+                    }
+                }
+            }
+            "model/attempt" => self.push_line(
+                format!(
+                    "✗ model error: {}",
+                    event.get("error").and_then(Value::as_str).unwrap_or("")
+                ),
+                Tone::Error,
+            ),
+            "tool/requested" => {
+                let call_id = str_field(event, "callId").unwrap_or_default().to_string();
+                let name = str_field(event, "name").unwrap_or("tool").to_string();
+                self.call_names.insert(call_id.clone(), name.clone());
+                self.running_tools.insert(call_id.clone());
+                if event.get("parent").and_then(Value::as_str).is_some() {
+                    self.nested_tools.insert(call_id.clone());
+                }
+                self.rows.push(Row {
+                    text: format!(
+                        "⏺ {name} {}",
+                        preview(event.get("args").unwrap_or(&Value::Null), 4_000)
+                    ),
+                    tone: Tone::Tool,
+                    kind: RowKind::Tool,
+                    block_id: Some(call_id),
+                    duration_ms: None,
+                });
+            }
+            "tool/result" => {
+                let call_id = str_field(event, "callId").unwrap_or_default().to_string();
+                self.running_tools.remove(&call_id);
+                let name = self
+                    .call_names
+                    .get(&call_id)
+                    .cloned()
+                    .unwrap_or_else(|| "tool".into());
+                let result = event.get("result").cloned().unwrap_or(Value::Null);
+                let status = result
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown");
+                let summary = if status == "ok" {
+                    format!(
+                        "⎿ ok {}",
+                        preview(result.get("output").unwrap_or(&Value::Null), 20_000)
+                    )
+                } else {
+                    format!(
+                        "⎿ {} {}",
+                        result
+                            .get("code")
+                            .and_then(Value::as_str)
+                            .unwrap_or("error"),
+                        result.get("message").and_then(Value::as_str).unwrap_or("")
+                    )
+                };
+                if let Some(row) = self.rows.iter_mut().rev().find(|row| {
+                    row.kind == RowKind::Tool && row.block_id.as_deref() == Some(call_id.as_str())
+                }) {
+                    row.text.push('\n');
+                    row.text.push_str(&summary);
+                } else {
+                    self.rows.push(Row {
+                        text: format!("⏺ {name}\n{summary}"),
+                        tone: if status == "ok" {
+                            Tone::Ok
+                        } else {
+                            Tone::Error
+                        },
+                        kind: RowKind::Tool,
+                        block_id: Some(call_id),
+                        duration_ms: None,
+                    });
+                }
+            }
+            "approval/requested" => {
+                self.pending = Some(Approval {
+                    request_id: str_field(event, "requestId")
+                        .unwrap_or_default()
+                        .to_string(),
+                    title: format!(
+                        "{} {}",
+                        str_field(event, "name").unwrap_or("tool"),
+                        preview(event.get("args").unwrap_or(&Value::Null), 140)
+                    ),
+                    session_id: None,
+                });
+            }
+            "approval/resolved" => {
+                let id = str_field(event, "requestId").unwrap_or_default();
+                if self.pending.as_ref().is_some_and(|p| p.request_id == id) {
+                    self.pending = None;
+                }
+                let decision = match str_field(event, "decision").unwrap_or("resolved") {
+                    "allow" => "allowed",
+                    "deny" => "denied",
+                    other => other,
+                };
+                let by = str_field(event, "by").unwrap_or("unknown");
+                let call_id = str_field(event, "callId").unwrap_or_default();
+                let approval_line = format!("⎿ {decision} by {by}");
+                if let Some(row) = self.rows.iter_mut().rev().find(|row| {
+                    row.kind == RowKind::Tool && row.block_id.as_deref() == Some(call_id)
+                }) {
+                    let first_line_end = row.text.find('\n').unwrap_or(row.text.len());
+                    row.text
+                        .insert_str(first_line_end, &format!("\n{approval_line}"));
+                } else {
+                    self.push_line(approval_line, Tone::Dim);
+                }
+            }
+            "session/resumed" => self.push_line("· session resumed", Tone::Dim),
+            _ => {}
+        }
+    }
+
+    pub fn insert_char(&mut self, c: char) {
+        self.delete_selected_range();
+        let byte = self.byte_cursor();
+        self.input.insert(byte, c);
+        self.cursor += 1;
+        self.command_index = 0;
+    }
+
+    pub fn insert_paste(&mut self, text: &str) {
+        for ch in text.chars() {
+            self.insert_char(ch);
+        }
+    }
+
+    pub fn backspace(&mut self) {
+        if self.delete_selected_range() {
+            return;
+        }
+        let end_byte = self.byte_cursor();
+        if end_byte == 0 {
+            return;
+        }
+        let Some(grapheme) = self.input[..end_byte].graphemes(true).next_back() else {
+            return;
+        };
+        let start_byte = end_byte - grapheme.len();
+        self.input.drain(start_byte..end_byte);
+        self.cursor = self.input[..start_byte].chars().count();
+        self.command_index = 0;
+    }
+
+    pub fn delete(&mut self) {
+        let start_byte = self.byte_cursor();
+        let Some(grapheme) = self.input[start_byte..].graphemes(true).next() else {
+            return;
+        };
+        let end_byte = start_byte + grapheme.len();
+        self.input.drain(start_byte..end_byte);
+        self.command_index = 0;
+    }
+
+    pub fn move_left(&mut self) {
+        let byte = self.byte_cursor();
+        if byte == 0 {
+            self.cursor = 0;
+            return;
+        }
+        if let Some(grapheme) = self.input[..byte].graphemes(true).next_back() {
+            let new_byte = byte - grapheme.len();
+            self.cursor = self.input[..new_byte].chars().count();
+        }
+    }
+
+    pub fn move_right(&mut self) {
+        let byte = self.byte_cursor();
+        if let Some(grapheme) = self.input[byte..].graphemes(true).next() {
+            let new_byte = byte + grapheme.len();
+            self.cursor = self.input[..new_byte].chars().count();
+        } else {
+            self.cursor = self.input.chars().count();
+        }
+    }
+
+    pub fn move_home(&mut self) {
+        self.cursor = 0;
+    }
+
+    pub fn move_end(&mut self) {
+        self.cursor = self.input.chars().count();
+    }
+
+    pub fn move_word_left(&mut self) {
+        let chars = self.input.chars().collect::<Vec<_>>();
+        let mut cursor = self.cursor.min(chars.len());
+        while cursor > 0 && chars[cursor - 1].is_whitespace() {
+            cursor -= 1;
+        }
+        while cursor > 0 && !chars[cursor - 1].is_whitespace() {
+            cursor -= 1;
+        }
+        self.cursor = cursor;
+    }
+
+    pub fn move_word_right(&mut self) {
+        let chars = self.input.chars().collect::<Vec<_>>();
+        let mut cursor = self.cursor.min(chars.len());
+        while cursor < chars.len() && chars[cursor].is_whitespace() {
+            cursor += 1;
+        }
+        while cursor < chars.len() && !chars[cursor].is_whitespace() {
+            cursor += 1;
+        }
+        self.cursor = cursor;
+    }
+
+    /// Moves the cursor between visually wrapped composer rows while preserving display column.
+    pub fn move_visual_line(&mut self, delta: isize) {
+        if self.composer_line_bounds.is_empty() {
+            return;
+        }
+        let current = self
+            .composer_line_bounds
+            .iter()
+            .rposition(|(start, end)| self.cursor >= *start && self.cursor <= *end)
+            .unwrap_or(self.composer_cursor_line);
+        let target = (current as isize + delta)
+            .clamp(0, self.composer_line_bounds.len() as isize - 1) as usize;
+        if target == current {
+            return;
+        }
+
+        let current_col = self.visual_column(current);
+        let (start, end) = self.composer_line_bounds[target];
+        let mut offset = 0usize;
+        let mut width = 0usize;
+        for (index, ch) in self.input.chars().skip(start).take(end - start).enumerate() {
+            let char_width = ch.width().unwrap_or(0);
+            if width + char_width > current_col {
+                break;
+            }
+            width += char_width;
+            offset = index + 1;
+        }
+        self.cursor = start + offset;
+    }
+
+    pub fn begin_transcript_selection(&mut self, column: u16, row: u16) {
+        if let Some(point) = self.transcript_point(column, row) {
+            self.transcript_selection_anchor = Some(point);
+            self.transcript_selection_head = Some(point);
+        }
+    }
+
+    pub fn extend_transcript_selection(&mut self, column: u16, row: u16) {
+        if self.transcript_selection_anchor.is_none() {
+            self.begin_transcript_selection(column, row);
+            return;
+        }
+        if let Some(point) = self.transcript_point(column, row) {
+            self.transcript_selection_head = Some(point);
+        }
+    }
+
+    pub fn selected_copy_text(&self) -> Option<String> {
+        self.selected_transcript_text()
+            .or_else(|| self.selected_text())
+    }
+
+    pub fn selected_transcript_text(&self) -> Option<String> {
+        let anchor = self.transcript_selection_anchor?;
+        let head = self.transcript_selection_head?;
+        if anchor == head {
+            return None;
+        }
+        let (start, end) = if anchor <= head {
+            (anchor, head)
+        } else {
+            (head, anchor)
+        };
+        let lines = &self.transcript_lines;
+        if start.0 >= lines.len() {
+            return None;
+        }
+
+        let char_at_x = |line: &str, x: u16| -> usize {
+            let target = usize::from(x);
+            let mut width = 0usize;
+            let mut index = 0usize;
+            for ch in line.chars() {
+                let char_width = UnicodeWidthChar::width(ch).unwrap_or(0);
+                if width.saturating_add(char_width / 2) >= target {
+                    break;
+                }
+                width = width.saturating_add(char_width);
+                index += 1;
+            }
+            index.min(line.chars().count())
+        };
+
+        let mut selected = Vec::new();
+        if start.0 == end.0 {
+            let line = lines.get(start.0)?;
+            let from = char_at_x(line, start.1);
+            let to = char_at_x(line, end.1).max(from);
+            selected.push(line.chars().take(to).skip(from).collect::<String>());
+        } else {
+            let first = lines.get(start.0)?;
+            let from = char_at_x(first, start.1);
+            selected.push(first.chars().skip(from).collect());
+            for line_index in start.0 + 1..end.0 {
+                if let Some(line) = lines.get(line_index) {
+                    selected.push(line.clone());
+                }
+            }
+            if let Some(last) = lines.get(end.0) {
+                let to = char_at_x(last, end.1);
+                selected.push(last.chars().take(to).collect());
+            }
+        }
+        let text = selected.join("\n");
+        (!text.trim().is_empty()).then_some(text)
+    }
+
+    fn transcript_point(&self, column: u16, row: u16) -> Option<(usize, u16)> {
+        let relative_row = usize::from(row.checked_sub(self.transcript_origin_y)?);
+        let line = self.transcript_window_start.saturating_add(relative_row);
+        if line >= self.transcript_lines.len() {
+            return None;
+        }
+        let x = column.saturating_sub(self.transcript_origin_x);
+        Some((line, x))
+    }
+
+    pub fn agent_reference(agent: &Value) -> &Value {
+        agent.get("subagent").unwrap_or(agent)
+    }
+
+    pub fn agent_id(agent: &Value) -> &str {
+        Self::agent_reference(agent)
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+    }
+
+    pub fn agent_tab(agent: &Value) -> &'static str {
+        if Self::agent_reference(agent)
+            .get("kind")
+            .and_then(Value::as_str)
+            == Some("agent")
+        {
+            "agents"
+        } else {
+            "subagents"
+        }
+    }
+
+    pub fn panel_agents(&self) -> Vec<&Value> {
+        self.agents
+            .iter()
+            .filter(|agent| Self::agent_tab(agent) == self.agent_panel_tab)
+            .collect()
+    }
+
+    fn upsert_agent(&mut self, agent: Value, change: &str) {
+        let id = Self::agent_id(&agent).to_string();
+        if change == "closed" {
+            self.remove_agent_tree(&id);
+            return;
+        }
+        if let Some(existing) = self
+            .agents
+            .iter_mut()
+            .find(|item| Self::agent_id(item) == id)
+        {
+            if existing.get("progress").is_none() {
+                if let Some(object) = existing.as_object_mut() {
+                    object.insert("progress".to_string(), json!({ "running": true }));
+                }
+            }
+            if let Some(object) = existing.as_object_mut() {
+                object.insert("state".to_string(), Value::String("running".to_string()));
+            }
+            if let Some(reference) = existing.get_mut("subagent") {
+                *reference = agent;
+            }
+        } else {
+            self.agents.push(json!({
+                "subagent": agent,
+                "state": "running",
+                "progress": { "running": true, "startedAt": now_unix_ms() },
+            }));
+        }
+        self.clamp_agent_selection();
+    }
+
+    fn remove_agent_tree(&mut self, id: &str) {
+        let mut removed = HashSet::new();
+        let mut pending = vec![id.to_string()];
+        while let Some(current) = pending.pop() {
+            if !removed.insert(current.clone()) {
+                continue;
+            }
+            for agent in &self.agents {
+                let reference = Self::agent_reference(agent);
+                let parent = reference
+                    .get("parentId")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let child = Self::agent_id(agent).to_string();
+                if parent == current && !removed.contains(&child) {
+                    pending.push(child);
+                }
+            }
+        }
+        if self
+            .agent_history
+            .as_ref()
+            .is_some_and(|view| removed.contains(&view.id))
+        {
+            self.agent_history = None;
+        }
+        self.agents
+            .retain(|agent| !removed.contains(Self::agent_id(agent)));
+        self.clamp_agent_selection();
+    }
+
+    fn clamp_agent_selection(&mut self) {
+        let count = self.panel_agents().len();
+        self.agent_picker_index = self.agent_picker_index.min(count);
+        let max_offset = count.saturating_sub(AGENT_PANEL_WINDOW);
+        self.agent_panel_offset = self.agent_panel_offset.min(max_offset);
+    }
+
+    fn apply_agent_event(&mut self, reference: Value, event: &Value) {
+        let id = Self::agent_id(&reference).to_string();
+        if id.is_empty() {
+            return;
+        }
+        let agent_name = Self::agent_reference(&reference)
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("agent")
+            .to_string();
+        if !self.agents.iter().any(|agent| Self::agent_id(agent) == id) {
+            self.agents.push(json!({
+                "subagent": reference,
+                "state": "running",
+                "progress": { "running": true, "startedAt": now_unix_ms() },
+            }));
+        }
+
+        let event_type = event.get("type").and_then(Value::as_str).unwrap_or("");
+        if let Some(agent) = self
+            .agents
+            .iter_mut()
+            .find(|agent| Self::agent_id(agent) == id)
+        {
+            if let Some(object) = agent.as_object_mut() {
+                object.insert("state".to_string(), json!("running"));
+            }
+            if agent.get("progress").is_none() {
+                if let Some(object) = agent.as_object_mut() {
+                    object.insert("progress".to_string(), json!({}));
+                }
+            }
+            if let Some(progress) = agent
+                .get_mut("progress")
+                .and_then(|value| value.as_object_mut())
+            {
+                if !progress.contains_key("startedAt") {
+                    progress.insert("startedAt".to_string(), json!(now_unix_ms()));
+                }
+                match event_type {
+                    "turn/started" => {
+                        progress.insert("running".to_string(), json!(true));
+                        progress.insert("steps".to_string(), json!(0));
+                        progress.insert("toolCalls".to_string(), json!(0));
+                        progress.insert("activeTool".to_string(), Value::Null);
+                        progress.insert("lastText".to_string(), Value::String(String::new()));
+                        progress.remove("outcome");
+                    }
+                    "step/started" => {
+                        let steps = progress.get("steps").and_then(Value::as_u64).unwrap_or(0);
+                        progress.insert("steps".to_string(), json!(steps + 1));
+                    }
+                    "input/accepted"
+                        if event.get("source").and_then(Value::as_str) == Some("parent") =>
+                    {
+                        let text = event.get("text").and_then(Value::as_str).unwrap_or("");
+                        let tasks = progress.get("tasks").and_then(Value::as_u64).unwrap_or(0);
+                        progress.insert("tasks".to_string(), json!(tasks + 1));
+                        progress.insert(
+                            "task".to_string(),
+                            json!(preview(&Value::String(text.to_string()), 240)),
+                        );
+                    }
+                    "approval/requested" => {
+                        let pending = progress
+                            .get("pendingApprovals")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(0);
+                        progress.insert("pendingApprovals".to_string(), json!(pending + 1));
+                    }
+                    "approval/resolved" => {
+                        let pending = progress
+                            .get("pendingApprovals")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(0);
+                        progress.insert(
+                            "pendingApprovals".to_string(),
+                            json!(pending.saturating_sub(1)),
+                        );
+                    }
+                    "tool/requested" => {
+                        progress.insert("running".to_string(), json!(true));
+                        let name = event.get("name").and_then(Value::as_str).unwrap_or("tool");
+                        let args = event.get("args").cloned().unwrap_or(Value::Null);
+                        progress.insert(
+                            "activeTool".to_string(),
+                            json!({ "name": name, "args": args }),
+                        );
+                        progress
+                            .entry("toolCalls")
+                            .and_modify(|value| *value = json!(value.as_u64().unwrap_or(0) + 1))
+                            .or_insert(json!(1));
+                    }
+                    "tool/result" => {
+                        progress.insert("activeTool".to_string(), Value::Null);
+                    }
+                    "model/message"
+                        if event.get("partial").and_then(Value::as_bool) != Some(true) =>
+                    {
+                        if let Some(text) = event
+                            .pointer("/message/text")
+                            .and_then(Value::as_str)
+                            .filter(|text| !text.trim().is_empty())
+                        {
+                            progress.insert(
+                                "lastText".to_string(),
+                                json!(preview(&Value::String(text.to_string()), 180)),
+                            );
+                        }
+                    }
+                    "model/usage" => {
+                        let input = event
+                            .pointer("/usage/input")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(0);
+                        let output = event
+                            .pointer("/usage/output")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(0);
+                        let tokens = progress.get("tokens").and_then(Value::as_u64).unwrap_or(0);
+                        progress.insert("tokens".to_string(), json!(tokens + input + output));
+                    }
+                    "turn/completed" => {
+                        let outcome = event
+                            .pointer("/outcome/status")
+                            .and_then(Value::as_str)
+                            .unwrap_or("completed");
+                        progress.insert("activeTool".to_string(), Value::Null);
+                        progress.insert("pendingApprovals".to_string(), json!(0));
+                        progress.insert("running".to_string(), json!(false));
+                        progress.insert("outcome".to_string(), json!(outcome));
+                        progress.insert("endedAt".to_string(), json!(now_unix_ms()));
+                        if let Some(object) = agent.as_object_mut() {
+                            object.insert("state".to_string(), json!("idle"));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        match event_type {
+            "approval/requested" if self.pending.is_none() => {
+                let request_id = event
+                    .get("requestId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let name = event.get("name").and_then(Value::as_str).unwrap_or("tool");
+                self.pending = Some(Approval {
+                    request_id,
+                    title: format!(
+                        "[{agent_name}] {name} {}",
+                        preview(event.get("args").unwrap_or(&Value::Null), 120)
+                    ),
+                    session_id: Some(id.clone()),
+                });
+            }
+            "approval/resolved" => {
+                let request_id = event
+                    .get("requestId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                if self
+                    .pending
+                    .as_ref()
+                    .is_some_and(|approval| approval.request_id == request_id)
+                {
+                    self.pending = None;
+                }
+            }
+            _ => {}
+        }
+
+        if let Some(view) = self.agent_history.as_mut() {
+            if view.id == id {
+                let at_bottom = view.scroll == 0;
+                append_agent_event_row(
+                    &mut view.rows,
+                    &mut view.running_tools,
+                    &mut view.nested_tools,
+                    event,
+                );
+                if view.rows.len() > MAX_ROWS {
+                    let extra = view.rows.len() - MAX_ROWS;
+                    view.rows.drain(..extra);
+                }
+                if at_bottom {
+                    view.scroll = 0;
+                }
+            }
+        }
+        self.clamp_agent_selection();
+    }
+
+    pub fn toggle_block_at_row(&mut self, row: u16) -> bool {
+        let Some(region) = self
+            .block_regions
+            .iter()
+            .find(|region| row >= region.y && row < region.y.saturating_add(region.height))
+            .cloned()
+        else {
+            return false;
+        };
+        if self.expanded_blocks.remove(&region.id) {
+            return true;
+        }
+        self.expanded_blocks.insert(region.id.clone());
+        if let Some(call_id) = region
+            .id
+            .strip_suffix(":params")
+            .or_else(|| region.id.strip_suffix(":result"))
+        {
+            self.request_tool_details(call_id);
+        }
+        true
+    }
+
+    pub fn request_tool_details(&mut self, call_id: &str) {
+        if call_id.is_empty()
+            || self.tool_details_loaded.contains(call_id)
+            || self
+                .pending_tool_details
+                .values()
+                .any(|pending_id| pending_id == call_id)
+        {
+            return;
+        }
+        let id = self.send_rpc(
+            "session.tool",
+            json!({ "sessionId": self.session_id, "callId": call_id }),
+        );
+        self.pending_tool_details.insert(id, call_id.to_string());
+    }
+
+    fn apply_tool_details(&mut self, call_id: &str, result: &Value) {
+        let requested = result.get("requested").cloned().unwrap_or(Value::Null);
+        let tool_result = result.get("result").cloned();
+        let name = requested
+            .get("name")
+            .and_then(Value::as_str)
+            .or_else(|| self.call_names.get(call_id).map(String::as_str))
+            .unwrap_or("tool")
+            .to_string();
+        self.call_names.insert(call_id.to_string(), name.clone());
+
+        let args = requested.get("args").unwrap_or(&Value::Null);
+        let mut text = format!("⏺ {name} {}", preview(args, 4_000));
+        if let Some(result_event) = tool_result {
+            let result = result_event.get("result").cloned().unwrap_or(Value::Null);
+            let status = result
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or("unknown");
+            let summary = if status == "ok" {
+                format!(
+                    "⎿ ok {}",
+                    preview(result.get("output").unwrap_or(&Value::Null), 20_000)
+                )
+            } else {
+                format!(
+                    "⎿ {} {}",
+                    result
+                        .get("code")
+                        .and_then(Value::as_str)
+                        .unwrap_or("error"),
+                    result.get("message").and_then(Value::as_str).unwrap_or("")
+                )
+            };
+            text.push('\n');
+            text.push_str(&summary);
+            self.running_tools.remove(call_id);
+        }
+
+        if let Some(row) = self
+            .rows
+            .iter_mut()
+            .find(|row| row.kind == RowKind::Tool && row.block_id.as_deref() == Some(call_id))
+        {
+            row.text = text;
+        }
+        self.tool_details_loaded.insert(call_id.to_string());
+    }
+
+    pub fn composer_mouse_down(&mut self, column: u16, row: u16) -> bool {
+        let now = Instant::now();
+        let repeated = self
+            .last_click_at
+            .is_some_and(|at| now.duration_since(at).as_millis() <= 500)
+            && self.last_click_position == (column, row);
+        self.click_count = if repeated {
+            (self.click_count % 3) + 1
+        } else {
+            1
+        };
+        self.last_click_at = Some(now);
+        self.last_click_position = (column, row);
+
+        match self.click_count {
+            3 => {
+                self.select_all();
+                true
+            }
+            2 => self.select_word_at(column, row),
+            _ => self.begin_composer_selection(column, row),
+        }
+    }
+
+    pub fn begin_composer_selection(&mut self, column: u16, row: u16) -> bool {
+        let Some(position) = self.composer_char_at(column, row) else {
+            return false;
+        };
+        self.cursor = position;
+        self.selection_anchor = Some(position);
+        true
+    }
+
+    fn select_word_at(&mut self, column: u16, row: u16) -> bool {
+        let Some(position) = self.composer_char_at(column, row) else {
+            return false;
+        };
+        let chars = self.input.chars().collect::<Vec<_>>();
+        if chars.is_empty() {
+            return false;
+        }
+        let position = position.min(chars.len().saturating_sub(1));
+        let wordish = |ch: char| ch.is_alphanumeric() || ch == '_';
+        let mut start = position;
+        let mut end = position + 1;
+
+        if wordish(chars[position]) {
+            while start > 0 && wordish(chars[start - 1]) {
+                start -= 1;
+            }
+            while end < chars.len() && wordish(chars[end]) {
+                end += 1;
+            }
+        } else if !chars[position].is_whitespace() {
+            while start > 0 && !chars[start - 1].is_whitespace() && !wordish(chars[start - 1]) {
+                start -= 1;
+            }
+            while end < chars.len() && !chars[end].is_whitespace() && !wordish(chars[end]) {
+                end += 1;
+            }
+        }
+
+        self.selection_anchor = Some(start);
+        self.cursor = end;
+        true
+    }
+
+    pub fn extend_composer_selection(&mut self, column: u16, row: u16) {
+        if self.selection_anchor.is_none() {
+            self.selection_anchor = Some(self.cursor);
+        }
+        if let Some(position) = self.composer_char_at(column, row) {
+            self.cursor = position;
+        }
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.selection_anchor = None;
+    }
+
+    pub fn begin_keyboard_selection(&mut self) {
+        if self.selection_anchor.is_none() {
+            self.selection_anchor = Some(self.cursor);
+        }
+    }
+
+    pub fn select_all(&mut self) {
+        self.selection_anchor = Some(0);
+        self.cursor = self.input.chars().count();
+    }
+
+    pub fn selected_text(&self) -> Option<String> {
+        let (start, end) = self.selection_range()?;
+        Some(self.input.chars().skip(start).take(end - start).collect())
+    }
+
+    fn selection_range(&self) -> Option<(usize, usize)> {
+        let anchor = self.selection_anchor?;
+        let (start, end) = if anchor <= self.cursor {
+            (anchor, self.cursor)
+        } else {
+            (self.cursor, anchor)
+        };
+        (start != end).then_some((start, end))
+    }
+
+    fn delete_selected_range(&mut self) -> bool {
+        let Some((start, end)) = self.selection_range() else {
+            self.selection_anchor = None;
+            return false;
+        };
+        let start_byte = self.byte_offset_for_char(start);
+        let end_byte = self.byte_offset_for_char(end);
+        self.input.drain(start_byte..end_byte);
+        self.cursor = start;
+        self.selection_anchor = None;
+        true
+    }
+
+    fn byte_offset_for_char(&self, char_index: usize) -> usize {
+        self.input
+            .char_indices()
+            .nth(char_index)
+            .map(|(offset, _)| offset)
+            .unwrap_or(self.input.len())
+    }
+
+    fn composer_char_at(&self, column: u16, row: u16) -> Option<usize> {
+        if self.composer_line_bounds.is_empty() || row < self.composer_y {
+            return None;
+        }
+        let visual_row = usize::from(row - self.composer_y) + self.composer_scroll;
+        let (start, end) = self
+            .composer_line_bounds
+            .get(visual_row)
+            .copied()
+            .unwrap_or_else(|| *self.composer_line_bounds.last().unwrap_or(&(0, 0)));
+
+        // The rendered paragraph starts with the two-column `❯ `/`  ` prefix.
+        let display_column = usize::from(column.saturating_sub(self.composer_x)).saturating_sub(2);
+        let mut offset = 0usize;
+        let mut width = 0usize;
+        for (index, ch) in self.input.chars().skip(start).take(end - start).enumerate() {
+            let char_width = ch.width().unwrap_or(0);
+            // Place the caret after a wide CJK glyph when clicking its right half;
+            // otherwise clicking 你/好 can leave the caret before the glyph so
+            // Backspace appears to do nothing.
+            let after_threshold = width + char_width.saturating_add(1) / 2;
+            if display_column >= after_threshold {
+                width += char_width;
+                offset = index + 1;
+            } else {
+                break;
+            }
+        }
+        Some(start + offset)
+    }
+
+    fn visual_column(&self, line_index: usize) -> usize {
+        let Some((start, end)) = self.composer_line_bounds.get(line_index).copied() else {
+            return 0;
+        };
+        let cursor_offset = self.cursor.clamp(start, end).saturating_sub(start);
+        self.input
+            .chars()
+            .skip(start)
+            .take(cursor_offset)
+            .map(|ch| ch.width().unwrap_or(0))
+            .sum()
+    }
+
+    pub fn submit_input(&mut self) {
+        let text = self.input.trim().to_string();
+        if text.is_empty() || self.session_id.is_empty() {
+            return;
+        }
+        self.send_rpc(
+            "turn.submit",
+            json!({"sessionId": self.session_id, "text": text}),
+        );
+        self.input.clear();
+        self.cursor = 0;
+        self.confirmed_command = None;
+        self.selection_anchor = None;
+        self.backlog = 0;
+    }
+
+    pub fn interrupt(&mut self) {
+        if self.session_id.is_empty() {
+            return;
+        }
+        self.send_rpc("turn.interrupt", json!({"sessionId": self.session_id}));
+    }
+
+    pub fn respond_approval(&mut self, decision: &str, scope: &str) {
+        let Some(approval) = self.pending.take() else {
+            return;
+        };
+        let session_id = approval
+            .session_id
+            .clone()
+            .unwrap_or_else(|| self.session_id.clone());
+        self.send_rpc(
+            "approval.respond",
+            json!({
+                "sessionId": session_id,
+                "requestId": approval.request_id,
+                "decision": decision,
+                "scope": scope,
+            }),
+        );
+    }
+
+    /// Startup pixel animation timeline. The TypeScript intro played 12 frames once; the Rust
+    /// client holds it a little longer in a centered card so the full animation is noticeable.
+    pub fn intro_frame(&self) -> Option<usize> {
+        let elapsed_ms = self.started_at.elapsed().as_millis();
+        if elapsed_ms >= 1_800 {
+            None
+        } else {
+            Some((elapsed_ms / 75) as usize)
+        }
+    }
+
+    /// Returns true when Ctrl-C should exit because it is the second idle press.
+    pub fn ctrl_c(&mut self) -> bool {
+        let now = Instant::now();
+        if self.running {
+            self.interrupt();
+            self.last_ctrl_c = None;
+            return false;
+        }
+        if let Some(previous) = self.last_ctrl_c {
+            if now.duration_since(previous).as_millis() < 1500 {
+                return true;
+            }
+        }
+        self.last_ctrl_c = Some(now);
+        false
+    }
+
+    fn byte_cursor(&self) -> usize {
+        self.input
+            .char_indices()
+            .nth(self.cursor)
+            .map(|(index, _)| index)
+            .unwrap_or(self.input.len())
+    }
+
+    fn send_rpc(&mut self, method: &str, params: Value) -> u64 {
+        let id = self.next_rpc_id;
+        self.next_rpc_id += 1;
+        let frame = serde_json::to_string(&json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": params,
+        }))
+        .unwrap_or_default();
+        let _ = self.writer.write_all(format!("{frame}\n").as_bytes());
+        let _ = self.writer.flush();
+        id
+    }
+
+    pub fn open_agent_picker(&mut self) {
+        if self.agents.is_empty() {
+            return;
+        }
+        let has_active_tab = !self.panel_agents().is_empty();
+        if !has_active_tab {
+            self.agent_panel_tab = if self.agent_panel_tab == "subagents" {
+                "agents".to_string()
+            } else {
+                "subagents".to_string()
+            };
+        }
+        let count = self.panel_agents().len();
+        self.agent_picker_open = true;
+        // From main, start on the first agent. From an agent view, start on main so
+        // one Enter returns to the root transcript.
+        self.agent_picker_index = if self.agent_history.is_some() {
+            0
+        } else {
+            1.min(count)
+        };
+        self.agent_panel_offset = 0;
+        self.follow_agent_selection();
+    }
+
+    pub fn close_agent_picker(&mut self) {
+        self.agent_picker_open = false;
+    }
+
+    pub fn switch_agent_tab(&mut self, direction: isize) {
+        self.agent_panel_tab = if direction > 0 {
+            if self.agent_panel_tab == "subagents" {
+                "agents".to_string()
+            } else {
+                "subagents".to_string()
+            }
+        } else if self.agent_panel_tab == "agents" {
+            "subagents".to_string()
+        } else {
+            "agents".to_string()
+        };
+        let count = self.panel_agents().len();
+        self.agent_picker_index = self.agent_picker_index.min(count);
+        self.agent_panel_offset = 0;
+        self.follow_agent_selection();
+    }
+
+    pub fn move_agent_selection(&mut self, delta: isize) {
+        let count = self.panel_agents().len();
+        let next = self.agent_picker_index as isize + delta;
+        self.agent_picker_index = next.clamp(0, count as isize) as usize;
+        self.follow_agent_selection();
+    }
+
+    fn follow_agent_selection(&mut self) {
+        let agent_index = self.agent_picker_index.saturating_sub(1);
+        let count = self.panel_agents().len();
+        if self.agent_picker_index == 0 {
+            return;
+        }
+        if agent_index < self.agent_panel_offset {
+            self.agent_panel_offset = agent_index;
+        } else if agent_index >= self.agent_panel_offset + AGENT_PANEL_WINDOW {
+            self.agent_panel_offset = agent_index - AGENT_PANEL_WINDOW + 1;
+        }
+        let max_offset = count.saturating_sub(AGENT_PANEL_WINDOW);
+        self.agent_panel_offset = self.agent_panel_offset.min(max_offset);
+    }
+
+    pub fn open_selected_agent(&mut self) {
+        if self.agent_picker_index == 0 {
+            self.agent_history = None;
+            self.agent_picker_open = false;
+            return;
+        }
+        let Some(agent) = self
+            .panel_agents()
+            .get(self.agent_picker_index.saturating_sub(1))
+            .copied()
+            .cloned()
+        else {
+            return;
+        };
+        let reference = Self::agent_reference(&agent);
+        let Some(agent_id) = reference.get("sessionId").and_then(Value::as_str) else {
+            return;
+        };
+        let name = reference
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("agent")
+            .to_string();
+        let id = self.send_rpc(
+            "agent.history",
+            json!({ "sessionId": self.session_id, "agentId": agent_id }),
+        );
+        self.pending_agent_history.insert(
+            id,
+            PendingAgentHistory {
+                id: agent_id.to_string(),
+                name: name.clone(),
+            },
+        );
+        self.agent_history = Some(AgentHistoryView {
+            id: agent_id.to_string(),
+            name,
+            rows: vec![Row {
+                text: "Loading agent output…".to_string(),
+                tone: Tone::Dim,
+                kind: RowKind::Plain,
+                block_id: None,
+                duration_ms: None,
+            }],
+            scroll: 0,
+            error: None,
+            running_tools: HashSet::new(),
+            nested_tools: HashSet::new(),
+        });
+        self.agent_picker_open = false;
+    }
+
+    pub fn close_agent_view(&mut self) {
+        self.agent_history = None;
+    }
+
+    pub fn scroll_agent_history(&mut self, delta: isize) {
+        if let Some(view) = self.agent_history.as_mut() {
+            let next = view.scroll as isize + delta;
+            view.scroll = next.max(0) as usize;
+        }
+    }
+
+    pub fn run_command_line(&mut self, line: &str) {
+        self.run_command(line, true);
+    }
+
+    pub fn run_command_silent(&mut self, line: &str) {
+        self.run_command(line, false);
+    }
+
+    fn run_command(&mut self, line: &str, echo: bool) {
+        let line = line.trim();
+        let line = line.strip_prefix('/').unwrap_or(line);
+        let (name, args) = match line.split_once(char::is_whitespace) {
+            Some((name, args)) => (name.trim(), args.trim()),
+            None => (line.trim(), ""),
+        };
+        if name.is_empty() || self.session_id.is_empty() {
+            return;
+        }
+        if echo {
+            self.push_line(
+                format!("❯ /{name} {args}").trim_end().to_string(),
+                Tone::User,
+            );
+        }
+        let id = self.send_rpc(
+            "command.run",
+            json!({"sessionId": self.session_id, "name": name, "args": args}),
+        );
+        self.pending_commands.insert(id);
+        if echo {
+            // Prompt-taking commands such as /workflow also append an input/accepted
+            // event. The optimistic slash row is the one transcript entry we keep.
+            self.command_input_waiters.push(id);
+        }
+    }
+
+    fn handle_rpc_response(&mut self, message: Value) {
+        let Some(id) = message.get("id").and_then(Value::as_u64) else {
+            return;
+        };
+        if let Some(call_id) = self.pending_tool_details.remove(&id) {
+            if let Some(error) = message.get("error") {
+                self.push_line(
+                    format!("could not load tool details for {call_id}: {error}"),
+                    Tone::Error,
+                );
+            } else if let Some(result) = message.get("result") {
+                self.apply_tool_details(&call_id, result);
+            }
+            return;
+        }
+        if let Some(pending) = self.pending_agent_history.remove(&id) {
+            if let Some(error) = message.get("error") {
+                self.agent_history = Some(AgentHistoryView {
+                    id: pending.id,
+                    name: pending.name,
+                    rows: Vec::new(),
+                    scroll: 0,
+                    error: Some(format!("agent.history failed: {error}")),
+                    running_tools: HashSet::new(),
+                    nested_tools: HashSet::new(),
+                });
+                return;
+            }
+            if let Some(result) = message.get("result") {
+                let events = result
+                    .get("events")
+                    .and_then(Value::as_array)
+                    .or_else(|| result.as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                let (rows, running_tools, nested_tools) = rows_from_agent_events(&events);
+                self.agent_history = Some(AgentHistoryView {
+                    id: pending.id,
+                    name: pending.name,
+                    rows,
+                    scroll: 0,
+                    error: None,
+                    running_tools,
+                    nested_tools,
+                });
+            }
+            return;
+        }
+        self.command_input_waiters
+            .retain(|waiter_id| *waiter_id != id);
+        if !self.pending_commands.remove(&id) {
+            return;
+        }
+        if let Some(error) = message.get("error") {
+            self.push_line(format!("command failed: {error}"), Tone::Error);
+            return;
+        }
+        let Some(result) = message.get("result") else {
+            return;
+        };
+        if let Some(commands) = result.get("commands").and_then(Value::as_array) {
+            self.commands = commands.clone();
+        }
+        if let Some(actions) = result.get("actions").and_then(Value::as_array) {
+            for action in actions {
+                self.perform_client_action(action);
+            }
+            self.refresh_commands();
+        }
+    }
+
+    pub fn refresh_commands(&mut self) {
+        if self.session_id.is_empty() {
+            return;
+        }
+        let id = self.send_rpc("command.list", json!({ "sessionId": self.session_id }));
+        self.pending_commands.insert(id);
+    }
+
+    fn perform_client_action(&mut self, action: &Value) {
+        match action.get("type").and_then(Value::as_str) {
+            Some("exit") => self.should_exit = true,
+            Some("print") => {
+                if let Some(text) = action.get("text").and_then(Value::as_str) {
+                    self.push_line(text.to_string(), Tone::Normal);
+                }
+            }
+            Some("menu") => {
+                if let Some(menu) = action.get("menu").cloned() {
+                    self.command_menu = Some(menu);
+                    self.menu_index = 0;
+                    self.menu_filter.clear();
+                }
+            }
+            Some("open-url") => {
+                if let Some(url) = action.get("url").and_then(Value::as_str) {
+                    let _ = std::process::Command::new("open").arg(url).spawn();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn slash_command_matches(&self) -> Vec<&Value> {
+        let trimmed = self.input.trim_start();
+        let Some(rest) = trimmed.strip_prefix('/') else {
+            return Vec::new();
+        };
+        if rest.chars().any(char::is_whitespace) {
+            return Vec::new();
+        }
+        let prefix = rest.to_ascii_lowercase();
+        let mut name_matches = Vec::new();
+        let mut short_matches = Vec::new();
+        let mut alias_matches = Vec::new();
+        for command in &self.commands {
+            let Some(name) = command.get("name").and_then(Value::as_str) else {
+                continue;
+            };
+            let lower = name.to_ascii_lowercase();
+            if lower.starts_with(&prefix) {
+                name_matches.push(command);
+                continue;
+            }
+            let short = name.rsplit(':').next().unwrap_or(name).to_ascii_lowercase();
+            if name.contains(':') && short.starts_with(&prefix) {
+                short_matches.push(command);
+                continue;
+            }
+            let alias_match = command
+                .get("aliases")
+                .and_then(Value::as_array)
+                .is_some_and(|aliases| {
+                    aliases
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .any(|alias| alias.to_ascii_lowercase().starts_with(&prefix))
+                });
+            if alias_match {
+                alias_matches.push(command);
+            }
+        }
+        name_matches
+            .into_iter()
+            .chain(short_matches)
+            .chain(alias_matches)
+            .take(8)
+            .collect()
+    }
+
+    pub fn selected_slash_command(&self) -> Option<&Value> {
+        let matches = self.slash_command_matches();
+        matches
+            .get(self.command_index.min(matches.len().saturating_sub(1)))
+            .copied()
+    }
+
+    pub fn confirm_slash_command(&mut self, name: &str) {
+        self.confirmed_command = Some(name.to_string());
+    }
+
+    pub fn clear_confirmed_command(&mut self) {
+        self.confirmed_command = None;
+    }
+
+    pub fn filtered_menu_items(&self) -> Vec<Value> {
+        let Some(menu) = self.command_menu.as_ref() else {
+            return Vec::new();
+        };
+        let Some(items) = menu.get("items").and_then(Value::as_array) else {
+            return Vec::new();
+        };
+        let filter = self.menu_filter.trim().to_ascii_lowercase();
+        if filter.is_empty() {
+            return items.clone();
+        }
+        items
+            .iter()
+            .filter(|item| {
+                let label = item.get("label").and_then(Value::as_str).unwrap_or("");
+                let detail = item.get("detail").and_then(Value::as_str).unwrap_or("");
+                format!("{label} {detail}")
+                    .to_ascii_lowercase()
+                    .contains(&filter)
+            })
+            .cloned()
+            .collect()
+    }
+
+    pub fn menu_item_count(&self) -> usize {
+        self.filtered_menu_items().len()
+    }
+
+    pub fn run_menu_tab(&mut self, next: bool) {
+        let Some(menu) = self.command_menu.clone() else {
+            return;
+        };
+        let Some(tabs) = menu.get("tabs").and_then(Value::as_array) else {
+            return;
+        };
+        if tabs.is_empty() {
+            return;
+        }
+        let active = tabs
+            .iter()
+            .position(|tab| tab.get("active").and_then(Value::as_bool) == Some(true))
+            .unwrap_or(0);
+        let index = if next {
+            (active + 1) % tabs.len()
+        } else {
+            (active + tabs.len() - 1) % tabs.len()
+        };
+        if let Some(command) = tabs[index].get("command").and_then(Value::as_str) {
+            let command = command.to_string();
+            self.command_menu = None;
+            self.run_command_silent(&command);
+        }
+    }
+
+    pub fn run_selected_menu_item(&mut self) {
+        let items = self.filtered_menu_items();
+        if items.is_empty() {
+            self.command_menu = None;
+            return;
+        }
+        let index = self.menu_index.min(items.len().saturating_sub(1));
+        let Some(item) = items.get(index) else {
+            return;
+        };
+        if let Some(command) = item.get("command").and_then(Value::as_str) {
+            let command = command.to_string();
+            self.command_menu = None;
+            self.menu_filter.clear();
+            self.run_command_silent(&command);
+        }
+    }
+}
+
+fn str_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    value.get(key).and_then(Value::as_str)
+}
+
+fn rows_from_agent_events(events: &[Value]) -> (Vec<Row>, HashSet<String>, HashSet<String>) {
+    let mut rows = Vec::new();
+    let mut running = HashSet::new();
+    let mut nested = HashSet::new();
+    for event in events {
+        append_agent_event_row(&mut rows, &mut running, &mut nested, event);
+    }
+    (rows, running, nested)
+}
+
+fn append_agent_event_row(
+    rows: &mut Vec<Row>,
+    running: &mut HashSet<String>,
+    nested: &mut HashSet<String>,
+    event: &Value,
+) {
+    let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
+    match kind {
+        "input/accepted" => rows.push(Row {
+            text: format!(
+                "❯ {}",
+                event.get("text").and_then(Value::as_str).unwrap_or("")
+            ),
+            tone: Tone::User,
+            kind: RowKind::Plain,
+            block_id: None,
+            duration_ms: None,
+        }),
+        "model/message" if event.get("partial").and_then(Value::as_bool) != Some(true) => {
+            let Some(message) = event.get("message") else {
+                return;
+            };
+            let text = message.get("text").and_then(Value::as_str).unwrap_or("");
+            if !text.trim().is_empty() {
+                rows.push(Row {
+                    text: text.to_string(),
+                    tone: Tone::Normal,
+                    kind: RowKind::Markdown,
+                    block_id: None,
+                    duration_ms: None,
+                });
+            } else if let Some(reasoning) = message.get("reasoning").and_then(Value::as_str) {
+                if !reasoning.trim().is_empty() {
+                    let seq = event.get("seq").and_then(Value::as_u64).unwrap_or_default();
+                    rows.push(Row {
+                        text: reasoning.to_string(),
+                        tone: Tone::Dim,
+                        kind: RowKind::Reasoning,
+                        block_id: Some(format!("agent-reasoning-{seq}")),
+                        duration_ms: None,
+                    });
+                }
+            }
+        }
+        "model/attempt" => rows.push(Row {
+            text: format!(
+                "✗ model error: {}",
+                event.get("error").and_then(Value::as_str).unwrap_or("")
+            ),
+            tone: Tone::Error,
+            kind: RowKind::Plain,
+            block_id: None,
+            duration_ms: None,
+        }),
+        "tool/requested" => {
+            let call_id = str_field(event, "callId").unwrap_or_default().to_string();
+            let name = str_field(event, "name").unwrap_or("tool").to_string();
+            running.insert(call_id.clone());
+            if event.get("parent").and_then(Value::as_str).is_some() {
+                nested.insert(call_id.clone());
+            }
+            rows.push(Row {
+                text: format!(
+                    "⏺ {name} {}",
+                    preview(event.get("args").unwrap_or(&Value::Null), 4_000)
+                ),
+                tone: Tone::Tool,
+                kind: RowKind::Tool,
+                block_id: Some(call_id),
+                duration_ms: None,
+            });
+        }
+        "tool/result" => {
+            let call_id = str_field(event, "callId").unwrap_or_default().to_string();
+            running.remove(&call_id);
+            let result = event.get("result").cloned().unwrap_or(Value::Null);
+            let status = result
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or("unknown");
+            let summary = if status == "ok" {
+                format!(
+                    "⎿ ok {}",
+                    preview(result.get("output").unwrap_or(&Value::Null), 20_000)
+                )
+            } else {
+                format!(
+                    "⎿ {} {}",
+                    result
+                        .get("code")
+                        .and_then(Value::as_str)
+                        .unwrap_or("error"),
+                    result.get("message").and_then(Value::as_str).unwrap_or("")
+                )
+            };
+            if let Some(row) = rows.iter_mut().rev().find(|row| {
+                row.kind == RowKind::Tool && row.block_id.as_deref() == Some(call_id.as_str())
+            }) {
+                row.text.push('\n');
+                row.text.push_str(&summary);
+            } else {
+                rows.push(Row {
+                    text: format!("⏺ tool\n{summary}"),
+                    tone: if status == "ok" {
+                        Tone::Ok
+                    } else {
+                        Tone::Error
+                    },
+                    kind: RowKind::Tool,
+                    block_id: Some(call_id),
+                    duration_ms: None,
+                });
+            }
+        }
+        "approval/resolved" => {
+            let decision = match str_field(event, "decision").unwrap_or("resolved") {
+                "allow" => "allowed",
+                "deny" => "denied",
+                other => other,
+            };
+            let by = str_field(event, "by").unwrap_or("unknown");
+            let call_id = str_field(event, "callId").unwrap_or_default();
+            let approval_line = format!("⎿ {decision} by {by}");
+            if let Some(row) = rows
+                .iter_mut()
+                .rev()
+                .find(|row| row.kind == RowKind::Tool && row.block_id.as_deref() == Some(call_id))
+            {
+                let first_line_end = row.text.find('\n').unwrap_or(row.text.len());
+                row.text
+                    .insert_str(first_line_end, &format!("\n{approval_line}"));
+            } else {
+                rows.push(Row {
+                    text: approval_line,
+                    tone: Tone::Dim,
+                    kind: RowKind::Plain,
+                    block_id: None,
+                    duration_ms: None,
+                });
+            }
+        }
+        "turn/completed" => {
+            let outcome = event.pointer("/outcome/status").and_then(Value::as_str);
+            if outcome == Some("failed") {
+                rows.push(Row {
+                    text: format!(
+                        "✗ turn failed: {}",
+                        event
+                            .pointer("/outcome/error")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                    ),
+                    tone: Tone::Error,
+                    kind: RowKind::Plain,
+                    block_id: None,
+                    duration_ms: None,
+                });
+            } else if outcome == Some("interrupted") {
+                rows.push(Row {
+                    text: "⚠ interrupted".to_string(),
+                    tone: Tone::Warn,
+                    kind: RowKind::Plain,
+                    block_id: None,
+                    duration_ms: None,
+                });
+            }
+        }
+        "session/resumed" => rows.push(Row {
+            text: "· session resumed".to_string(),
+            tone: Tone::Dim,
+            kind: RowKind::Plain,
+            block_id: None,
+            duration_ms: None,
+        }),
+        _ => {}
+    }
+}
+
+pub fn preview(value: &Value, max: usize) -> String {
+    let text = match value {
+        Value::String(s) => s.clone(),
+        Value::Null => String::new(),
+        other => serde_json::to_string(other).unwrap_or_default(),
+    };
+    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.chars().count() <= max {
+        collapsed
+    } else {
+        let mut end = max.saturating_sub(1);
+        while !collapsed.is_char_boundary(end) {
+            end -= 1;
+        }
+        format!("{}…", &collapsed[..end])
+    }
+}

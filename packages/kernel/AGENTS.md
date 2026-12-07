@@ -54,6 +54,7 @@ lives in the root `test/acceptance/crash-recovery.test.ts`.
   `SessionHandle`s revoke when the command returns and `TurnHandle` rejects
   after finish; never retain and call them past their scope.
 - Child sessions cannot loosen approval or switch models. Agent depth and team
-  caps (`MAX_AGENT_DEPTH`, `MAX_TEAM_AGENTS`) are contract constants.
+  caps (`MAX_AGENT_DEPTH`, `MAX_TEAM_AGENTS`) are contract constants; `planChild`
+  withholds `AGENT_LAUNCH_TOOL_NAMES` from a session at the depth cap.
 - Plugin packages must not be imported from kernel `src`; the plugin packages
   used here appear only in `devDependencies` for tests.

@@ -8,7 +8,7 @@ export type SessionView = 'idle' | 'running';
 
 export type TranscriptItem =
   | { kind: 'user'; text: string }
-  | { kind: 'assistant'; text: string; partial: boolean }
+  | { kind: 'assistant'; text: string; partial: boolean; source?: 'text' | 'reasoning' }
   | { kind: 'tool'; callId: string; name: string; status: 'pending' | 'ok' | 'error'; summary: string }
   | { kind: 'turn'; outcome: 'completed' | 'interrupted' | 'failed'; detail: string };
 

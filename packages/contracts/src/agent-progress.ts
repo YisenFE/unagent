@@ -1,5 +1,6 @@
 import type { SessionEvent } from './events.ts';
 import type { CallId, JsonValue } from './ids.ts';
+import { assistantNarration } from './messages.ts';
 
 /**
  * A short summary of what a subagent is doing, folded from its log. The
@@ -61,7 +62,10 @@ const foldTool = (progress: AgentProgress, event: SessionEvent): AgentProgress =
 
 export const foldAgentProgress = (progress: AgentProgress, event: SessionEvent): AgentProgress => {
   if (event.type === 'input/accepted' && event.source === 'parent') return { ...progress, task: event.text, tasks: progress.tasks + 1 };
-  if (event.type === 'model/message' && !event.partial && event.message.text.trim() !== '') return { ...progress, lastText: event.message.text };
+  if (event.type === 'model/message' && !event.partial) {
+    const narration = assistantNarration(event.message).trim();
+    if (narration !== '') return { ...progress, lastText: narration };
+  }
   if (event.type === 'model/usage') return { ...progress, tokens: progress.tokens + event.usage.input + event.usage.output };
   return foldTool(foldTurn(progress, event), event);
 };

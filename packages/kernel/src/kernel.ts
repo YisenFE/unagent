@@ -32,8 +32,10 @@ export interface KernelOptions {
   models?: readonly ModelEntrySpec[];
   /** The model the profile runs (`selected_model`), so `/model` can mark it in the list. */
   selectedModel?: string;
-  /** Told after a session's model switches; the daemon writes it back as `selected_model`. */
-  onModelChange?: (choice: ModelChoice) => void;
+  /** Persisted `[selected_model].reasoning_effort` adopted by fresh top-level sessions before any in-session switch. */
+  initialEffort?: string;
+  /** Told after a session's model/effort switches; the daemon writes it back to settings.toml. */
+  onModelChange?: (choice: ModelChoice, effort: string | null | undefined) => void;
   now?: () => number;
 }
 
@@ -120,7 +122,7 @@ export const createKernel = async (options: KernelOptions): Promise<Kernel> => {
     // The selected model's advertised window remains the startup default; /model changes it per session.
     ...(started === undefined ? {} : { maxContextTokens: started.contextWindow }),
   });
-  const sessions = new SessionManager(profile, resolveConfig, events, teamTools, catalog, { registry: mounts, tools: mountTools }, models, options.selectedModel, options.now, options.onModelChange);
+  const sessions = new SessionManager(profile, resolveConfig, events, teamTools, catalog, { registry: mounts, tools: mountTools }, models, options.selectedModel, options.now, options.onModelChange, options.initialEffort);
   return {
     root,
     profile,

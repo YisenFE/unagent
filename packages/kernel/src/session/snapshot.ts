@@ -1,4 +1,4 @@
-import { addUsage, emptyUsage, projectTeam, type JsonValue, type RequestId, type SessionEvent, type SessionSnapshot, type SessionView, type ToolResult, type TranscriptItem, type UsageTotals } from '@unagent/contracts';
+import { addUsage, assistantNarration, emptyUsage, projectTeam, type JsonValue, type RequestId, type SessionEvent, type SessionSnapshot, type SessionView, type ToolResult, type TranscriptItem, type UsageTotals } from '@unagent/contracts';
 
 const BRIEF = 200;
 
@@ -23,8 +23,13 @@ const FOLDERS: Partial<Record<SessionEvent['type'], Folder>> = {
     if (event.type === 'input/accepted') fold.transcript.push({ kind: 'user', text: event.text });
   },
   'model/message': (fold, event) => {
-    if (event.type === 'model/message' && event.message.text !== '') {
-      fold.transcript.push({ kind: 'assistant', text: event.message.text, partial: event.partial });
+    if (event.type !== 'model/message') return;
+    // Tool-call-only messages often explain the next batch in reasoning; use it as the
+    // transcript narration when there is no assistant body. Text still takes priority.
+    const hasBody = event.message.text.trim() !== '';
+    const text = assistantNarration(event.message);
+    if (text.trim() !== '') {
+      fold.transcript.push({ kind: 'assistant', text, partial: event.partial, source: hasBody ? 'text' : 'reasoning' });
     }
   },
   'tool/requested': (fold, event) => {

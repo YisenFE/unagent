@@ -1,3 +1,4 @@
+import { MAX_AGENT_DEPTH } from '@unagent/contracts';
 import type { AgentCatalogView, AgentProfileSpec, JsonSchema, ToolDefinition } from '@unagent/contracts';
 import { NAME, TEXT, object, ok, withSpawn } from './shared.ts';
 
@@ -6,6 +7,10 @@ const COMMON = { task: TEXT, name: NAME, tools: { type: 'array', items: { type: 
 const names = (items: readonly { name: string }[]): string[] => items.map((item) => item.name);
 const choice = (values: string[]): JsonSchema => (values.length === 0 ? { type: 'string' } : { type: 'string', enum: values });
 const isEmpty = (catalog: AgentCatalogView): boolean => catalog.models.length + catalog.capabilities.length + catalog.presets.length === 0;
+
+const nestingNote = 'Agents nest by default when tools are not narrowed: the child keeps this launcher. '
+  + 'The kernel allows at most ' + MAX_AGENT_DEPTH + ' delegation tiers below the main session; a tier-'
+  + MAX_AGENT_DEPTH + ' leaf does not receive subagent or start_agent.';
 
 const openAgentReminder = (name: string): { open: true; cleanup: string } => ({
   open: true,
@@ -23,7 +28,8 @@ export const subagentTool: ToolDefinition = {
   description:
     'Hand a self-contained part of your own work to a subagent: a copy of you with the same model and tools (you may give it fewer) and a fresh context. '
     + 'Use it to work in parallel or to keep long reading out of your context. Give it everything it needs in `task`; it cannot see this conversation. '
-    + 'Waits for its answer. It stays open after answering so you can call agent_send. Do not leave finished agents idle: once its answer is integrated and no follow-up is needed, call agent_close immediately. Before your final answer, call agent_list and close every agent you started unless the user asked to keep it open.',
+    + 'Waits for its answer. It stays open after answering so you can call agent_send. Do not leave finished agents idle: once its answer is integrated and no follow-up is needed, call agent_close immediately. Before your final answer, call agent_list and close every agent you started unless the user asked to keep it open. '
+    + nestingNote,
   input: object(COMMON, ['task']),
   // Starting a copy changes nothing outside the session; each of its tool calls is approved on its own.
   annotations: { readOnly: true },
@@ -61,7 +67,7 @@ export const createStartAgentTool = (catalog: AgentCatalogView): ToolDefinition 
     'Start a collaborating agent suited to a kind of work you are not the best at: pick a model and capabilities from the catalog and give it a role. '
     + 'Use a subagent instead when a copy of you would do. Unless a preset needs no approval, the user is asked first. Waits for its answer; it stays open '
     + 'It remains open after answering so you can call agent_send. Close finished collaborators promptly with agent_close; before your final answer, call agent_list and close every agent you started unless the user asked to keep it open. '
-    + `To work with other agents, it can use the task board and channels.\nCatalog:\n${summary(catalog)}`,
+    + `To work with other agents, it can use the task board and channels. ${nestingNote}\nCatalog:\n${summary(catalog)}`,
   input: object({ ...COMMON, profile: profileSchema(catalog) }, ['task', 'profile']),
   // Starting it changes nothing outside the session. The kernel raises the risk when the profile widens capabilities,
   // so that still asks; a trusted preset stays low risk and a read-only policy lets it run.

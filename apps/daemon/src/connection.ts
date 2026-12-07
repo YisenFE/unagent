@@ -1,5 +1,5 @@
 import { isAbsolute } from 'node:path';
-import { asSessionId, projectAgentProgress, type SessionId, type AgentRef, type AgentStatus } from '@unagent/contracts';
+import { asCallId, asSessionId, projectAgentProgress, type SessionId, type AgentRef, type AgentStatus } from '@unagent/contracts';
 import { projectSnapshot, type Kernel, type Principal, type Session } from '@unagent/kernel';
 import type { AttachmentRegistry } from './attachments.ts';
 import {
@@ -190,6 +190,22 @@ export class ClientConnection {
       const agent = tree.isUnder(agentId, root.id) ? tree.session(agentId) : undefined;
       if (agent === undefined) throw new RpcError('invalid_params', `no open agent ${agentId} below session ${root.id}`);
       return { events: [...agent.log.events] };
+    },
+    'session.tool': (params) => {
+      const session = this.kernel.bus.read(this.principal, readSessionId(params));
+      const callId = asCallId(readString(params, 'callId'));
+      const events = session.log.events;
+      const requested = events.find(
+        (event) => event.type === 'tool/requested' && event.callId === callId,
+      );
+      if (requested === undefined) {
+        throw new RpcError('invalid_params', `no tool call ${callId} in session ${session.id}`);
+      }
+      const result =
+        [...events]
+          .reverse()
+          .find((event) => event.type === 'tool/result' && event.callId === callId) ?? null;
+      return { requested, result };
     },
     'approval.respond': (params) => {
       this.kernel.bus.approve(

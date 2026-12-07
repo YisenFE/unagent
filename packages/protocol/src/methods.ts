@@ -62,6 +62,14 @@ export interface Methods {
   };
   /** Every logged event of an open agent below the attached session, for a client that shows that agent on its own. */
   'agent.history': { params: { sessionId: SessionId; agentId: SessionId }; result: { events: SessionEvent[] } };
+  /** Full requested/result events for one tool call after a compact snapshot omitted its details. */
+  'session.tool': {
+    params: { sessionId: SessionId; callId: string };
+    result: {
+      requested: Extract<SessionEvent, { type: 'tool/requested' }>;
+      result: Extract<SessionEvent, { type: 'tool/result' }> | null;
+    };
+  };
   'approval.respond': {
     params: { sessionId: SessionId; requestId: RequestId; decision: 'allow' | 'deny'; scope: ApprovalScope };
     result: { accepted: true };

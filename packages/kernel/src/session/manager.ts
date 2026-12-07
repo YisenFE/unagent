@@ -54,8 +54,10 @@ export class SessionManager {
   private readonly models: ModelDirectory | undefined;
   /** Name of the profile's model, so `/model` can mark it before the session switches. */
   private readonly defaultModel: string | undefined;
-  /** Told after a session's model switches, so the daemon can persist it. */
-  private readonly onModelChange: ((choice: ModelChoice) => void) | undefined;
+  /** Told after a session's model/effort switches, so the daemon can persist it. */
+  private readonly onModelChange: ((choice: ModelChoice, effort: string | null | undefined) => void) | undefined;
+  /** Persisted [selected_model].reasoning_effort adopted by top-level sessions before their own switch. */
+  private readonly initialEffort: string | undefined;
   /** Open subagents of live sessions. */
   readonly tree: AgentTree;
   protected readonly live = new Map<SessionId, Session>();
@@ -65,12 +67,14 @@ export class SessionManager {
   constructor(
     profile: Scope, config: SessionConfigResolver, events: PluginEventRegistry, teamTools: ReadonlySet<string>, catalog: PreparedCatalog,
     mounts: { registry: MountRegistry; tools: ReadonlySet<string> }, models?: ModelDirectory, defaultModel?: string, now: () => number = Date.now,
-    onModelChange?: (choice: ModelChoice) => void,
+    onModelChange?: (choice: ModelChoice, effort: string | null | undefined) => void,
+    initialEffort?: string,
   ) {
     this.mounts = mounts;
     this.models = models;
     this.defaultModel = defaultModel;
     this.onModelChange = onModelChange;
+    this.initialEffort = initialEffort;
     this.profile = profile;
     this.config = config;
     this.events = events;
@@ -242,6 +246,8 @@ export class SessionManager {
       mountTools: this.mounts.tools,
       ...(this.models === undefined ? {} : { models: this.models }),
       ...(this.defaultModel === undefined ? {} : { defaultModel: this.defaultModel }),
+      // Only top-level sessions inherit the persisted selection effort; children run their composition's model.
+      ...(lineage.depth !== 0 || this.initialEffort === undefined ? {} : { initialEffort: this.initialEffort }),
       ...(this.onModelChange === undefined ? {} : { onModelChange: this.onModelChange }),
       pluginEvents: this.events,
       maxScriptCalls: config.maxScriptCalls,

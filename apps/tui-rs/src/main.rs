@@ -1,0 +1,566 @@
+mod intro;
+mod markdown;
+mod model;
+mod rpc;
+mod ui;
+
+use std::error::Error;
+use std::io::{self, BufRead, Write};
+use std::panic;
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use model::App;
+use ratatui::crossterm::event::{
+    self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
+};
+use ratatui::crossterm::execute;
+use ratatui::crossterm::terminal::{
+    disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
+};
+use ratatui::prelude::*;
+
+#[derive(Debug, Clone, Default)]
+struct Cli {
+    socket: Option<String>,
+    cwd: Option<String>,
+    session: Option<String>,
+    pick_session: bool,
+}
+
+fn parse_args() -> Cli {
+    let mut cli = Cli::default();
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--socket" => cli.socket = args.next(),
+            "--cwd" => cli.cwd = args.next(),
+            "--session" => cli.session = args.next(),
+            "--pick-session" => cli.pick_session = true,
+            "--help" | "-h" => {
+                println!("unagent-ratatui\n\n--socket <path>\n--cwd <path>\n--session <id>\n--pick-session");
+                std::process::exit(0);
+            }
+            _ => {}
+        }
+    }
+    cli
+}
+
+fn default_socket_path() -> String {
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+    format!("{home}/.unagent/daemon.sock")
+}
+
+fn install_panic_hook() {
+    let original = panic::take_hook();
+    panic::set_hook(Box::new(move |info| {
+        let _ = disable_raw_mode();
+        let _ = execute!(
+            io::stdout(),
+            LeaveAlternateScreen,
+            event::DisableMouseCapture,
+            ratatui::crossterm::cursor::Show
+        );
+        original(info);
+    }));
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let cli = parse_args();
+    let socket_path = cli.socket.clone().unwrap_or_else(default_socket_path);
+    let cwd = cli
+        .cwd
+        .clone()
+        .or_else(|| {
+            std::env::current_dir()
+                .ok()
+                .map(|p| p.display().to_string())
+        })
+        .unwrap_or_else(|| ".".to_string());
+
+    let (mut reader, mut writer) = rpc::connect(&socket_path)?;
+    rpc::initialize(&mut reader, &mut writer)?;
+    let attach = rpc::attach(&mut reader, &mut writer, &cwd, cli.session.as_deref())?;
+
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || loop {
+        let mut line = String::new();
+        match reader.read_line(&mut line) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {
+                if let Ok(message) = serde_json::from_str::<serde_json::Value>(line.trim()) {
+                    if tx.send(message).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+
+    install_panic_hook();
+    enable_raw_mode()?;
+    let mut stdout = io::stdout();
+    execute!(
+        stdout,
+        EnterAlternateScreen,
+        event::EnableMouseCapture,
+        event::EnableBracketedPaste
+    )?;
+    let backend = CrosstermBackend::new(stdout);
+    let mut terminal = Terminal::new(backend)?;
+    execute!(
+        io::stdout(),
+        ratatui::crossterm::cursor::Show,
+        ratatui::crossterm::cursor::SetCursorStyle::BlinkingBlock
+    )?;
+
+    let mut app = App::new(cwd, writer, attach);
+    app.refresh_commands();
+    let result = run(&mut terminal, &mut app, &rx);
+
+    disable_raw_mode()?;
+    execute!(
+        terminal.backend_mut(),
+        LeaveAlternateScreen,
+        event::DisableMouseCapture,
+        event::DisableBracketedPaste,
+        ratatui::crossterm::cursor::SetCursorStyle::DefaultUserShape,
+        ratatui::crossterm::cursor::Show
+    )?;
+    terminal.show_cursor()?;
+    if result.is_ok() {
+        print_resume_hint(&app.session_id);
+    }
+    result
+}
+
+/// Leaves the same runnable session id hint as the TypeScript TUI after intentional exit.
+fn print_resume_hint(session_id: &str) {
+    if session_id.is_empty() || session_id == "unknown" {
+        return;
+    }
+    println!("\u{1b}[90m↳ unagent resume \u{1b}[1m{session_id}\u{1b}[0m");
+    let _ = io::stdout().flush();
+}
+
+fn run(
+    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    app: &mut App,
+    rx: &mpsc::Receiver<serde_json::Value>,
+) -> Result<(), Box<dyn Error>> {
+    // (column, row, in_composer, dragged)
+    let mut mouse_press: Option<(u16, u16, bool, bool)> = None;
+    let tick_interval = Duration::from_millis(60);
+    let mut next_tick = Instant::now() + tick_interval;
+    let mut dirty = true;
+    while !app.should_exit {
+        let mut received_server_message = false;
+        while let Ok(message) = rx.try_recv() {
+            app.handle_server_message(message);
+            received_server_message = true;
+        }
+        dirty |= received_server_message;
+
+        if dirty {
+            terminal.draw(|frame| ui::draw(frame, app))?;
+            dirty = false;
+        }
+
+        let poll_timeout = next_tick.saturating_duration_since(Instant::now());
+        if event::poll(poll_timeout)? {
+            dirty = true;
+            let mut pending_event = event::read()?;
+            // Drain the rest of an input burst before drawing. Otherwise a slow frame
+            // makes repeated characters/Backspace events queue up and feel dropped.
+            loop {
+                match pending_event {
+                    Event::Key(key)
+                        if key.kind == KeyEventKind::Press || key.kind == KeyEventKind::Repeat =>
+                    {
+                        if key.code == KeyCode::F(2) {
+                            app.mouse_capture = !app.mouse_capture;
+                            if app.mouse_capture {
+                                let _ = execute!(terminal.backend_mut(), event::EnableMouseCapture);
+                            } else {
+                                let _ =
+                                    execute!(terminal.backend_mut(), event::DisableMouseCapture);
+                            }
+                        } else if key.code == KeyCode::F(3)
+                            || (matches!(key.code, KeyCode::Char('c') | KeyCode::Char('C'))
+                                && (key.modifiers.contains(KeyModifiers::SUPER)
+                                    || (key.modifiers.contains(KeyModifiers::CONTROL)
+                                        && key.modifiers.contains(KeyModifiers::SHIFT))))
+                        {
+                            if let Some(text) = app.selected_copy_text() {
+                                copy_to_clipboard(&text);
+                            }
+                        } else {
+                            if std::env::var("UNAGENT_DEBUG_KEYS").is_ok() {
+                                use std::io::Write as _;
+                                if let Ok(mut file) = std::fs::OpenOptions::new()
+                                    .create(true)
+                                    .append(true)
+                                    .open("/tmp/unagent-rust-keys.log")
+                                {
+                                    let _ = writeln!(file, "{key:?}");
+                                }
+                            }
+                            handle_key(app, key);
+                            if std::env::var("UNAGENT_DEBUG_KEYS").is_ok() {
+                                use std::io::Write as _;
+                                if let Ok(mut file) = std::fs::OpenOptions::new()
+                                    .create(true)
+                                    .append(true)
+                                    .open("/tmp/unagent-rust-keys.log")
+                                {
+                                    let _ = writeln!(
+                                        file,
+                                        "  -> input={:?} cursor={} anchor={:?}",
+                                        app.input, app.cursor, app.selection_anchor
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    Event::Paste(text) => {
+                        if std::env::var("UNAGENT_DEBUG_KEYS").is_ok() {
+                            use std::io::Write as _;
+                            if let Ok(mut file) = std::fs::OpenOptions::new()
+                                .create(true)
+                                .append(true)
+                                .open("/tmp/unagent-rust-keys.log")
+                            {
+                                let _ = writeln!(file, "Paste({text:?})");
+                            }
+                        }
+                        app.insert_paste(&text);
+                    }
+                    Event::Mouse(mouse) => match mouse.kind {
+                        MouseEventKind::Down(MouseButton::Left) => {
+                            let in_composer = mouse.row >= app.composer_y.saturating_sub(1);
+                            mouse_press = Some((mouse.column, mouse.row, in_composer, false));
+                            if in_composer {
+                                app.composer_mouse_down(mouse.column, mouse.row);
+                            } else {
+                                app.begin_transcript_selection(mouse.column, mouse.row);
+                            }
+                        }
+                        MouseEventKind::Drag(MouseButton::Left) => {
+                            if let Some(press) = mouse_press.as_mut() {
+                                press.3 |= press.0 != mouse.column || press.1 != mouse.row;
+                                if press.2 {
+                                    app.extend_composer_selection(mouse.column, mouse.row);
+                                } else {
+                                    app.extend_transcript_selection(mouse.column, mouse.row);
+                                }
+                            }
+                        }
+                        MouseEventKind::Up(MouseButton::Left) => {
+                            if let Some((_x, row, in_composer, dragged)) = mouse_press.take() {
+                                if !in_composer && !dragged {
+                                    app.toggle_block_at_row(row);
+                                } else if !in_composer && dragged {
+                                    if let Some(text) = app.selected_transcript_text() {
+                                        copy_to_clipboard(&text);
+                                    }
+                                }
+                            }
+                        }
+                        MouseEventKind::ScrollUp if app.agent_history.is_some() => {
+                            app.scroll_agent_history(3)
+                        }
+                        MouseEventKind::ScrollDown if app.agent_history.is_some() => {
+                            app.scroll_agent_history(-3)
+                        }
+                        MouseEventKind::ScrollUp => {
+                            app.backlog = app.backlog.saturating_add(3).min(5_000)
+                        }
+                        MouseEventKind::ScrollDown => app.backlog = app.backlog.saturating_sub(3),
+                        _ => {}
+                    },
+                    _ => {}
+                }
+                if event::poll(Duration::ZERO)? {
+                    pending_event = event::read()?;
+                } else {
+                    break;
+                }
+            }
+        }
+        let now = Instant::now();
+        if now >= next_tick {
+            app.tick = app.tick.wrapping_add(1);
+            let animation_active = app.running
+                || !app.stream_text.is_empty()
+                || !app.stream_reasoning.is_empty()
+                || !app.running_tools.is_empty();
+            // Avoid periodic full redraws while idle; continuous redraws can
+            // interfere with terminal IME composition and waste input latency.
+            if animation_active {
+                dirty = true;
+            }
+            // Schedule from the current time so a burst of input events cannot
+            // fast-forward blink/shimmer phases by iterating this loop quickly.
+            next_tick = now + tick_interval;
+        }
+    }
+    Ok(())
+}
+
+fn copy_to_clipboard(text: &str) {
+    #[cfg(target_os = "macos")]
+    if let Ok(mut child) = Command::new("pbcopy").stdin(Stdio::piped()).spawn() {
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(text.as_bytes());
+        }
+        let _ = child.wait();
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        // Terminal-native selection remains available through F2; platform clipboard integration
+        // can use wl-copy/xclip/OSC52 when the Rust client is packaged for those systems.
+        let _ = text;
+    }
+}
+
+fn is_exit_alias(input: &str) -> bool {
+    matches!(
+        input.trim().to_ascii_lowercase().as_str(),
+        "exit" | "quit" | ":q" | ":q!" | ":quit" | ":quit!" | ":exit" | ":exit!"
+    )
+}
+
+fn handle_key(app: &mut App, key: KeyEvent) {
+    if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+        // Standard composer behavior: copy an active selection before treating Ctrl-C as interrupt.
+        if let Some(text) = app.selected_copy_text() {
+            copy_to_clipboard(&text);
+            return;
+        }
+        if app.ctrl_c() {
+            app.should_exit = true;
+        }
+        return;
+    }
+    if key.code == KeyCode::Char('d')
+        && key.modifiers.contains(KeyModifiers::CONTROL)
+        && app.input.is_empty()
+    {
+        app.should_exit = true;
+        return;
+    }
+
+    if app.pending.is_some() {
+        match key.code {
+            KeyCode::Char('y') | KeyCode::Enter => app.respond_approval("allow", "once"),
+            KeyCode::Char('a') => app.respond_approval("allow", "session"),
+            KeyCode::Char('n') | KeyCode::Esc => app.respond_approval("deny", "once"),
+            _ => {}
+        }
+        return;
+    }
+
+    if app.agent_picker_open {
+        let mut picker_key_handled = true;
+        match key.code {
+            KeyCode::Esc => app.close_agent_picker(),
+            KeyCode::Up => app.move_agent_selection(-1),
+            KeyCode::Down => app.move_agent_selection(1),
+            KeyCode::Left => app.switch_agent_tab(-1),
+            KeyCode::Right => app.switch_agent_tab(1),
+            KeyCode::Enter => app.open_selected_agent(),
+            _ => {
+                // Match the TypeScript TUI: typing or editing while the picker
+                // is open dismisses it and still reaches the composer.
+                app.close_agent_picker();
+                picker_key_handled = false;
+            }
+        }
+        if picker_key_handled {
+            return;
+        }
+    }
+
+    if app.command_menu.is_some() {
+        match key.code {
+            KeyCode::Esc => app.command_menu = None,
+            KeyCode::Up => app.menu_index = app.menu_index.saturating_sub(1),
+            KeyCode::Down => {
+                let count = app.menu_item_count();
+                if count > 0 {
+                    app.menu_index = (app.menu_index + 1).min(count.saturating_sub(1));
+                }
+            }
+            KeyCode::Left | KeyCode::Right => app.run_menu_tab(key.code == KeyCode::Right),
+            KeyCode::Enter => app.run_selected_menu_item(),
+            KeyCode::Backspace => {
+                app.menu_filter.pop();
+                app.menu_index = 0;
+            }
+            KeyCode::Char(c) => {
+                app.menu_filter.push(c);
+                app.menu_index = 0;
+            }
+            _ => {}
+        }
+        return;
+    }
+
+    let slash_matches = app.slash_command_matches();
+    let slash_open = !slash_matches.is_empty();
+    match key.code {
+        KeyCode::Up if slash_open => {
+            let count = slash_matches.len();
+            app.command_index = (app.command_index + count - 1) % count;
+            return;
+        }
+        KeyCode::Down if slash_open => {
+            let count = slash_matches.len();
+            app.command_index = (app.command_index + 1) % count;
+            return;
+        }
+        KeyCode::Tab if slash_open => {
+            let name = app
+                .selected_slash_command()
+                .and_then(|command| command.get("name").and_then(|v| v.as_str()))
+                .map(str::to_string);
+            if let Some(name) = name {
+                app.input = format!("/{name} ");
+                app.cursor = app.input.chars().count();
+                app.command_index = 0;
+                app.confirm_slash_command(&name);
+            }
+            return;
+        }
+        KeyCode::Enter if slash_open && !key.modifiers.contains(KeyModifiers::SHIFT) => {
+            let typed = app.input.trim().to_string();
+            let has_args = typed
+                .strip_prefix('/')
+                .is_some_and(|rest| rest.contains(char::is_whitespace));
+            if has_args {
+                app.run_command_line(&typed);
+                app.input.clear();
+                app.cursor = 0;
+                app.clear_confirmed_command();
+            } else {
+                let selected = app.selected_slash_command();
+                let name = selected
+                    .as_ref()
+                    .and_then(|command| command.get("name").and_then(|v| v.as_str()))
+                    .unwrap_or("")
+                    .to_string();
+                let selection = selected
+                    .as_ref()
+                    .and_then(|command| command.get("selection").and_then(|v| v.as_str()))
+                    .unwrap_or("run")
+                    .to_string();
+                if selection == "insert" {
+                    app.input = format!("/{name} ");
+                    app.cursor = app.input.chars().count();
+                    app.confirm_slash_command(&name);
+                } else {
+                    app.run_command_line(&format!("/{name}"));
+                    app.input.clear();
+                    app.cursor = 0;
+                    app.clear_confirmed_command();
+                }
+                app.command_index = 0;
+            }
+            return;
+        }
+        KeyCode::Esc if slash_open => {
+            app.command_index = 0;
+            return;
+        }
+        _ => {}
+    }
+
+    if key.code == KeyCode::Down
+        && app.input.is_empty()
+        && app.cursor == 0
+        && key.modifiers.is_empty()
+        && !app.agents.is_empty()
+    {
+        app.open_agent_picker();
+        return;
+    }
+
+    let movement_key = matches!(
+        key.code,
+        KeyCode::Left | KeyCode::Right | KeyCode::Up | KeyCode::Down | KeyCode::Home | KeyCode::End
+    );
+    if movement_key {
+        if key.modifiers.contains(KeyModifiers::SHIFT) {
+            app.begin_keyboard_selection();
+        } else {
+            app.clear_selection();
+        }
+    }
+
+    match key.code {
+        KeyCode::Enter if key.modifiers.contains(KeyModifiers::SHIFT) => app.insert_char('\n'),
+        KeyCode::Enter if app.input.trim_start().starts_with('/') => {
+            let command = app.input.clone();
+            app.run_command_line(&command);
+            app.input.clear();
+            app.cursor = 0;
+            app.command_index = 0;
+            app.clear_confirmed_command();
+        }
+        KeyCode::Enter if is_exit_alias(&app.input) => app.should_exit = true,
+        KeyCode::Enter => app.submit_input(),
+        KeyCode::Esc if app.agent_history.is_some() && app.input.is_empty() => {
+            app.close_agent_view()
+        }
+        KeyCode::Esc if app.running => app.interrupt(),
+        KeyCode::Backspace => app.backspace(),
+        // Some macOS IME/Ghostty paths emit raw BS (0x08), which crossterm maps to Ctrl+H.
+        KeyCode::Char('h') if key.modifiers.contains(KeyModifiers::CONTROL) => app.backspace(),
+        KeyCode::Delete => app.delete(),
+        // Readline-compatible line-start shortcut.
+        KeyCode::Char('a') if key.modifiers.contains(KeyModifiers::CONTROL) => app.move_home(),
+        KeyCode::Char('e') if key.modifiers.contains(KeyModifiers::CONTROL) => app.move_end(),
+        KeyCode::Left if key.modifiers.contains(KeyModifiers::ALT) => app.move_word_left(),
+        KeyCode::Right if key.modifiers.contains(KeyModifiers::ALT) => app.move_word_right(),
+        KeyCode::Char('b') if key.modifiers.contains(KeyModifiers::ALT) => app.move_word_left(),
+        KeyCode::Char('f') if key.modifiers.contains(KeyModifiers::ALT) => app.move_word_right(),
+        KeyCode::Left => app.move_left(),
+        KeyCode::Right => app.move_right(),
+        KeyCode::Home => app.move_home(),
+        KeyCode::End => app.move_end(),
+        KeyCode::PageUp if app.agent_history.is_some() => app.scroll_agent_history(10),
+        KeyCode::PageDown if app.agent_history.is_some() => app.scroll_agent_history(-10),
+        KeyCode::PageUp => app.backlog = app.backlog.saturating_add(10).min(5_000),
+        KeyCode::PageDown => app.backlog = app.backlog.saturating_sub(10),
+        KeyCode::Up => app.move_visual_line(-1),
+        KeyCode::Down => app.move_visual_line(1),
+        KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => app.insert_char(c),
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_exit_alias;
+
+    #[test]
+    fn recognizes_common_shell_and_vim_exit_aliases() {
+        for input in ["exit", " Quit ", ":q", ":q!", ":quit", ":exit!"] {
+            assert!(is_exit_alias(input), "{input} should exit");
+        }
+    }
+
+    #[test]
+    fn does_not_treat_plain_q_or_multiline_text_as_exit() {
+        assert!(!is_exit_alias("q"));
+        assert!(!is_exit_alias("exit now"));
+        assert!(!is_exit_alias(
+            "exit
+please"
+        ));
+    }
+}

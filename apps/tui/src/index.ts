@@ -3,7 +3,7 @@ export type { TuiOptions } from './options.ts';
 export { LineInput, RawInput, type InputDriver, type InputHandlers } from './input.ts';
 export { layoutInput, wrap, type Layout } from './layout.ts';
 export { LineEditor, applyEditKey } from './line-editor.ts';
-export { approvalPrompt, renderEvent, renderSnapshot } from './render.ts';
+export { approvalPrompt, reasoningNarration, renderEvent, renderSnapshot } from './render.ts';
 export { Screen } from './screen.ts';
 export { SessionClient, type SessionClientOptions } from './session-client.ts';
 export { createStyle, type Style } from './style.ts';

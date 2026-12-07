@@ -12,6 +12,30 @@ export const preview = (value: JsonValue | string, max = MAX_PREVIEW): string =>
   return truncate(text, max);
 };
 
+const REASONING_NARRATION_MAX = 180;
+
+/**
+ * Turns potentially long provider reasoning into the latest actionable line.
+ * Tool-call-only messages use this as their short "what now" narration; the
+ * full reasoning stays in the event log and is not dumped into the transcript.
+ */
+export const reasoningNarration = (reasoning: string | undefined): string => {
+  if (reasoning === undefined || reasoning.trim() === '') return '';
+  const lastLine = sanitize(reasoning)
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => /\p{L}/u.test(line))
+    .at(-1) ?? '';
+  const sentences = lastLine
+    .split(/(?<=[。！？!?])\s*|(?<=[.!?])\s+(?=[A-Z"'(])/u)
+    .map((sentence) => sentence.trim())
+    .filter(Boolean);
+  const lastSentence = sentences.at(-1) ?? lastLine;
+  // A trailing filler such as "Do it." is less useful than the sentence before it.
+  const narration = lastSentence.length < 24 && sentences.length > 1 ? (sentences.at(-2) ?? lastSentence) : lastSentence;
+  return preview(narration.replace(/^[-*]\s+/u, ''), REASONING_NARRATION_MAX);
+};
+
 const branch = (style: Style): string => `  ${style.dim('⎿')}`;
 
 const PLAN_MARK: Record<string, string> = { pending: '☐', in_progress: '◐', completed: '☑' };
@@ -52,10 +76,14 @@ const renderMarkdownText = (text: string, partial: boolean, style: Style): strin
   return partial ? [...rows, style.dim('(interrupted)')].join('\n') : rows.join('\n');
 };
 
-/** Streamed text is already on screen; only unstreamed text is printed here. */
+/** Streamed text is already on screen; replay renders body text, falling back to a short reasoning line. */
 const renderMessage = (event: EventOf<'model/message'>, streamed: boolean, style: Style): string | null => {
-  if (streamed || event.message.text === '') return null;
-  return renderMarkdownText(event.message.text, event.partial, style);
+  if (streamed) return null;
+  if (event.message.text.trim() !== '') return renderMarkdownText(event.message.text, event.partial, style);
+  const narration = reasoningNarration(event.message.reasoning);
+  if (narration === '') return null;
+  const rendered = renderMarkdownText(narration, event.partial, style);
+  return rendered === null ? null : `${style.magenta('✻')} ${rendered}`;
 };
 
 const renderOutcome = (outcome: TurnOutcome, style: Style): string | null => {
@@ -155,8 +183,10 @@ export const renderSubagentEvent = (subagent: AgentRef, event: SessionEvent, sty
   switch (event.type) {
     case 'input/accepted':
       return `${tag} ${style.dim(event.source === 'peer' ? 'team:' : 'task:')} ${preview(event.text, 200)}`;
-    case 'model/message':
-      return event.message.text === '' ? null : `${tag} ${preview(event.message.text, 200)}`;
+    case 'model/message': {
+      const narration = event.message.text.trim() !== '' ? preview(event.message.text, 200) : reasoningNarration(event.message.reasoning);
+      return narration === '' ? null : `${tag} ${narration}`;
+    }
     case 'turn/completed':
       return event.outcome.status === 'completed' ? `${tag} ${style.green('✓ answered')}` : `${tag} ${renderOutcome(event.outcome, style) ?? ''}`;
     case 'tool/requested':
@@ -177,12 +207,18 @@ export const renderSubagentChange = (change: 'opened' | 'closed', subagent: Agen
 /** Transcript lines for a snapshot sent instead of a long replay. */
 export const renderSnapshot = (snapshot: SessionSnapshot, style: Style): string[] => [
   style.dim(`· resynced at seq ${snapshot.lastSeq}`),
-  ...snapshot.transcript.map((item) => {
+  ...snapshot.transcript.flatMap((item) => {
     switch (item.kind) {
-      case 'user': return renderUserInput(item.text, style);
-      case 'assistant': return `${sanitize(item.text)}${item.partial ? style.dim(' (interrupted)') : ''}`;
-      case 'tool': return `${renderToolCall(item.name, item.summary, style)} ${item.status === 'error' ? style.red('error') : style.dim(item.status)}`;
-      case 'turn': return item.outcome === 'failed' ? style.red(`✗ turn failed: ${sanitize(item.detail)}`) : style.yellow(`⚠ ${item.outcome}: ${item.detail}`);
+      case 'user': return [renderUserInput(item.text, style)];
+      case 'assistant': {
+        const narration = item.source === 'reasoning' ? reasoningNarration(item.text) : item.text;
+        const rendered = renderMarkdownText(narration, item.partial, style);
+        if (rendered === null) return [];
+        const line = item.source === 'reasoning' ? `${style.magenta('✻')} ${rendered}` : rendered;
+        return line.split('\n');
+      }
+      case 'tool': return [`${renderToolCall(item.name, item.summary, style)} ${item.status === 'error' ? style.red('error') : style.dim(item.status)}`];
+      case 'turn': return [item.outcome === 'failed' ? style.red(`✗ turn failed: ${sanitize(item.detail)}`) : style.yellow(`⚠ ${item.outcome}: ${item.detail}`)];
     }
   }),
 ];

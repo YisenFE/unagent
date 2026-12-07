@@ -8,6 +8,7 @@ const base = {
   pickSession: false,
   plain: false,
   noDaemon: false,
+  ui: 'legacy' as const,
   help: false,
   socket: undefined,
   cwd: undefined,
@@ -66,6 +67,14 @@ describe('the TUI arguments', () => {
 
   it('maps --no-daemon onto noDaemon', () => {
     expect(parseTuiArgs(['--no-daemon']).noDaemon).toBe(true);
+  });
+
+  it('selects the parallel Ratatui UI with --ui ratatui', () => {
+    expect(parseTuiArgs(['--ui', 'ratatui']).ui).toBe('ratatui');
+  });
+
+  it('refuses an unknown UI renderer', () => {
+    expect(() => parseTuiArgs(['--ui', 'ink'])).toThrow(/unknown --ui/);
   });
 
   it('drops only a leading separator, so a later -- keeps its meaning', () => {

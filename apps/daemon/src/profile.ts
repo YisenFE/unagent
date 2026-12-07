@@ -10,6 +10,7 @@ import { compaction } from '@unagent/plugin-compaction';
 import { contextDefault } from '@unagent/plugin-context-default';
 import { loopDefault } from '@unagent/plugin-loop-default';
 import { mcpClient } from '@unagent/plugin-mcp-client';
+import { memoryLocal } from '@unagent/plugin-memory-local';
 import { modelSourceHttp } from '@unagent/plugin-model-source-http';
 import { packagesLocal } from '@unagent/plugin-packages-local';
 import { pluginRunnerNode } from '@unagent/plugin-plugin-runner-node';
@@ -37,6 +38,7 @@ export const BUILTIN_PLUGINS: Record<string, PluginDefinition<unknown>> = {
   'context-default': contextDefault,
   'loop-default': loopDefault,
   'mcp-client': mcpClient,
+  'memory-local': memoryLocal,
   'packages-local': packagesLocal,
   'plugin-runner-node': pluginRunnerNode,
   'plugin-store-local': pluginStoreLocal,
@@ -139,6 +141,32 @@ const discovery = (dataDir: string, settings: Settings): PluginEntry[] => {
   }];
 };
 
+/** Map daemon [memory] settings into the memory-local plugin's strict config. */
+export const memoryProfileConfig = (dataDir: string, settings: Settings) => {
+  const userMaxChars = Math.max(100, Math.floor(settings.memory.maxSectionChars / 3));
+  const projectMaxChars = Math.max(100, settings.memory.maxSectionChars - userMaxChars - 1000);
+  return {
+    dir: join(dataDir, 'memory'),
+    mode: settings.memory.mode,
+    useMemories: settings.memory.useMemories,
+    registerTools: settings.memory.registerTools,
+    maxSectionChars: settings.memory.maxSectionChars,
+    userMaxChars,
+    projectMaxChars,
+    summaryMaxChars: settings.memory.consolidation.summaryMaxChars,
+    redactSecrets: settings.memory.extraction.redactSecrets,
+    maxSessionAgeDays: settings.memory.extraction.maxSessionAgeDays,
+    minSessionIdleHours: settings.memory.extraction.minSessionIdleHours,
+    maxSessionsPerTick: settings.memory.extraction.maxSessionsPerTick,
+    maxRecords: settings.memory.consolidation.maxRecords,
+    cooldownMs: settings.memory.consolidation.cooldownMinutes * 60_000,
+    extraction: { enabled: settings.memory.extraction.enabled },
+    consolidation: { enabled: settings.memory.consolidation.enabled },
+    // Either background phase turns the scheduler on; its tick checks each phase switch too.
+    scheduler: { enabled: settings.memory.extraction.enabled || settings.memory.consolidation.enabled },
+  };
+};
+
 /** Default profile built from ~/.unAgent/settings.toml: JSONL store under the data dir, client approvals. */
 export const defaultProfile = (dataDir: string, settings: Settings): PluginEntry[] => [
   { plugin: storeJsonl, config: { dir: join(dataDir, 'sessions') } },
@@ -164,6 +192,7 @@ export const defaultProfile = (dataDir: string, settings: Settings): PluginEntry
   { plugin: compaction },
   { plugin: workspaceLocal },
   { plugin: promptDefault, config: { home: dataDir } },
+  { plugin: memoryLocal, config: memoryProfileConfig(dataDir, settings) },
   { plugin: multiagentDefault },
 ];
 

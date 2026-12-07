@@ -21,6 +21,7 @@
     "@unagent/plugin-context-default": "workspace:*",
     "@unagent/plugin-loop-default": "workspace:*",
     "@unagent/plugin-mcp-client": "workspace:*",
+    "@unagent/plugin-memory-local": "workspace:*",
     "@unagent/plugin-model-anthropic": "workspace:*",
     "@unagent/plugin-model-openai-compat": "workspace:*",
     "@unagent/plugin-model-source-http": "workspace:*",

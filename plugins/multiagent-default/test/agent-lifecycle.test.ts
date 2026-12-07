@@ -1,3 +1,4 @@
+import { MAX_AGENT_DEPTH } from '@unagent/contracts';
 import type { AgentCatalogView, ExecContext } from '@unagent/contracts';
 import { describe, expect, it, vi } from 'vitest';
 import { agentCloseTool, createStartAgentTool, subagentTool } from '../src/agents.ts';
@@ -9,6 +10,8 @@ describe('agent lifecycle guidance', () => {
     expect(subagentTool.description).toContain('agent_close');
     expect(subagentTool.description).toMatch(/call agent_close immediately/i);
     expect(subagentTool.description).toMatch(/before your final answer/i);
+    expect(subagentTool.description).toMatch(/nest by default/i);
+    expect(subagentTool.description).toContain(String(MAX_AGENT_DEPTH));
     expect(agentCloseTool.description).toMatch(/no agent_send follow-up is needed/i);
     expect(agentCloseTool.description).toMatch(/linger in the session team panel/i);
   });
@@ -17,6 +20,8 @@ describe('agent lifecycle guidance', () => {
     const tool = createStartAgentTool(emptyCatalog);
     expect(tool.description).toContain('agent_close');
     expect(tool.description).toMatch(/before your final answer/i);
+    expect(tool.description).toMatch(/nest by default/i);
+    expect(tool.description).toContain(String(MAX_AGENT_DEPTH));
   });
 
   it('returns a close reminder with a finished subagent result', async () => {

@@ -6,6 +6,8 @@ export const MULTIAGENT_CONTRACTS = ['multiagent@1'] as const;
 
 /** How deep agents may nest: a top-level session is depth 0. A kernel constant, not a setting. */
 export const MAX_AGENT_DEPTH = 3;
+/** Agent-launching tools omitted from a session that is already at the maximum depth. */
+export const AGENT_LAUNCH_TOOL_NAMES = ['subagent', 'start_agent'] as const;
 /** Agents one team (a top-level session and every agent below it) may have open at once. */
 export const MAX_TEAM_AGENTS = 8;
 /** Messages a channel takes before it pauses and escalates to its opener. */

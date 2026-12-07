@@ -25,7 +25,10 @@ const waitForOutput = (read: () => string, pattern: RegExp): Promise<void> =>
   });
 
 const startApp = async (model: FakeModel) => {
-  daemon = await startTestDaemon({ model, tools: [{ ...echoTool, name: 'write', annotations: { destructive: true } }] });
+  daemon = await startTestDaemon({
+    model,
+    tools: [echoTool, { ...echoTool, name: 'write', annotations: { destructive: true } }],
+  });
   const input = new PassThrough();
   const output = new PassThrough();
   let text = '';
@@ -63,12 +66,32 @@ describe('TUI', () => {
     expect(app?.client.sessionId).toBe(sessionId);
   });
 
-  it('shows thinking text before the answer, on its own line', async () => {
+  it('prefers visible answer text over streamed reasoning', async () => {
     const thinking = { events: [{ type: 'reasoning.delta', text: 'pondering' }, { type: 'text.delta', text: 'Answer.' }, { type: 'finish', reason: 'stop' }] } as const;
     const { input, read } = await startApp(new FakeModel([{ events: [...thinking.events] }]));
     input.write('q\n');
     await waitForOutput(read, /Answer\.\n/);
-    expect(read()).toContain('✻ pondering\nAnswer.\n');
+    const output = read();
+    expect(output).toContain('Answer.\n');
+    // Visible body text has priority; reasoning is only the fallback narration.
+    expect(output).not.toContain('pondering');
+  });
+
+  it('renders reasoning as body narration before a tool-call-only message', async () => {
+    const toolOnly = {
+      events: [
+        { type: 'reasoning.delta', text: '我先检查渲染链路。' },
+        { type: 'tool.call', id: 'c1', name: 'echo', args: { text: 'hi' } },
+        { type: 'finish', reason: 'tool_use' },
+      ],
+    } as const;
+    const { input, read } = await startApp(new FakeModel([{ events: [...toolOnly.events] }, say('Done.')]));
+    input.write('investigate\n');
+    await waitForOutput(read, /Done\.\n/);
+    const output = read();
+    expect(output).toContain('我先检查渲染链路。');
+    expect(output).toContain('⏺ echo {"text":"hi"}');
+    expect(output.indexOf('我先检查渲染链路。')).toBeLessThan(output.indexOf('⏺ echo'));
   });
 
   it('renders streamed markdown with tables, lists and framed code', async () => {

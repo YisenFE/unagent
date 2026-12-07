@@ -12,6 +12,7 @@ import { approvalPrompt, renderEvent, renderSnapshot } from './render.ts';
 import { Screen } from './screen.ts';
 import { SessionClient } from './session-client.ts';
 import { Indicators } from './indicators.ts';
+import { ReasoningActivity } from './reasoning-activity.ts';
 import { createStyle, type Style } from './style.ts';
 import { sanitize } from './text.ts';
 import { StatusTracker } from './status.ts';
@@ -57,10 +58,12 @@ export class TuiApp {
   private readonly panel = new MenuPanel();
   private readonly panels: PanelController;
   private running = false;
-  private streamed = false;
-  /** Reasoning + markdown-aware answer streaming onto the screen. */
+  /** Whether answer-text deltas have already streamed the final message body. */
+  private streamedText = false;
+  /** Markdown-aware answer streaming onto the screen. */
   private readonly textStream: TextStreamBridge;
   private readonly indicators: Indicators;
+  private readonly reasoningActivity: ReasoningActivity;
   private lastCtrlC = 0;
   private isClosed = false;
   private closedResolve: (() => void) | undefined;
@@ -74,6 +77,7 @@ export class TuiApp {
     const columns = options.columns ?? (() => (options.output as { columns?: number }).columns ?? 80);
     this.screen = new Screen(options.output, interactive, columns);
     this.indicators = new Indicators(() => this.screen.refresh());
+    this.reasoningActivity = new ReasoningActivity(this.indicators);
     this.approvals = new ApprovalQueue(APPROVAL_PROMPT_DELAY_MS, (item) => this.showApproval(item), () => {
       this.approval = this.approvals.current;
       this.screen.refresh();
@@ -98,16 +102,12 @@ export class TuiApp {
       sessionId: options.sessionId,
       reconnectDelayMs: options.reconnectDelayMs,
       onEvent: (event) => this.onEvent(event),
-      onDelta: (_turnId, text) => {
-        if (!this.views.onMain) return;
-        this.streamed = true;
+      onDelta: (_turnId, text) => { if (this.views.onMain) {
+        this.streamedText = true;
+        this.reasoningActivity.clear();
         this.textStream.delta(text);
-      },
-      onReasoning: (_turnId, text) => {
-        if (!this.views.onMain) return;
-        this.streamed = true;
-        this.textStream.reasoning(text);
-      },
+      } },
+      onReasoning: (_turnId, text) => { if (this.views.onMain) this.reasoningActivity.delta(text); },
       onCompact: compactProgressHandler({ screen: this.screen, indicators: this.indicators, views: this.views, style: this.style, finishStream: () => this.finishStream() }),
       onStatus: (message) => {
         this.status.disconnected();
@@ -275,24 +275,28 @@ export class TuiApp {
   private onEvent(event: SessionEvent): void {
     this.status.apply(event);
     if (event.type === 'turn/started') {
+      this.streamedText = false;
+      this.reasoningActivity.reset();
       this.textStream.reset();
       this.setRunning(true);
     }
+
     if (event.type === 'turn/completed') this.setRunning(false);
     if (event.type === 'approval/requested') {
       this.approvals.requested({ requestId: event.requestId, name: event.name, args: event.args, sessionId: null, subagent: null });
       return;
     }
     if (event.type === 'approval/resolved') this.approvals.resolved(event.requestId);
-    const wasStreamed = this.streamed;
+    const wasStreamedText = this.streamedText;
     if (event.type === 'model/message' || event.type === 'model/attempt' || event.type === 'turn/completed') this.finishStream();
     this.team.apply(event);
     if (event.type.startsWith('team/')) {
       this.views.print(renderTeamHighlight(event, this.style));
       return;
     }
-    // The markdown streamer already committed streamed assistant messages to screen and history.
-    if (event.type === 'model/message' && wasStreamed) {
+    // The markdown streamer already committed streamed answer text to screen and history.
+    // A tool-call-only message has no text deltas, so fall through and render its reasoning.
+    if (event.type === 'model/message' && wasStreamedText && event.message.text !== '') {
       if (event.partial) this.views.print(this.style.dim('(interrupted)'));
       return;
     }
@@ -316,24 +320,23 @@ export class TuiApp {
   }
 
   private finishStream(): void {
-    if (!this.streamed) return;
-    this.streamed = false;
-    this.textStream.finish();
+    this.reasoningActivity.clear();
+    if (this.streamedText) {
+      this.streamedText = false;
+      this.textStream.finish();
+    }
   }
+
 
   private setRunning(running: boolean): void {
     this.running = running;
     if (!running && this.indicators.activity !== '') this.indicators.setActivity('');
     if (!this.screen.interactive) return;
-    this.indicators.spin(running);
-    this.screen.refresh();
+    this.indicators.spin(running); this.screen.refresh();
   }
 
   private showNotice(text: string): void {
-    if (!this.screen.interactive) {
-      this.screen.print(this.style.dim(`· ${text}`));
-      return;
-    }
+    if (!this.screen.interactive) { this.screen.print(this.style.dim(`· ${text}`)); return; }
     this.indicators.show(text);
     this.screen.refresh();
   }

@@ -40,26 +40,34 @@ let subagents: AgentCatalog | undefined;
 let models: ModelEntrySpec[] | undefined;
 /** The model the profile starts with, marked in `/model` until the session switches. */
 let selected: string | undefined;
+/** `[selected_model].reasoning_effort`: the effort fresh top-level sessions start with. */
+let initialEffort: string | undefined;
 /** Settings file this daemon runs with, reported to clients so they can spot later edits. */
 let loadedSettings: { path: string; hash: string; restartHash: string | null } | null = null;
 /** Writes a session's model back as `selected_model`; unset with --profile, which has no settings file. */
-let onModelChange: ((choice: ModelChoice) => Promise<void>) | undefined;
+let onModelChange:
+  | ((choice: ModelChoice, effort: string | null | undefined) => Promise<void>)
+  | undefined;
 
 /** Remember the model a session switched to, so the next daemon start runs it. */
-const rememberModel = (file: string, settings: Settings) => async (choice: ModelChoice): Promise<void> => {
-  const target = selectedModelTarget(choice, (settings.providers ?? []).map((provider) => provider.name));
-  try {
-    await writeSelectedModel(file, target);
-    // The daemon's own write is not a change it should be restarted for.
-    loadedSettings = {
-      path: file,
-      hash: hashText(await readFile(file, 'utf8')),
-      restartHash: await restartRequiredSettingsHash(file),
-    };
-  } catch (error) {
-    console.error(`unagent-daemon: could not save selected_model: ${error instanceof Error ? error.message : String(error)}`);
-  }
-};
+const rememberModel = (file: string, settings: Settings) =>
+  async (choice: ModelChoice, effort: string | null | undefined): Promise<void> => {
+    const target = selectedModelTarget(choice, (settings.providers ?? []).map((provider) => provider.name));
+    try {
+      // A concrete effort pins [selected_model].reasoning_effort; null (reset to default)
+      // and undefined (switch to a model with no effort choice) both clear it, matching the
+      // session's reset override so a restart cannot re-pin the old model's level.
+      await writeSelectedModel(file, target, effort);
+      // The daemon's own write is not a change it should be restarted for.
+      loadedSettings = {
+        path: file,
+        hash: hashText(await readFile(file, 'utf8')),
+        restartHash: await restartRequiredSettingsHash(file),
+      };
+    } catch (error) {
+      console.error(`unagent-daemon: could not save model/effort selection: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
 
 /** Reloads settings for a newly created session without changing already-running sessions. */
 const resolveSessionConfig = async (): Promise<Partial<SessionConfig>> => {
@@ -98,12 +106,13 @@ const buildPlugins = async () => {
   // Until cross-provider switching is handled, only the plugin the session starts on is offered.
   models = modelEntries(settings, chosen.plugin);
   selected = chosen.name;
+  initialEffort = settings.selectedEffort;
   onModelChange = rememberModel(file, settings);
   return defaultProfile(dataDir, settings);
 };
 
 const plugins = await buildPlugins().catch((error: unknown) => exitWith(error instanceof Error ? error.message : String(error)));
-const kernel = await createKernel({ plugins, session: resolveSessionConfig, ...(subagents === undefined ? {} : { subagents }), ...(models === undefined ? {} : { models }), ...(selected === undefined ? {} : { selectedModel: selected }), onModelChange: (choice) => void onModelChange?.(choice) }).catch((error: unknown) => exitWith(error instanceof Error ? error.message : String(error)));
+const kernel = await createKernel({ plugins, session: resolveSessionConfig, ...(subagents === undefined ? {} : { subagents }), ...(models === undefined ? {} : { models }), ...(selected === undefined ? {} : { selectedModel: selected }), ...(initialEffort === undefined ? {} : { initialEffort }), onModelChange: (choice, effort) => void onModelChange?.(choice, effort) }).catch((error: unknown) => exitWith(error instanceof Error ? error.message : String(error)));
 const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
 const build = await computeBuildId(repoRoot);
 const control = {

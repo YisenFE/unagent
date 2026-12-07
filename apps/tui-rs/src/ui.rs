@@ -1,0 +1,1948 @@
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+
+use serde_json::Value;
+
+use ratatui::prelude::*;
+use ratatui::widgets::{Block, Paragraph};
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+
+use crate::model::{App, Row, RowKind, Tone, TranscriptRenderCache, AGENT_PANEL_WINDOW};
+
+const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+const COMPOSER_BG: Color = Color::Rgb(30, 41, 59);
+const USER_MESSAGE_BG: Color = Color::Rgb(30, 58, 95);
+const USER_MESSAGE_FG: Color = Color::Rgb(224, 242, 254);
+const RESULT_TEXT_COLOR: Color = Color::Rgb(148, 163, 184);
+const RESULT_TEXT_STYLE: Style = Style::new().fg(RESULT_TEXT_COLOR);
+const COMPOSER_PAD_X: u16 = 1;
+
+pub fn draw(frame: &mut Frame, app: &mut App) {
+    let approval_height = u16::from(app.pending.is_some()) * 5;
+    let composer_width = frame.area().width.saturating_sub(COMPOSER_PAD_X * 2);
+    let composer_content_height = u16::try_from(
+        wrap_input(&app.input, app.cursor, usize::from(composer_width.max(1)))
+            .lines
+            .len()
+            .clamp(1, 3),
+    )
+    .unwrap_or(1);
+    // One padding row above and below the visible editing viewport.
+    let composer_height = composer_content_height + 2;
+    let command_menu_height = if app.command_menu.is_some() {
+        let desired = app.menu_item_count().clamp(3, 8) + 7;
+        let available = frame
+            .area()
+            .height
+            .saturating_sub(composer_height.saturating_add(8))
+            .max(8);
+        u16::try_from(desired).unwrap_or(14).min(available)
+    } else {
+        0
+    };
+    // transcript(3) + top row + composer + gap + command menu + five status rows.
+    let fixed_height = 3 + approval_height + 1 + composer_height + 1 + command_menu_height + 5;
+    let agent_panel_height = if app.agents.is_empty() {
+        0
+    } else {
+        frame
+            .area()
+            .height
+            .saturating_sub(fixed_height)
+            .clamp(1, 10)
+    };
+    let chunks = Layout::vertical([
+        Constraint::Min(3),
+        Constraint::Length(approval_height),
+        Constraint::Length(1),
+        Constraint::Length(composer_height),
+        Constraint::Length(1),
+        Constraint::Length(command_menu_height),
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Length(agent_panel_height),
+    ])
+    .split(frame.area());
+
+    if app.agent_history.is_some() {
+        draw_agent_view(frame, app, chunks[0]);
+    } else {
+        draw_transcript(frame, app, chunks[0]);
+    }
+    if app.pending.is_some() {
+        draw_approval(frame, app, chunks[1]);
+    }
+    // chunks[2] is the row above the composer; [4], [6], [8] are status gaps.
+    draw_presentation_badge(frame, app, chunks[2]);
+    draw_composer(frame, app, chunks[3]);
+    draw_model_status(frame, app, chunks[6]);
+    draw_usage_status(frame, app, chunks[8]);
+    draw_context_status(frame, app, chunks[10]);
+    draw_agent_panel(frame, app, chunks[11]);
+    draw_slash_palette(frame, app, chunks[3]);
+    draw_command_menu(frame, app, chunks[5]);
+    if app.pending.is_some() {
+        // Approval input is highest-priority; paint it above agent/menu overlays.
+        draw_approval(frame, app, chunks[1]);
+    }
+}
+
+fn dim_separator() -> Span<'static> {
+    Span::styled(" · ", Style::default().dark_gray())
+}
+
+fn draw_agent_panel(frame: &mut Frame, app: &App, area: Rect) {
+    if app.agents.is_empty() || area.height == 0 {
+        return;
+    }
+    if area.height < 7 {
+        draw_agent_strip(frame, app, area);
+        return;
+    }
+
+    let total = app.agents.len();
+    let working = app
+        .agents
+        .iter()
+        .filter(|agent| agent_is_running(agent))
+        .count();
+    let idle = total.saturating_sub(working);
+    let block = Block::bordered()
+        .title(format!(" agents · {working} working · {idle} idle "))
+        .border_style(Style::default().cyan());
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let width = usize::from(inner.width.max(1));
+
+    let mut lines = Vec::new();
+    let tab_summary = |tab: &str| {
+        let open = app
+            .agents
+            .iter()
+            .filter(|agent| App::agent_tab(agent) == tab)
+            .count();
+        let active = app
+            .agents
+            .iter()
+            .filter(|agent| App::agent_tab(agent) == tab && agent_is_running(agent))
+            .count();
+        (open, active)
+    };
+
+    let mut tab_spans = Vec::new();
+    for (index, tab) in ["subagents", "agents"].into_iter().enumerate() {
+        if index > 0 {
+            tab_spans.push(Span::styled("   ", Style::default()));
+        }
+        let (open, active) = tab_summary(tab);
+        let selected_tab = app.agent_panel_tab == tab;
+        let style = if selected_tab {
+            Style::default()
+                .bg(Color::Rgb(168, 85, 247))
+                .fg(Color::White)
+                .bold()
+        } else {
+            Style::default().dark_gray()
+        };
+        tab_spans.push(Span::styled(
+            format!(" {tab} {open} · {active} working "),
+            style,
+        ));
+    }
+    lines.push(Line::from(tab_spans));
+
+    let viewing_id = app.agent_history.as_ref().map(|view| view.id.clone());
+    let picker_active = app.agent_picker_open;
+    let selected_row = app.agent_picker_index;
+    let show_main = picker_active || viewing_id.is_some();
+    if show_main {
+        let selected = picker_active && selected_row == 0;
+        let viewing = viewing_id.is_none();
+        let text = format!(
+            "{} main{}",
+            if selected { "❯" } else { " " },
+            if viewing { "  (viewing)" } else { "" }
+        );
+        lines.push(if selected {
+            selected_panel_line(&text, width, Color::Blue)
+        } else {
+            Line::from(Span::styled(text, Style::default().dark_gray()))
+        });
+    }
+
+    let agents = app.panel_agents();
+    let selected_agent = if picker_active && selected_row > 0 {
+        selected_row.checked_sub(1)
+    } else {
+        None
+    };
+    let main_rows = usize::from(show_main);
+    let task_rows = usize::from(selected_agent.is_some());
+    let row_budget = usize::from(inner.height)
+        .saturating_sub(2 + main_rows + task_rows)
+        .max(1);
+    let window = AGENT_PANEL_WINDOW.min(row_budget);
+    let offset = app
+        .agent_panel_offset
+        .min(agents.len().saturating_sub(window));
+
+    for visual_index in 0..window {
+        let Some(agent) = agents.get(offset + visual_index).copied() else {
+            break;
+        };
+        let panel_row = offset + visual_index + 1;
+        let selected = picker_active && selected_row == panel_row;
+        let reference = App::agent_reference(agent);
+        let id = App::agent_id(agent);
+        let name = reference
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("agent");
+        let depth = reference.get("depth").and_then(Value::as_u64).unwrap_or(1) as usize;
+        let running = agent
+            .pointer("/progress/running")
+            .and_then(Value::as_bool)
+            .unwrap_or_else(|| agent.get("state").and_then(Value::as_str) == Some("running"));
+        let failed = agent.pointer("/progress/outcome").and_then(Value::as_str) == Some("failed");
+        let interrupted =
+            agent.pointer("/progress/outcome").and_then(Value::as_str) == Some("interrupted");
+        let approvals = agent
+            .pointer("/progress/pendingApprovals")
+            .and_then(Value::as_u64)
+            .or_else(|| {
+                agent
+                    .get("pendingApprovals")
+                    .and_then(Value::as_array)
+                    .map(|items| items.len() as u64)
+            })
+            .unwrap_or(0);
+        let tool = agent
+            .pointer("/progress/activeTool/name")
+            .and_then(Value::as_str);
+        let tool_args = agent.pointer("/progress/activeTool/args");
+        let last_text = agent
+            .pointer("/progress/lastText")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+
+        let dot_color = if approvals > 0 {
+            Color::Yellow
+        } else if running {
+            Color::Rgb(34, 211, 238)
+        } else if failed {
+            Color::Red
+        } else {
+            Color::DarkGray
+        };
+        let indent = "  ".repeat(depth.saturating_sub(1));
+        let is_agent_kind = App::agent_tab(agent) == "agents";
+        let badge = if is_agent_kind {
+            " [agent]"
+        } else {
+            " [subagent]"
+        };
+        let viewing = if viewing_id.as_deref() == Some(id) {
+            "  (viewing)"
+        } else {
+            ""
+        };
+        let status = if approvals > 0 {
+            "waiting for approval".to_string()
+        } else if running {
+            "working".to_string()
+        } else if failed {
+            "failed".to_string()
+        } else if interrupted {
+            "interrupted".to_string()
+        } else {
+            "idle".to_string()
+        };
+        let activity = if let Some(tool) = tool {
+            let args = tool_args
+                .map(|args| crate::model::preview(args, 70))
+                .unwrap_or_default();
+            format!("⏺ {tool} {args}")
+        } else if !last_text.is_empty() {
+            format!(
+                "“{}”",
+                crate::model::preview(&Value::String(last_text.to_string()), 80)
+            )
+        } else {
+            String::new()
+        };
+        let detail = if activity.is_empty() {
+            status
+        } else {
+            format!("{status} · {activity}")
+        };
+        let name = truncate_to_width(name, 28);
+        let prefix = format!("  {indent}● {name}{badge}{viewing}  ");
+        let detail_width = width.saturating_sub(UnicodeWidthStr::width(prefix.as_str()));
+        let detail = truncate_to_width(&detail, detail_width.max(8));
+
+        if selected {
+            let text = format!("❯ {indent}● {name}{badge}{viewing}  {detail}");
+            lines.push(selected_panel_line(&text, width, Color::Blue));
+            if let Some(task) = agent.pointer("/progress/task").and_then(Value::as_str) {
+                let task = if task.trim().is_empty() { "…" } else { task };
+                lines.push(Line::from(Span::styled(
+                    truncate_to_width(&format!("    task: {task}"), width),
+                    Style::default().dark_gray().italic(),
+                )));
+            }
+        } else {
+            let mut spans = vec![
+                Span::styled("  ", Style::default()),
+                Span::styled(indent, Style::default().dark_gray()),
+                Span::styled("● ", Style::default().fg(dot_color)),
+                Span::styled(name, Style::default().bold().magenta()),
+                Span::styled(
+                    badge,
+                    if is_agent_kind {
+                        Style::default().yellow()
+                    } else {
+                        Style::default().dark_gray()
+                    },
+                ),
+            ];
+            if !viewing.is_empty() {
+                spans.push(Span::styled(viewing, Style::default().green()));
+            }
+            spans.push(Span::styled(
+                format!("  {detail}"),
+                Style::default().dark_gray(),
+            ));
+            lines.push(Line::from(spans));
+        }
+    }
+
+    let visible_end = (offset + window).min(agents.len());
+    let position = if agents.len() > window {
+        format!(" · {}-{}/{}", offset + 1, visible_end, agents.len())
+    } else {
+        String::new()
+    };
+    let hint = if picker_active {
+        format!("↑/↓ choose · ←/→ tab · Enter switch view · Esc{position}")
+    } else if viewing_id.is_some() {
+        "↓ empty line to choose main / another agent · Esc back".to_string()
+    } else {
+        "↓ on an empty line to choose an agent".to_string()
+    };
+    lines.push(Line::from(Span::styled(
+        truncate_to_width(&hint, width),
+        Style::default().dark_gray(),
+    )));
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
+fn agent_is_running(agent: &Value) -> bool {
+    agent
+        .pointer("/progress/running")
+        .and_then(Value::as_bool)
+        .unwrap_or_else(|| agent.get("state").and_then(Value::as_str) == Some("running"))
+}
+
+fn selected_panel_line(text: &str, width: usize, accent: Color) -> Line<'static> {
+    let mut text = truncate_to_width(text, width);
+    let used = UnicodeWidthStr::width(text.as_str());
+    text.push_str(&" ".repeat(width.saturating_sub(used)));
+    Line::from(Span::styled(
+        text,
+        Style::default().bg(accent).fg(Color::White).bold(),
+    ))
+}
+
+fn truncate_to_width(text: &str, max_width: usize) -> String {
+    if max_width == 0 {
+        return String::new();
+    }
+    if UnicodeWidthStr::width(text) <= max_width {
+        return text.to_string();
+    }
+    let mut out = String::new();
+    let mut used = 0usize;
+    for ch in text.chars() {
+        let char_width = ch.width().unwrap_or(0);
+        if used.saturating_add(char_width).saturating_add(1) > max_width {
+            break;
+        }
+        out.push(ch);
+        used += char_width;
+    }
+    out.push('…');
+    out
+}
+
+fn draw_agent_view(frame: &mut Frame, app: &mut App, area: Rect) {
+    app.block_regions.clear();
+    let Some(view) = app.agent_history.as_ref() else {
+        return;
+    };
+
+    let width = usize::from(area.width.max(1));
+    let height = usize::from(area.height.max(1));
+    let scroll = view.scroll;
+    let short_id = view.id.chars().take(8).collect::<String>();
+    let header = truncate_to_width(
+        &format!(
+            "● {} · {short_id} · its own transcript · ↓ then Enter main to switch back · Esc",
+            view.name
+        ),
+        width,
+    );
+
+    let mut content = vec![
+        Line::from(Span::styled(header, Style::default().bold().magenta())),
+        Line::from(""),
+    ];
+
+    if let Some(error) = &view.error {
+        content.push(Line::from(Span::styled(
+            error.clone(),
+            Style::default().red(),
+        )));
+    }
+
+    let prefix = content.len();
+    let rendered = render_transcript_rows(
+        &view.rows,
+        width,
+        prefix,
+        &app.expanded_blocks,
+        &view.running_tools,
+        &view.nested_tools,
+        app.tick,
+    );
+    let block_spans = rendered.blocks;
+    content.extend(rendered.lines);
+
+    let range = visible_window(content.len(), height, scroll);
+    app.transcript_origin_x = area.x;
+    app.transcript_origin_y = area.y;
+    app.transcript_window_start = range.start;
+    app.transcript_lines = content
+        .iter()
+        .map(|line| {
+            let text: String = line
+                .spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect();
+            text.trim_end().to_string()
+        })
+        .collect();
+
+    for (id, start, end) in block_spans {
+        let visible_start = start.max(range.start);
+        let visible_end = end.min(range.end);
+        if visible_start < visible_end {
+            app.block_regions.push(crate::model::BlockRegion {
+                id,
+                y: area.y.saturating_add((visible_start - range.start) as u16),
+                height: (visible_end - visible_start) as u16,
+            });
+        }
+    }
+
+    let visible_content = content[range.clone()].to_vec();
+    frame.render_widget(Paragraph::new(visible_content), area);
+    paint_transcript_selection(frame, app, area, &range);
+}
+
+fn draw_agent_strip(frame: &mut Frame, app: &App, area: Rect) {
+    if app.agents.is_empty() || area.height == 0 {
+        return;
+    }
+    let mut spans = vec![Span::styled(" agents ", Style::default().cyan().bold())];
+    for (index, agent) in app.agents.iter().take(3).enumerate() {
+        let reference = agent.get("subagent").unwrap_or(agent);
+        let name = reference
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("agent");
+        let state = agent.get("state").and_then(Value::as_str).unwrap_or("");
+        let active_tool = agent
+            .pointer("/progress/activeTool/name")
+            .and_then(Value::as_str);
+        if index > 0 {
+            spans.push(Span::styled(" │ ", Style::default().dark_gray()));
+        }
+        spans.push(Span::styled(name.to_string(), Style::default().bold()));
+        if let Some(tool) = active_tool {
+            spans.push(Span::styled(
+                format!(" ⏺ {tool}"),
+                Style::default().magenta(),
+            ));
+        } else if !state.is_empty() {
+            spans.push(Span::styled(
+                format!(" · {state}"),
+                Style::default().dark_gray(),
+            ));
+        }
+    }
+    if app.agents.len() > 3 {
+        spans.push(Span::styled(
+            format!(" +{}", app.agents.len() - 3),
+            Style::default().dark_gray(),
+        ));
+    }
+    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+fn draw_presentation_badge(frame: &mut Frame, app: &App, area: Rect) {
+    let label = match app.presentation.as_deref() {
+        Some("code") => Some(" code mode "),
+        Some("auto") => Some(" code mode auto "),
+        _ => None,
+    };
+    let Some(label) = label else { return };
+    let width = u16::try_from(label.chars().count()).unwrap_or(14);
+    let rect = Rect::new(area.right().saturating_sub(width), area.y, width, 1);
+    frame.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            label,
+            Style::default()
+                .fg(Color::White)
+                .bg(Color::Indexed(24))
+                .bold(),
+        )))
+        .alignment(Alignment::Right),
+        rect,
+    );
+}
+
+fn draw_slash_palette(frame: &mut Frame, app: &App, composer: Rect) {
+    let matches = app.slash_command_matches();
+    if matches.is_empty() {
+        return;
+    }
+    let rows = matches.len().min(6);
+    let height = u16::try_from(rows + 2).unwrap_or(8);
+    let width = frame.area().width.min(96);
+    let y = composer.y.saturating_sub(height);
+    let area = Rect::new(0, y, width, height);
+    frame.render_widget(ratatui::widgets::Clear, area);
+    let block = Block::bordered()
+        .title(" / commands ")
+        .border_style(Style::default().cyan());
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    let selected = app.command_index.min(rows.saturating_sub(1));
+    let lines = matches
+        .iter()
+        .take(rows)
+        .enumerate()
+        .map(|(index, command)| {
+            let name = command.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            let description = command
+                .get("description")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let argument = command
+                .get("argumentHint")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let base = if index == selected {
+                Style::default().bg(Color::Blue).fg(Color::White).bold()
+            } else {
+                Style::default()
+            };
+            Line::from(vec![
+                Span::styled(format!(" /{name} "), base),
+                Span::styled(argument.to_string(), base.fg(Color::Yellow)),
+                Span::styled(
+                    format!("  {description}"),
+                    base.fg(Color::Rgb(148, 163, 184)),
+                ),
+            ])
+        })
+        .collect::<Vec<_>>();
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
+fn draw_command_menu(frame: &mut Frame, app: &App, area: Rect) {
+    if app.command_menu.is_none() || area.height == 0 {
+        return;
+    }
+    let menu = app.command_menu.clone().unwrap_or(Value::Null);
+    let items = app.filtered_menu_items();
+    frame.render_widget(ratatui::widgets::Clear, area);
+
+    let title = menu.get("title").and_then(|v| v.as_str()).unwrap_or("Menu");
+    let block = Block::bordered()
+        .title(format!(" {title} "))
+        .border_style(Style::default().cyan());
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    let selected = app.menu_index.min(items.len().saturating_sub(1));
+    let mut lines = Vec::new();
+    if let Some(tabs) = menu.get("tabs").and_then(|v| v.as_array()) {
+        let mut tab_spans = Vec::new();
+        for (index, tab) in tabs.iter().enumerate() {
+            if index > 0 {
+                tab_spans.push(Span::styled("  ·  ", Style::default().dark_gray()));
+            }
+            let label = tab.get("label").and_then(|v| v.as_str()).unwrap_or("");
+            let active = tab.get("active").and_then(|v| v.as_bool()).unwrap_or(false);
+            let style = if active {
+                Style::default()
+                    .bg(Color::Rgb(168, 85, 247))
+                    .fg(Color::White)
+                    .bold()
+            } else {
+                Style::default().dark_gray()
+            };
+            tab_spans.push(Span::styled(
+                if active {
+                    format!(" {label} ")
+                } else {
+                    label.to_string()
+                },
+                style,
+            ));
+        }
+        lines.push(Line::from(tab_spans));
+    }
+    if !app.menu_filter.is_empty() {
+        lines.push(Line::from(Span::styled(
+            format!("filter: {}", app.menu_filter),
+            Style::default().dark_gray(),
+        )));
+    }
+
+    const MENU_WINDOW: usize = 8;
+    let menu_offset = selected.saturating_sub(MENU_WINDOW.saturating_sub(1));
+    for (index, item) in items.iter().enumerate().skip(menu_offset).take(MENU_WINDOW) {
+        let label = item.get("label").and_then(|v| v.as_str()).unwrap_or("");
+        let detail = item.get("detail").and_then(|v| v.as_str()).unwrap_or("");
+        let active = index == selected;
+        let style = if active {
+            Style::default().bg(Color::Blue).fg(Color::White).bold()
+        } else {
+            Style::default()
+        };
+        lines.push(Line::from(vec![
+            Span::styled(if active { "❯ " } else { "  " }, style),
+            Span::styled(label.to_string(), style),
+            Span::styled(format!("  {detail}"), style.dim()),
+        ]));
+        if active {
+            if let Some(preview) = item.get("preview").and_then(|v| v.as_array()) {
+                for preview_line in preview.iter().filter_map(|v| v.as_str()).take(2) {
+                    lines.push(Line::from(Span::styled(
+                        format!("   {preview_line}"),
+                        Style::default().dark_gray(),
+                    )));
+                }
+            }
+        }
+    }
+    if items.is_empty() {
+        if let Some(empty) = menu.get("empty").and_then(|v| v.as_str()) {
+            lines.push(Line::from(Span::styled(
+                empty,
+                Style::default().dark_gray(),
+            )));
+        }
+    }
+    lines.push(Line::from(Span::styled(
+        "↑/↓ choose · Enter run · ←/→ tabs · type filter · Esc close",
+        Style::default().dark_gray(),
+    )));
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
+fn draw_model_status(frame: &mut Frame, app: &App, area: Rect) {
+    let model = app
+        .model
+        .clone()
+        .unwrap_or_else(|| "connecting…".to_string());
+    let mut spans = vec![Span::styled(model, Style::default().bold().cyan())];
+
+    if let Some(reasoning) = &app.reasoning {
+        spans.push(dim_separator());
+        spans.push(Span::styled("effort ", Style::default().cyan()));
+        spans.push(Span::styled(reasoning.clone(), Style::default().magenta()));
+    }
+
+    if let Some(limit) = app.context_limit {
+        let ratio = if app.requests == 0 || limit == 0 {
+            0.0
+        } else {
+            app.last_input_tokens as f64 / limit as f64
+        };
+        let color = if ratio >= 0.8 {
+            Color::Red
+        } else if ratio >= 0.5 {
+            Color::Yellow
+        } else {
+            Color::Green
+        };
+        spans.push(dim_separator());
+        spans.push(Span::styled("context ", Style::default().cyan()));
+        spans.push(Span::styled(
+            format!("{:.0}%", ratio * 100.0),
+            Style::default().fg(color),
+        ));
+        spans.push(Span::styled(
+            format!(
+                " {}/{}",
+                format_compact(app.last_input_tokens),
+                format_compact(limit)
+            ),
+            Style::default().dark_gray(),
+        ));
+    }
+
+    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+fn draw_usage_status(frame: &mut Frame, app: &App, area: Rect) {
+    let mut spans = if app.requests == 0 {
+        vec![
+            Span::styled("tokens", Style::default().blue()),
+            Span::styled(" 0 in · 0 out", Style::default().dark_gray()),
+        ]
+    } else {
+        vec![
+            Span::styled("tokens", Style::default().blue()),
+            Span::raw(format!(" {}", format_compact(app.input_tokens))),
+            Span::styled(" in", Style::default().blue()),
+            Span::styled(" /", Style::default().dark_gray()),
+            Span::raw(format!(" {}", format_compact(app.output_tokens))),
+            Span::styled(" out", Style::default().blue()),
+        ]
+    };
+
+    if app.requests > 0 {
+        spans.push(dim_separator());
+        spans.push(Span::styled("cache ", Style::default().blue()));
+        if app.cache_base == 0 {
+            spans.push(Span::styled("n/a", Style::default().dark_gray()));
+        } else {
+            let hit = app.cache_read as f64 / app.cache_base as f64;
+            let color = if hit >= 0.5 {
+                Color::Green
+            } else if hit >= 0.2 {
+                Color::Yellow
+            } else {
+                Color::Red
+            };
+            spans.push(Span::styled(
+                format!("{:.0}%", hit * 100.0),
+                Style::default().fg(color),
+            ));
+        }
+
+        if app.reasoning_tokens > 0 {
+            spans.push(dim_separator());
+            spans.push(Span::styled("reasoning ", Style::default().blue()));
+            spans.push(Span::styled(
+                format_compact(app.reasoning_tokens),
+                Style::default().dark_gray(),
+            ));
+        }
+
+        spans.push(dim_separator());
+        spans.push(Span::styled(
+            format!("{} req", app.requests),
+            Style::default().dark_gray(),
+        ));
+    }
+
+    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+fn draw_context_status(frame: &mut Frame, app: &App, area: Rect) {
+    let session = short_session(&app.session_id).to_string();
+    let approval = app
+        .approval_mode
+        .clone()
+        .unwrap_or_else(|| "unknown".to_string());
+    let ghostty = std::env::var("TERM_PROGRAM").as_deref() == Ok("ghostty");
+    let hint = if app.pending.is_some() {
+        "y once · a session · n/Esc deny".to_string()
+    } else if !app.mouse_capture {
+        "原生选择/复制 · F2 鼠标模式".to_string()
+    } else if ghostty {
+        "Enter send · 拖拽选择并复制 · 点击块展开 · F2原生选择".to_string()
+    } else if app.running {
+        format!(
+            "{} working · Esc interrupt · F2 native select",
+            SPINNER[app.tick % SPINNER.len()]
+        )
+    } else {
+        "Enter send · ↑↓ move · click · F2 native select".to_string()
+    };
+
+    let line = Line::from(vec![
+        Span::styled("session ", Style::default().dark_gray()),
+        Span::styled(session, Style::default().dark_gray()),
+        dim_separator(),
+        Span::styled("approval ", Style::default().dark_gray()),
+        Span::styled(approval.clone(), approval_style(&approval)),
+        dim_separator(),
+        Span::styled(app.cwd.clone(), Style::default().dark_gray()),
+        dim_separator(),
+        Span::styled(hint, Style::default().dim()),
+    ]);
+    frame.render_widget(Paragraph::new(line), area);
+}
+
+fn approval_style(mode: &str) -> Style {
+    match mode {
+        "allow-all" => Style::default().bold().red(),
+        "ask" => Style::default().green(),
+        _ => Style::default().yellow(),
+    }
+}
+
+fn format_compact(value: u64) -> String {
+    if value >= 1_000_000 {
+        format!("{:.1}M", value as f64 / 1_000_000.0)
+    } else if value >= 1_000 {
+        format!("{:.1}k", value as f64 / 1_000.0)
+    } else {
+        value.to_string()
+    }
+}
+
+fn short_session(session_id: &str) -> &str {
+    if session_id.len() >= 8 {
+        &session_id[..8]
+    } else if session_id.is_empty() {
+        "new"
+    } else {
+        session_id
+    }
+}
+
+struct RenderedRows {
+    lines: Vec<Line<'static>>,
+    blocks: Vec<(String, usize, usize)>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_transcript_rows(
+    rows: &[Row],
+    width: usize,
+    offset: usize,
+    expanded_blocks: &std::collections::HashSet<String>,
+    running_tools: &std::collections::HashSet<String>,
+    nested_tools: &std::collections::HashSet<String>,
+    tick: usize,
+) -> RenderedRows {
+    let mut content = Vec::new();
+    let mut block_spans = Vec::new();
+
+    for row in rows {
+        let start = offset + content.len();
+        let block_id = row.block_id.clone();
+        let expanded = block_id
+            .as_ref()
+            .is_some_and(|id| expanded_blocks.contains(id));
+
+        match row.kind {
+            RowKind::Markdown => {
+                content.extend(crate::markdown::render(&row.text, width, false));
+            }
+            RowKind::Reasoning => {
+                let duration = format_duration(row.duration_ms);
+                let marker = if expanded { "[-]" } else { "[+]" };
+                content.push(Line::from(Span::styled(
+                    format!("{marker} Thinking in {duration}"),
+                    Style::default()
+                        .fg(Color::Rgb(34, 211, 238))
+                        .bold()
+                        .italic(),
+                )));
+                if expanded {
+                    for line in wrap_text(&row.text, width.saturating_sub(2)) {
+                        content.push(Line::from(Span::styled(
+                            format!("  {line}"),
+                            Style::default().fg(Color::Rgb(148, 163, 184)).italic(),
+                        )));
+                    }
+                }
+            }
+            RowKind::Tool => {
+                let params_expanded = block_id
+                    .as_ref()
+                    .is_some_and(|id| expanded_blocks.contains(&format!("{id}:params")));
+                let result_expanded = block_id
+                    .as_ref()
+                    .is_some_and(|id| expanded_blocks.contains(&format!("{id}:result")));
+                let tool_running = row
+                    .block_id
+                    .as_ref()
+                    .is_some_and(|id| running_tools.contains(id));
+                let tool_nested = row
+                    .block_id
+                    .as_ref()
+                    .is_some_and(|id| nested_tools.contains(id));
+                let (lines, params_span, result_span) = render_tool_row(
+                    &row.text,
+                    width,
+                    params_expanded,
+                    result_expanded,
+                    tool_running,
+                    tool_nested,
+                    tick,
+                );
+                if let Some(id) = &block_id {
+                    if let Some((relative_start, relative_end)) = params_span {
+                        block_spans.push((
+                            format!("{id}:params"),
+                            start + relative_start,
+                            start + relative_end,
+                        ));
+                    }
+                    if let Some((relative_start, relative_end)) = result_span {
+                        block_spans.push((
+                            format!("{id}:result"),
+                            start + relative_start,
+                            start + relative_end,
+                        ));
+                    }
+                }
+                content.extend(lines);
+            }
+            RowKind::Plain if row.tone == Tone::User => {
+                let user_style = Style::default()
+                    .fg(USER_MESSAGE_FG)
+                    .bg(USER_MESSAGE_BG)
+                    .bold();
+                for line in wrap_text(&row.text, width) {
+                    let used = UnicodeWidthStr::width(line.as_str());
+                    let padded = format!("{line}{}", " ".repeat(width.saturating_sub(used)));
+                    content.push(Line::from(Span::styled(padded, user_style)));
+                }
+            }
+            RowKind::Plain => {
+                for line in wrap_text(&row.text, width) {
+                    content.push(Line::from(Span::styled(line, style_for(row.tone))));
+                }
+            }
+        }
+
+        if let Some(id) = block_id {
+            if row.kind != RowKind::Tool {
+                block_spans.push((id, start, offset + content.len()));
+            }
+        }
+        content.push(Line::from(""));
+    }
+
+    RenderedRows {
+        lines: content,
+        blocks: block_spans,
+    }
+}
+
+fn transcript_fingerprint(app: &App, width: usize, prefix: usize) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    width.hash(&mut hasher);
+    prefix.hash(&mut hasher);
+    app.rows.len().hash(&mut hasher);
+    for row in &app.rows {
+        row.text.hash(&mut hasher);
+        row.block_id.hash(&mut hasher);
+        row.duration_ms.hash(&mut hasher);
+        std::mem::discriminant(&row.kind).hash(&mut hasher);
+        std::mem::discriminant(&row.tone).hash(&mut hasher);
+    }
+    let mut expanded = app.expanded_blocks.iter().collect::<Vec<_>>();
+    expanded.sort();
+    expanded.hash(&mut hasher);
+    let mut running = app.running_tools.iter().collect::<Vec<_>>();
+    running.sort();
+    running.hash(&mut hasher);
+    let mut nested = app.nested_tools.iter().collect::<Vec<_>>();
+    nested.sort();
+    nested.hash(&mut hasher);
+    // Tick only changes tool shimmer; use a coarse phase so the whole transcript
+    // cache does not miss on every animation frame.
+    if !app.running_tools.is_empty() {
+        (app.tick / 6).hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+fn draw_transcript(frame: &mut Frame, app: &mut App, area: Rect) {
+    let width = usize::from(area.width.max(1));
+    let height = usize::from(area.height.max(1));
+
+    let header_frame = app.intro_frame().unwrap_or(0);
+    let mut content = crate::intro::lines(
+        header_frame,
+        app.model.as_deref(),
+        short_session(&app.session_id),
+        &app.cwd,
+    );
+    content.push(Line::from(""));
+
+    app.block_regions.clear();
+    let prefix = content.len();
+    let fingerprint = transcript_fingerprint(app, width, prefix);
+    let rendered_rows = if app
+        .transcript_render_cache
+        .as_ref()
+        .is_some_and(|cache| cache.fingerprint == fingerprint)
+    {
+        let cache = app.transcript_render_cache.as_ref().expect("cache checked");
+        RenderedRows {
+            lines: cache.lines.clone(),
+            blocks: cache.blocks.clone(),
+        }
+    } else {
+        let rendered = render_transcript_rows(
+            &app.rows,
+            width,
+            prefix,
+            &app.expanded_blocks,
+            &app.running_tools,
+            &app.nested_tools,
+            app.tick,
+        );
+        app.transcript_render_cache = Some(TranscriptRenderCache {
+            fingerprint,
+            lines: rendered.lines.clone(),
+            blocks: rendered.blocks.clone(),
+        });
+        rendered
+    };
+    let block_spans = rendered_rows.blocks;
+    content.extend(rendered_rows.lines);
+
+    if !app.stream_reasoning.is_empty() {
+        let reasoning_lines = wrap_text(&app.stream_reasoning, width.saturating_sub(2));
+        let visible = reasoning_lines.iter().rev().take(3).rev();
+        let mut header = vec![Span::styled(
+            "✻ ",
+            Style::default().fg(Color::Rgb(34, 211, 238)).bold(),
+        )];
+        header.extend(shimmer_text("thinking…", app.tick, (34, 211, 238), true));
+        content.push(Line::from(header));
+        for line in visible {
+            content.push(Line::from(Span::styled(
+                format!("  {line}"),
+                Style::default().fg(Color::Rgb(148, 163, 184)).italic(),
+            )));
+        }
+    }
+    if !app.stream_text.is_empty() {
+        content.extend(crate::markdown::render(&app.stream_text, width, false));
+    }
+
+    let range = visible_window(content.len(), height, app.backlog);
+    app.transcript_origin_x = area.x;
+    app.transcript_origin_y = area.y;
+    app.transcript_window_start = range.start;
+    app.transcript_lines = content
+        .iter()
+        .map(|line| {
+            let text: String = line
+                .spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect();
+            text.trim_end().to_string()
+        })
+        .collect();
+
+    for (id, start, end) in block_spans {
+        let visible_start = start.max(range.start);
+        let visible_end = end.min(range.end);
+        if visible_start < visible_end {
+            app.block_regions.push(crate::model::BlockRegion {
+                id,
+                y: area.y.saturating_add((visible_start - range.start) as u16),
+                height: (visible_end - visible_start) as u16,
+            });
+        }
+    }
+
+    let visible_content = content[range.clone()].to_vec();
+    frame.render_widget(Paragraph::new(visible_content), area);
+    paint_transcript_selection(frame, app, area, &range);
+}
+
+#[allow(clippy::needless_range_loop)]
+fn paint_transcript_selection(
+    frame: &mut Frame,
+    app: &App,
+    area: Rect,
+    window: &std::ops::Range<usize>,
+) {
+    let Some((anchor, head)) = app
+        .transcript_selection_anchor
+        .zip(app.transcript_selection_head)
+    else {
+        return;
+    };
+    let (start, end) = if anchor <= head {
+        (anchor, head)
+    } else {
+        (head, anchor)
+    };
+    let buffer = frame.buffer_mut();
+    for line_index in start.0..=end.0.min(app.transcript_lines.len().saturating_sub(1)) {
+        let Some(screen_row) =
+            u16::try_from(line_index.checked_sub(window.start).unwrap_or(usize::MAX)).ok()
+        else {
+            continue;
+        };
+        if screen_row >= area.height {
+            continue;
+        }
+        let y = area.y.saturating_add(screen_row);
+        let line_len = app.transcript_lines[line_index].chars().count() as u16;
+        let x_start = if line_index == start.0 { start.1 } else { 0 };
+        let x_end = if line_index == end.0 { end.1 } else { line_len };
+        for x in x_start..x_end {
+            let cell_x = area.x.saturating_add(x);
+            if cell_x >= area.right() {
+                break;
+            }
+            if let Some(cell) = buffer.cell_mut(Position { x: cell_x, y }) {
+                cell.set_bg(Color::Blue);
+                cell.set_fg(Color::White);
+            }
+        }
+    }
+}
+
+fn shimmer_tool_name(name: &str, tick: usize) -> Vec<Span<'static>> {
+    shimmer_text(name, tick, (192, 132, 252), true)
+}
+
+fn shimmer_text(text: &str, tick: usize, base: (u8, u8, u8), bold: bool) -> Vec<Span<'static>> {
+    let chars = text.chars().collect::<Vec<_>>();
+    let sweep_width = (chars.len() + 5) as f32;
+    let position = (tick % 42) as f32 / 42.0 * sweep_width - 2.0;
+    chars
+        .iter()
+        .enumerate()
+        .map(|(index, ch)| {
+            let distance = (index as f32 - position).abs();
+            let intensity = (1.0 - distance / 2.2).clamp(0.0, 1.0);
+            let color = Color::Rgb(
+                (base.0 as f32 + (255.0 - base.0 as f32) * intensity) as u8,
+                (base.1 as f32 + (255.0 - base.1 as f32) * intensity) as u8,
+                (base.2 as f32 + (255.0 - base.2 as f32) * intensity) as u8,
+            );
+            let style = if bold {
+                Style::default().bold().fg(color)
+            } else {
+                Style::default().italic().fg(color)
+            };
+            Span::styled(ch.to_string(), style)
+        })
+        .collect()
+}
+
+#[allow(clippy::type_complexity)]
+fn render_tool_row(
+    text: &str,
+    width: usize,
+    params_expanded: bool,
+    result_expanded: bool,
+    running: bool,
+    nested: bool,
+    tick: usize,
+) -> (
+    Vec<Line<'static>>,
+    Option<(usize, usize)>,
+    Option<(usize, usize)>,
+) {
+    let mut raw_lines = text.lines();
+    let first = raw_lines.next().unwrap_or_default();
+    let header = first.trim_start().trim_start_matches('⏺').trim();
+    let (name, args) = match header.split_once(' ') {
+        Some((name, args)) => (name, args),
+        None => (header, ""),
+    };
+
+    let mut approval_lines = Vec::new();
+    let mut result_lines = Vec::new();
+    for line in raw_lines {
+        let trimmed = line.trim_start_matches('⎿').trim();
+        if trimmed.starts_with("allowed ")
+            || trimmed.starts_with("denied ")
+            || trimmed.starts_with("expired ")
+        {
+            approval_lines.push(trimmed.to_string());
+        } else {
+            result_lines.push(line.to_string());
+        }
+    }
+
+    let mut title_spans = vec![Span::styled("⏺ ", Style::default().magenta())];
+    if running {
+        title_spans.extend(shimmer_tool_name(name, tick));
+    } else {
+        title_spans.push(Span::styled(
+            name.to_string(),
+            Style::default().bold().magenta(),
+        ));
+    }
+    if let Some(approval) = approval_lines.first() {
+        title_spans.push(Span::styled(
+            format!("  · {approval}"),
+            Style::default().fg(Color::Rgb(100, 116, 139)).italic(),
+        ));
+    }
+    let mut rendered = vec![Line::from(title_spans)];
+
+    let params_span = if args.is_empty() {
+        None
+    } else {
+        let params_start = rendered.len();
+        let marker = if params_expanded { "[-]" } else { "[+]" };
+        let prefix = format!("  {marker} params ");
+        let indent = "             ";
+        let content_width = width.saturating_sub(if nested { 4 } else { 0 });
+        let arg_width = content_width.saturating_sub(prefix.chars().count()).max(20);
+        let arg_lines = wrap_text(args, arg_width);
+        let visible_arg_lines = if params_expanded {
+            arg_lines
+        } else {
+            arg_lines.into_iter().take(1).collect::<Vec<_>>()
+        };
+        for (index, arg_line) in visible_arg_lines.iter().enumerate() {
+            let mut spans = if index == 0 {
+                vec![
+                    Span::styled("  ", Style::default()),
+                    Span::styled(marker, Style::default().dark_gray()),
+                    Span::styled(" params ", Style::default().fg(Color::Cyan).bold()),
+                ]
+            } else {
+                vec![Span::styled(indent, Style::default())]
+            };
+            spans.push(Span::styled(arg_line.clone(), RESULT_TEXT_STYLE));
+            rendered.push(Line::from(spans));
+        }
+        Some((params_start, rendered.len()))
+    };
+
+    let result_span = if result_lines.is_empty() {
+        None
+    } else {
+        let start = rendered.len();
+        let result_text = result_lines.join("\n");
+        let result_indent = "      ";
+        let wrapped = wrap_text(
+            &result_text,
+            width
+                .saturating_sub(if nested { 4 } else { 0 })
+                .saturating_sub(13),
+        );
+        let marker = if result_expanded { "[-]" } else { "[+]" };
+        let visible: Box<dyn Iterator<Item = &String>> = if result_expanded {
+            Box::new(wrapped.iter())
+        } else {
+            Box::new(wrapped.iter().take(1))
+        };
+        let result_is_ok = result_lines
+            .first()
+            .is_some_and(|line| line.contains(" ok "));
+        for (index, line) in visible.enumerate() {
+            let line_text = line.trim_start_matches('⎿').trim().to_string();
+            let prefix = if index == 0 {
+                format!("  {marker} ")
+            } else {
+                result_indent.to_string()
+            };
+            let mut spans = vec![Span::styled(prefix, Style::default().dark_gray())];
+            if index == 0 {
+                if let Some((status, rest)) = line_text.split_once(' ') {
+                    spans.push(Span::styled(
+                        format!("{status} "),
+                        if result_is_ok {
+                            Style::default().green().bold()
+                        } else {
+                            Style::default().red().bold()
+                        },
+                    ));
+                    spans.push(Span::styled(rest.to_string(), RESULT_TEXT_STYLE));
+                } else {
+                    spans.push(Span::styled(line_text, RESULT_TEXT_STYLE));
+                }
+            } else {
+                spans.push(Span::styled(line_text, RESULT_TEXT_STYLE));
+            }
+            rendered.push(Line::from(spans));
+        }
+        Some((start, rendered.len()))
+    };
+
+    if nested {
+        for line in &mut rendered {
+            line.spans.insert(
+                0,
+                Span::styled("  │ ", Style::default().fg(Color::Rgb(71, 85, 105))),
+            );
+        }
+    }
+
+    (rendered, params_span, result_span)
+}
+
+fn format_duration(duration_ms: Option<u128>) -> String {
+    match duration_ms {
+        Some(ms) if ms >= 1_000 => format!("{:.1}s", ms as f64 / 1_000.0),
+        Some(ms) => format!("{ms}ms"),
+        None => "…".to_string(),
+    }
+}
+
+fn draw_approval(frame: &mut Frame, app: &App, area: Rect) {
+    let Some(approval) = &app.pending else { return };
+    let text = vec![
+        Line::from(Span::styled(
+            "Approval required",
+            Style::default().bold().fg(Color::Yellow),
+        )),
+        Line::from(approval.title.clone()),
+        Line::from(Span::styled(
+            "y once · a session · n/Esc deny",
+            Style::default().dim(),
+        )),
+    ];
+    frame.render_widget(
+        Paragraph::new(text)
+            .wrap(ratatui::widgets::Wrap { trim: false })
+            .block(
+                Block::bordered()
+                    .title(" Permission ")
+                    .border_style(Style::default().fg(Color::Yellow)),
+            ),
+        area,
+    );
+}
+
+#[derive(Debug)]
+struct WrappedInputLine {
+    start: usize,
+    end: usize,
+    #[allow(dead_code)]
+    text: String,
+}
+
+#[derive(Debug)]
+struct InputLayout {
+    lines: Vec<WrappedInputLine>,
+    cursor_line: usize,
+    #[allow(dead_code)]
+    cursor_col: usize,
+}
+
+const COMPOSER_PROMPT_WIDTH: usize = 2;
+const COMPOSER_INDENT_WIDTH: usize = 2;
+
+/// Wraps the single logical editor string into visual terminal rows. Explicit newlines are
+/// preserved; long rows wrap by display width, including CJK and wide emoji cells.
+fn wrap_input(input: &str, cursor_char: usize, width: usize) -> InputLayout {
+    let mut lines = Vec::new();
+    let mut char_offset = 0usize;
+
+    for (logical_index, logical_line) in input.split('\n').enumerate() {
+        let chars = logical_line.chars().collect::<Vec<_>>();
+        let first_width = if logical_index == 0 {
+            width.saturating_sub(COMPOSER_PROMPT_WIDTH)
+        } else {
+            width.saturating_sub(COMPOSER_INDENT_WIDTH)
+        }
+        .max(1);
+        let continuation_width = width.saturating_sub(COMPOSER_INDENT_WIDTH).max(1);
+
+        let mut segment_start = 0usize;
+        let mut used_width = 0usize;
+        let mut segment_width = first_width;
+
+        for (index, ch) in chars.iter().enumerate() {
+            let char_width = ch.width().unwrap_or(0);
+            if used_width > 0 && used_width + char_width > segment_width {
+                lines.push(WrappedInputLine {
+                    start: char_offset + segment_start,
+                    end: char_offset + index,
+                    text: chars[segment_start..index].iter().collect(),
+                });
+                segment_start = index;
+                used_width = 0;
+                segment_width = continuation_width;
+            }
+            used_width += char_width;
+        }
+
+        lines.push(WrappedInputLine {
+            start: char_offset + segment_start,
+            end: char_offset + chars.len(),
+            text: chars[segment_start..].iter().collect(),
+        });
+        char_offset += chars.len() + 1; // include the explicit '\n'
+    }
+
+    if lines.is_empty() {
+        lines.push(WrappedInputLine {
+            start: 0,
+            end: 0,
+            text: String::new(),
+        });
+    }
+
+    let cursor = cursor_char.min(input.chars().count());
+    let cursor_line = lines
+        .iter()
+        .rposition(|line| cursor >= line.start && cursor <= line.end)
+        .unwrap_or(lines.len().saturating_sub(1));
+    let active = &lines[cursor_line];
+    let cursor_offset = cursor
+        .clamp(active.start, active.end)
+        .saturating_sub(active.start);
+    let cursor_col = input
+        .chars()
+        .skip(active.start)
+        .take(cursor_offset)
+        .map(|ch| ch.width().unwrap_or(0))
+        .sum();
+
+    InputLayout {
+        lines,
+        cursor_line,
+        cursor_col,
+    }
+}
+
+fn draw_composer(frame: &mut Frame, app: &mut App, area: Rect) {
+    let inner_width = area.width.saturating_sub(COMPOSER_PAD_X * 2).max(1);
+    let layout = wrap_input(&app.input, app.cursor, usize::from(inner_width));
+    let content_height = area.height.saturating_sub(2).max(1);
+    let visible_height = usize::from(content_height).min(3);
+    let max_scroll = layout.lines.len().saturating_sub(visible_height);
+    let scroll = layout
+        .cursor_line
+        .saturating_sub(visible_height.saturating_sub(1))
+        .min(max_scroll);
+    let end_line = (scroll + visible_height).min(layout.lines.len());
+
+    app.composer_x = area.x + COMPOSER_PAD_X;
+    app.composer_y = area.y + 1;
+    app.composer_width = inner_width;
+    app.composer_scroll = scroll;
+    app.composer_cursor_line = layout.cursor_line;
+    app.composer_line_bounds = layout
+        .lines
+        .iter()
+        .map(|line| (line.start, line.end))
+        .collect();
+
+    frame.render_widget(
+        Block::default().style(Style::default().bg(COMPOSER_BG)),
+        area,
+    );
+
+    let selection = app.selection_anchor.map(|anchor| {
+        if anchor <= app.cursor {
+            (anchor, app.cursor)
+        } else {
+            (app.cursor, anchor)
+        }
+    });
+
+    let command_token_len = if app.input.starts_with('/') {
+        app.input
+            .chars()
+            .take_while(|ch| !ch.is_whitespace())
+            .count()
+    } else {
+        0
+    };
+    let command_name = app
+        .input
+        .chars()
+        .skip(1)
+        .take_while(|ch| !ch.is_whitespace())
+        .collect::<String>();
+    let slash_confirmed =
+        app.confirmed_command.as_deref() == Some(command_name.as_str()) && !command_name.is_empty();
+
+    for (row, line_index) in (scroll..end_line).enumerate() {
+        let line = &layout.lines[line_index];
+        let prefix = if line_index == 0 { "❯ " } else { "  " };
+        let mut spans = vec![Span::styled(
+            prefix,
+            Style::default().fg(Color::Cyan).bold().bg(COMPOSER_BG),
+        )];
+
+        for (offset, ch) in app
+            .input
+            .chars()
+            .skip(line.start)
+            .take(line.end - line.start)
+            .enumerate()
+        {
+            let char_index = line.start + offset;
+            let selected =
+                selection.is_some_and(|(start, end)| char_index >= start && char_index < end);
+            if slash_confirmed && char_index == 0 && ch == '/' {
+                continue;
+            }
+            let is_command_token = char_index < command_token_len;
+            let style = if selected {
+                Style::default().fg(Color::White).bg(Color::Blue)
+            } else if is_command_token {
+                Style::default().fg(Color::Cyan).bg(COMPOSER_BG).bold()
+            } else {
+                Style::default().bg(COMPOSER_BG)
+            };
+            spans.push(Span::styled(ch.to_string(), style));
+        }
+
+        let paragraph = Paragraph::new(Line::from(spans));
+        let row_area = Rect {
+            x: area.x + COMPOSER_PAD_X,
+            y: area.y + 1 + u16::try_from(row).unwrap_or(u16::MAX),
+            width: inner_width,
+            height: 1,
+        };
+        frame.render_widget(paragraph, row_area);
+    }
+
+    // Position the real terminal cursor at the insertion point. Terminal IME
+    // candidate windows use this coordinate, which is essential for CJK input.
+    let cursor_row = layout.cursor_line.saturating_sub(scroll);
+    let hidden_slash_columns = if slash_confirmed && app.cursor > 0 {
+        1
+    } else {
+        0
+    };
+    let cursor_col =
+        u16::try_from(layout.cursor_col.saturating_sub(hidden_slash_columns)).unwrap_or(u16::MAX);
+    let cursor_x = area
+        .x
+        .saturating_add(COMPOSER_PAD_X)
+        .saturating_add(2)
+        .saturating_add(cursor_col);
+    let cursor_y = area
+        .y
+        .saturating_add(1)
+        .saturating_add(u16::try_from(cursor_row).unwrap_or(u16::MAX));
+    frame.set_cursor_position((cursor_x, cursor_y));
+}
+
+fn style_for(tone: Tone) -> Style {
+    match tone {
+        Tone::Normal => Style::new(),
+        Tone::User => Style::new().cyan().bold(),
+        Tone::Dim => Style::new().dark_gray().italic(),
+        Tone::Tool => Style::new().magenta(),
+        Tone::Ok => Style::new().green(),
+        Tone::Error => Style::new().red(),
+        Tone::Warn => Style::new().yellow(),
+    }
+}
+
+fn wrap_text(text: &str, width: usize) -> Vec<String> {
+    if width == 0 {
+        return vec![String::new()];
+    }
+    let mut result = Vec::new();
+    for raw_line in text.split('\n') {
+        let mut line = String::new();
+        let mut line_width = 0usize;
+        for ch in raw_line.chars() {
+            let char_width = ch.width().unwrap_or(0);
+            if line_width + char_width > width && !line.is_empty() {
+                result.push(std::mem::take(&mut line));
+                line_width = 0;
+            }
+            line.push(ch);
+            line_width += char_width;
+        }
+        result.push(line);
+    }
+    result
+}
+
+/// Computes the visible transcript range while preventing over-scroll.
+///
+/// `backlog` counts lines held back from the latest line. It only has meaning when the content is
+/// taller than the viewport; short content must always show its first line (the pixel header).
+fn visible_window(line_count: usize, height: usize, backlog: usize) -> std::ops::Range<usize> {
+    let max_backlog = line_count.saturating_sub(height);
+    let backlog = backlog.min(max_backlog);
+    let end = line_count.saturating_sub(backlog);
+    let start = end.saturating_sub(height);
+    start..end
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{visible_window, wrap_input};
+    use crate::model::{Row, RowKind};
+
+    #[test]
+    fn short_content_cannot_scroll_away_header() {
+        assert_eq!(visible_window(8, 40, 0), 0..8);
+        assert_eq!(visible_window(8, 40, 3), 0..8);
+        assert_eq!(visible_window(8, 40, 5_000), 0..8);
+    }
+
+    #[test]
+    fn long_content_scrolls_from_latest_edge() {
+        assert_eq!(visible_window(100, 40, 0), 60..100);
+        assert_eq!(visible_window(100, 40, 10), 50..90);
+        assert_eq!(visible_window(100, 40, 5_000), 0..40);
+    }
+
+    #[test]
+    fn wraps_long_composer_text() {
+        let layout = wrap_input("abcdefghij", "abcdefghij".chars().count(), 6);
+        assert!(layout.lines.len() >= 2);
+        assert_eq!(layout.lines[0].text, "abcd");
+    }
+
+    #[test]
+    fn wraps_wide_cjk_without_panicking() {
+        let layout = wrap_input(
+            "一二三四五六七八九十",
+            "一二三四五六七八九十".chars().count(),
+            10,
+        );
+        assert!(layout.lines.len() >= 2);
+    }
+
+    #[test]
+    fn backspace_deletes_cjk_and_full_grapheme_clusters() {
+        use std::os::unix::net::UnixStream;
+
+        use serde_json::json;
+
+        use crate::model::App;
+
+        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let mut app = App::new("/tmp".to_string(), writer, json!({}));
+
+        app.input = "你好a".to_string();
+        app.cursor = app.input.chars().count();
+        app.backspace();
+        assert_eq!(app.input, "你好");
+        app.backspace();
+        assert_eq!(app.input, "你");
+        app.backspace();
+        assert_eq!(app.input, "");
+
+        let family = "a👨‍👩‍👧b";
+        app.input = family.to_string();
+        app.cursor = app.input.chars().count();
+        app.backspace(); // b
+        assert_eq!(app.input, "a👨‍👩‍👧");
+        app.backspace(); // entire family grapheme, not one scalar/component
+        assert_eq!(app.input, "a");
+    }
+
+    #[test]
+    fn arrow_keys_move_by_grapheme() {
+        use std::os::unix::net::UnixStream;
+
+        use serde_json::json;
+
+        use crate::model::App;
+
+        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let mut app = App::new("/tmp".to_string(), writer, json!({}));
+        app.input = "你好".to_string();
+        app.cursor = app.input.chars().count();
+
+        app.move_left();
+        assert_eq!(app.cursor, 1);
+        app.move_left();
+        assert_eq!(app.cursor, 0);
+        app.move_right();
+        assert_eq!(app.cursor, 1);
+    }
+
+    #[test]
+    fn agent_panel_supports_tabs_selection_history_and_close() {
+        use std::os::unix::net::UnixStream;
+
+        use ratatui::{backend::TestBackend, Terminal};
+        use serde_json::json;
+
+        use crate::model::App;
+
+        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let attach = json!({
+            "sessionId": "root",
+            "subagents": [
+                {
+                    "subagent": {
+                        "sessionId": "child-1",
+                        "name": "scout",
+                        "depth": 1,
+                        "parentId": "root",
+                        "kind": "subagent"
+                    },
+                    "state": "running",
+                    "progress": {
+                        "running": true,
+                        "activeTool": { "name": "grep", "args": { "pattern": "agent" } }
+                    }
+                },
+                {
+                    "subagent": {
+                        "sessionId": "child-2",
+                        "name": "reviewer",
+                        "depth": 1,
+                        "parentId": "root",
+                        "kind": "agent"
+                    },
+                    "state": "idle"
+                }
+            ]
+        });
+        let mut app = App::new("/tmp".to_string(), writer, attach);
+        assert_eq!(app.agents.len(), 2);
+
+        app.open_agent_picker();
+        assert!(app.agent_picker_open);
+        assert_eq!(app.agent_picker_index, 1);
+
+        let mut terminal = Terminal::new(TestBackend::new(120, 40)).expect("terminal");
+        terminal
+            .draw(|frame| super::draw(frame, &mut app))
+            .expect("draw agent panel");
+
+        app.switch_agent_tab(1);
+        assert_eq!(app.panel_agents().len(), 1);
+        terminal
+            .draw(|frame| super::draw(frame, &mut app))
+            .expect("draw agents tab");
+
+        app.switch_agent_tab(-1);
+        assert_eq!(app.panel_agents().len(), 1);
+        app.move_agent_selection(-1);
+        assert_eq!(app.agent_picker_index, 0);
+        app.open_selected_agent();
+        assert!(!app.agent_picker_open);
+        assert!(app.agent_history.is_none());
+
+        app.open_agent_picker();
+        app.open_selected_agent();
+        assert_eq!(
+            app.agent_history.as_ref().expect("agent history opens").id,
+            "child-1"
+        );
+        if let Some(history) = app.agent_history.as_mut() {
+            history.rows = vec![
+                Row {
+                    text: "AGENT INLINE VIEW MARKER 42".to_string(),
+                    tone: crate::model::Tone::Normal,
+                    kind: RowKind::Markdown,
+                    block_id: None,
+                    duration_ms: None,
+                },
+                Row {
+                    text: "⏺ grep {\"pattern\":\"agent\"}\n⎿ ok matched agent panel".to_string(),
+                    tone: crate::model::Tone::Tool,
+                    kind: RowKind::Tool,
+                    block_id: Some("agent-call-1".to_string()),
+                    duration_ms: None,
+                },
+            ];
+            history.scroll = 10_000;
+        }
+        terminal
+            .draw(|frame| super::draw(frame, &mut app))
+            .expect("draw inline agent view");
+        let buffer_text = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(buffer_text.contains("its own transcript"));
+        assert!(buffer_text.contains("AGENT INLINE VIEW MARKER 42"));
+        assert!(buffer_text.contains("[+] params"));
+        assert!(buffer_text.contains("[+] ok"));
+
+        app.open_agent_picker();
+        assert_eq!(app.agent_picker_index, 0);
+        app.open_selected_agent();
+        assert!(app.agent_history.is_none());
+
+        app.handle_server_message(json!({
+            "method": "agent.changed",
+            "params": {
+                "change": "closed",
+                "subagent": { "sessionId": "child-1", "parentId": "root" }
+            }
+        }));
+        assert_eq!(app.agents.len(), 1);
+        assert!(app.agent_history.is_none());
+    }
+
+    #[test]
+    fn attach_events_replay_tool_rows() {
+        use std::os::unix::net::UnixStream;
+
+        use serde_json::json;
+
+        use crate::model::App;
+
+        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let attach = json!({
+            "sessionId": "replay-session",
+            "lastSeq": 3,
+            "state": "idle",
+            "snapshot": null,
+            "events": [
+                {"seq": 1, "type": "input/accepted", "text": "build it"},
+                {"seq": 2, "type": "tool/requested", "callId": "call-1", "name": "shell", "args": {"command": "cargo test"}},
+                {"seq": 3, "type": "tool/result", "callId": "call-1", "result": {"status": "ok", "output": "BUILD_RESULT_MARKER"}}
+            ]
+        });
+
+        let app = App::new("/tmp".to_string(), writer, attach);
+        let tool = app
+            .rows
+            .iter()
+            .find(|row| row.kind == RowKind::Tool && row.block_id.as_deref() == Some("call-1"))
+            .expect("replayed tool row");
+        assert!(tool.text.contains("cargo test"));
+        assert!(tool.text.contains("BUILD_RESULT_MARKER"));
+    }
+
+    #[test]
+    fn resumes_long_snapshot_with_a_hard_recent_limit() {
+        use std::os::unix::net::UnixStream;
+
+        use serde_json::json;
+
+        use crate::model::App;
+
+        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let items = (0..500)
+            .map(|index| json!({ "kind": "user", "text": format!("m{index}") }))
+            .collect::<Vec<_>>();
+        let attach = json!({
+            "sessionId": "hydrate-session",
+            "lastSeq": 1200,
+            "snapshot": { "transcript": items }
+        });
+        let app = App::new("/tmp".to_string(), writer, attach);
+        // Omission marker + 200 retained entries + connected status line.
+        assert_eq!(app.rows.len(), 202);
+        assert!(app.rows[0].text.contains("omitted 300 older"));
+        assert_eq!(app.rows[1].text, "❯ m300");
+        assert_eq!(app.rows[200].text, "❯ m499");
+    }
+
+    #[test]
+    fn slash_command_optimistic_row_suppresses_daemon_input_echo() {
+        use std::os::unix::net::UnixStream;
+
+        use serde_json::json;
+
+        use crate::model::App;
+
+        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let attach = json!({ "sessionId": "workflow-session", "lastSeq": 0 });
+        let mut app = App::new("/tmp".to_string(), writer, attach);
+        let initial_rows = app.rows.len();
+
+        app.run_command_line("/workflow audit this");
+        assert_eq!(app.rows.len(), initial_rows + 1);
+
+        app.handle_server_message(json!({
+            "method": "session.event",
+            "params": { "event": {
+                "seq": 1,
+                "type": "input/accepted",
+                "text": "audit this",
+                "mode": "workflow"
+            }}
+        }));
+        assert_eq!(app.rows.len(), initial_rows + 1);
+        assert!(app
+            .rows
+            .last()
+            .is_some_and(|row| row.text.contains("/workflow audit this")));
+
+        app.handle_server_message(json!({
+            "method": "session.event",
+            "params": { "event": {
+                "seq": 2,
+                "type": "input/accepted",
+                "text": "normal prompt"
+            }}
+        }));
+        assert_eq!(app.rows.len(), initial_rows + 2);
+    }
+
+    #[test]
+    fn snapshot_tool_details_load_by_call_id() {
+        use std::os::unix::net::UnixStream;
+
+        use serde_json::json;
+
+        use crate::model::App;
+
+        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let attach = json!({
+            "sessionId": "snapshot-session",
+            "lastSeq": 4_096,
+            "state": "idle",
+            "events": [],
+            "snapshot": {
+                "lastSeq": 4_096,
+                "state": "idle",
+                "transcript": [
+                    {"kind": "tool", "callId": "lazy-call", "name": "read_file", "status": "ok", "summary": "old result summary"}
+                ],
+                "pendingApprovals": [],
+                "usage": {}
+            }
+        });
+
+        let mut app = App::new("/tmp".to_string(), writer, attach);
+        assert!(app
+            .rows
+            .iter()
+            .any(|row| row.kind == RowKind::Tool && row.text.contains("loading params")));
+
+        app.request_tool_details("lazy-call");
+        app.handle_server_message(json!({
+            "id": 100,
+            "result": {
+                "requested": {
+                    "type": "tool/requested",
+                    "callId": "lazy-call",
+                    "name": "read_file",
+                    "args": {"path": "very/long/file.rs"}
+                },
+                "result": {
+                    "type": "tool/result",
+                    "callId": "lazy-call",
+                    "result": {"status": "ok", "output": "LAZY_DETAIL_MARKER"}
+                }
+            }
+        }));
+
+        let tool = app
+            .rows
+            .iter()
+            .find(|row| row.kind == RowKind::Tool && row.block_id.as_deref() == Some("lazy-call"))
+            .expect("snapshot tool row");
+        assert!(tool.text.contains("very/long/file.rs"));
+        assert!(tool.text.contains("LAZY_DETAIL_MARKER"));
+    }
+}

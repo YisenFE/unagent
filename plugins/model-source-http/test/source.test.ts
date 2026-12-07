@@ -79,12 +79,19 @@ describe('model-source-http', () => {
     expect(byName.get('deepseek-flash')?.info?.effortLevels).toEqual(['low', 'high', 'max']);
   });
 
-  it('lists what the endpoint serves, with its window, and drops routers and experiments', async () => {
+  it('lists every model the endpoint serves, including routers and experiments', async () => {
     const home = await mkdtemp(join(tmpdir(), 'unagent-source-'));
     const endpointA = await endpoint(DISCOVERED);
     const { models, names } = await boot(home, { home, providers: [provider(endpointA.baseUrl, { apiKey: 'sk-relay' })] });
 
-    expect(names).toEqual(['deepseek-flash', 'example-pro', modelNameFor('model_api/example-chat-flash-20251029')]);
+    expect(names).toEqual([
+      'deepseek-flash',
+      'example-pro',
+      'experimental-thing',
+      'model-api-experimental-0630',
+      'auto-model-best',
+      modelNameFor('model_api/example-chat-flash-20251029'),
+    ]);
     // A name is what /model takes: short, lowercase, and unique per id.
     expect(names.at(-1)).toMatch(/^[a-z][a-z0-9-]{0,31}$/);
     expect(names.at(-1)).not.toBe(modelNameFor('some-other-long-vendor-id-that-truncates'));

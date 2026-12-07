@@ -10,9 +10,11 @@ daemon/plugins.
 
 - Create/attach/resume a session with reconnect, sequence-deduped events,
   attach buffering and snapshot replay (`apps/tui/src/session-client.ts`).
-- Stream model answers through a block-aware markdown renderer, with dim
-  italic reasoning output (`apps/tui/src/markdown-bridge.ts`,
-  `apps/tui/src/markdown/stream.ts`).
+- Stream model answer text through a block-aware markdown renderer. Reasoning
+  drives a compact live activity preview; when the message has no visible body
+  text, its latest actionable line becomes a one-line `✻` transcript narration
+  before the tool rows (`reasoningNarration` in `apps/tui/src/render.ts`,
+  `apps/tui/src/reasoning-activity.ts`, `apps/tui/src/app.ts`).
 - Slash-command menu plus execution of daemon-provided `CommandInfo` commands
   and their `ClientAction` results (`apps/tui/src/commands.ts`).
 - Approval menu and queue, including approvals raised by subagents
@@ -126,9 +128,12 @@ daemon/plugins.
   `parseSlashCommand` and `TuiApp.isKnownCommand` in `commands.ts`/`app.ts`.
 - `Screen.width` reserves one column (`columns - 1`, minimum 20); every live
   row must fit that width or the erase/redraw row count drifts.
-- Streamed assistant text is printed once: `TuiApp` tracks `streamed`, routes
-  deltas through `TextStreamBridge`, and `onEvent` skips the matching
-  `model/message` render.
+- Streamed assistant text is printed once: `TuiApp` tracks `streamedText`,
+  routes answer deltas through `TextStreamBridge`, and `onEvent` skips the
+  matching `model/message` body render. Visible text has priority; when it is
+  blank, `renderEvent`/`projectSnapshot` fall back to the latest concise line
+  from `message.reasoning` so tool-call batches retain a preceding status
+  without dumping the full private reasoning trace.
 - Interactive key handling is a strict precedence chain in `RawInput.handle`;
   adding a surface means inserting it at the right precedence and exposing an
   `InputHandlers` predicate.

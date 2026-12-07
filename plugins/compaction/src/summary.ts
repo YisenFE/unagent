@@ -26,9 +26,16 @@ export const SUMMARY_INSTRUCTIONS = [
   'Open questions, errors not yet resolved, and sensitive caveats.',
 ].join('\n');
 
+/**
+ * A real user turn at the end matters: projected history ends on the covered
+ * assistant reply, and some chat endpoints answer an assistant-terminated
+ * prompt with an immediate stop instead of performing the system task.
+ */
+export const SUMMARY_REQUEST = 'Summarize the conversation above into the required checkpoint now. Output only the summary sections.';
+
 /** Builds the summarizer request. No tools: the model only condenses. */
 export const buildSummaryRequest = (messages: ModelRequest['messages']): ModelRequest => ({
   system: SUMMARY_INSTRUCTIONS,
-  messages,
+  messages: [...messages, { role: 'user', content: SUMMARY_REQUEST }],
   tools: [],
 });

@@ -6,6 +6,7 @@ import { TomlError, parse } from 'smol-toml';
 import { BUILTIN_PLUGINS } from './profile.ts';
 import { readAgentExtras, rejectOldSubagents, type AgentExtras } from './agent-settings.ts';
 import { readMcpServers, type McpServerEntry } from './mcp-settings.ts';
+import { readMemorySettings, type MemorySettings } from './memory-settings.ts';
 import type { ProviderEntry } from './provider-settings.ts';
 import { DEFAULT_CONTEXT_WINDOW, PLACEHOLDER_KEY, hasInlineKey, readModels, type ModelEntry } from './model-settings.ts';
 
@@ -15,7 +16,11 @@ export interface Settings {
   models: ModelEntry[];
   /** `[selected_model] name`: the model the main agent runs on. */
   selectedModel: string;
+  /** `[selected_model] reasoning_effort`: the effort fresh top-level sessions start with. */
+  selectedEffort?: string;
   approval: ApprovalClientConfig;
+  /** `[memory]` local memory extraction/consolidation; defaults filled when absent; see memory-settings.ts. */
+  memory: MemorySettings;
   /** `[capabilities]` and `[presets]` a collaborating agent may be composed from; see agent-settings.ts. */
   agents?: AgentExtras;
   /** `[agent] max_steps`: model requests per turn for every agent; absent means no limit. */
@@ -182,14 +187,15 @@ export const parseSettings = (file: string, text: string, env: NodeJS.ProcessEnv
   const root = parseToml(file, text);
   rejectOldSubagents(file, root.subagents);
   const legacy = root.model === undefined ? undefined : legacyEntry(readModel(file, root.model));
-  const { models, selectedModel, providers } = readModels(file, root, BUILTIN_PLUGINS, legacy);
+  const { models, selectedModel, selectedEffort, providers } = readModels(file, root, BUILTIN_PLUGINS, legacy);
   const agents = readAgentExtras(file, root, BUILTIN_PLUGINS);
   const maxSteps = readAgentLimit(file, root.agent, 'max_steps');
   const maxScriptCalls = readAgentLimit(file, root.agent, 'max_script_calls');
   const scriptHintAfter = readHintAfter(file, root.agent);
   const mcp = readMcpServers(file, root.mcp, env);
+  const memory = readMemorySettings(file, root.memory);
   return {
-    models, selectedModel, approval: readApproval(file, root.approval),
+    models, selectedModel, ...(selectedEffort === undefined ? {} : { selectedEffort }), approval: readApproval(file, root.approval), memory,
     ...(agents === undefined ? {} : { agents }),
     ...(maxSteps === undefined ? {} : { maxSteps }),
     ...(maxScriptCalls === undefined ? {} : { maxScriptCalls }),

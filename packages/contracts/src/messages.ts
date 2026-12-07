@@ -28,6 +28,14 @@ export interface AssistantMessage {
   raw?: ProviderBlocks;
 }
 
+/**
+ * User-facing narration for a message. Visible assistant text always wins;
+ * tool-call-only messages commonly leave `text` empty and put the model's
+ * short explanation in `reasoning`, which clients use as the fallback line.
+ */
+export const assistantNarration = (message: Pick<AssistantMessage, 'text' | 'reasoning'>): string =>
+  message.text.trim() === '' ? (message.reasoning ?? '') : message.text;
+
 /** Provider-neutral model history, always derived from the session log. */
 export type ChatMessage =
   | { role: 'user'; content: string }
