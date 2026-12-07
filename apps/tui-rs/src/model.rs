@@ -76,6 +76,19 @@ pub struct Row {
     pub duration_ms: Option<u128>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlanStatus {
+    Pending,
+    InProgress,
+    Completed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlanStep {
+    pub text: String,
+    pub status: PlanStatus,
+}
+
 #[derive(Debug, Clone)]
 pub struct BlockRegion {
     pub id: String,
@@ -300,6 +313,8 @@ pub struct App {
     pub session_id: String,
     pub last_seq: u64,
     pub rows: Vec<Row>,
+    pub plan_steps: Vec<PlanStep>,
+    latest_plan_call_id: Option<String>,
     pub call_names: HashMap<String, String>,
     pub running: bool,
     pub approvals: VecDeque<Approval>,
@@ -382,6 +397,8 @@ impl App {
             session_id: String::new(),
             last_seq: 0,
             rows: Vec::new(),
+            plan_steps: Vec::new(),
+            latest_plan_call_id: None,
             call_names: HashMap::new(),
             running: false,
             approvals: VecDeque::new(),
@@ -584,6 +601,7 @@ impl App {
                 self.apply_usage(usage);
             }
             if let Some(items) = snapshot.get("transcript").and_then(Value::as_array) {
+                let mut plan_restore_id = None;
                 let mut snapshot_rows = items
                     .iter()
                     .flat_map(Self::rows_from_snapshot_item)
@@ -606,12 +624,26 @@ impl App {
                 }
                 self.rows = snapshot_rows;
                 for item in items {
-                    if item.get("kind").and_then(Value::as_str) == Some("tool")
-                        && item.get("status").and_then(Value::as_str) == Some("pending")
+                    if item.get("kind").and_then(Value::as_str) != Some("tool") {
+                        continue;
+                    }
+                    let call_id = item.get("callId").and_then(Value::as_str).unwrap_or("");
+                    let name = item.get("name").and_then(Value::as_str).unwrap_or("tool");
+                    if name == "update_plan" && !call_id.is_empty() {
+                        plan_restore_id = Some(call_id.to_string());
+                        self.call_names
+                            .insert(call_id.to_string(), name.to_string());
+                    }
+                    if item.get("status").and_then(Value::as_str) == Some("pending")
+                        && !call_id.is_empty()
                     {
-                        if let Some(call_id) = item.get("callId").and_then(Value::as_str) {
-                            self.running_tools.insert(call_id.to_string());
-                        }
+                        self.running_tools.insert(call_id.to_string());
+                    }
+                }
+                if self.running {
+                    if let Some(call_id) = plan_restore_id {
+                        self.latest_plan_call_id = Some(call_id.clone());
+                        self.request_tool_details(&call_id);
                     }
                 }
             }
@@ -843,9 +875,13 @@ impl App {
             "turn/started" => {
                 self.running = true;
                 self.backlog = 0;
+                self.plan_steps.clear();
+                self.latest_plan_call_id = None;
             }
             "turn/completed" => {
                 self.running = false;
+                self.plan_steps.clear();
+                self.latest_plan_call_id = None;
                 self.stream_text.clear();
                 self.stream_reasoning.clear();
                 self.reasoning_started_at = None;
@@ -908,6 +944,7 @@ impl App {
                 let call_id = str_field(event, "callId").unwrap_or_default().to_string();
                 let name = str_field(event, "name").unwrap_or("tool").to_string();
                 self.call_names.insert(call_id.clone(), name.clone());
+                self.note_plan_request(&call_id, &name, event.get("args"));
                 self.running_tools.insert(call_id.clone());
                 if event.get("parent").and_then(Value::as_str).is_some() {
                     self.nested_tools.insert(call_id.clone());
@@ -936,6 +973,9 @@ impl App {
                     .get("status")
                     .and_then(Value::as_str)
                     .unwrap_or("unknown");
+                if status == "ok" {
+                    self.note_plan_result(&call_id, &name, result.get("output"));
+                }
                 let summary = if status == "ok" {
                     format!(
                         "⎿ ok {}",
@@ -1532,6 +1572,25 @@ impl App {
         self.clamp_agent_selection();
     }
 
+    fn note_plan_request(&mut self, call_id: &str, name: &str, args: Option<&Value>) {
+        if name != "update_plan" {
+            return;
+        }
+        self.latest_plan_call_id = Some(call_id.to_string());
+        if let Some(steps) = args.and_then(parse_plan_steps) {
+            self.plan_steps = steps;
+        }
+    }
+
+    fn note_plan_result(&mut self, call_id: &str, name: &str, output: Option<&Value>) {
+        if name != "update_plan" || self.latest_plan_call_id.as_deref() != Some(call_id) {
+            return;
+        }
+        if let Some(steps) = output.and_then(parse_plan_steps) {
+            self.plan_steps = steps;
+        }
+    }
+
     pub fn copy_text_at(&mut self, column: u16, row: u16) -> Option<String> {
         let region = self
             .copy_regions
@@ -1616,6 +1675,20 @@ impl App {
         self.call_names.insert(call_id.to_string(), name.clone());
 
         let args = requested.get("args").unwrap_or(&Value::Null);
+        if self.latest_plan_call_id.as_deref() == Some(call_id) {
+            if let Some(steps) = parse_plan_steps(args) {
+                self.plan_steps = steps;
+            }
+            if let Some(result_event) = tool_result.as_ref() {
+                let result = result_event.get("result").unwrap_or(&Value::Null);
+                let status = result.get("status").and_then(Value::as_str);
+                if status == Some("ok") {
+                    if let Some(steps) = result.get("output").and_then(parse_plan_steps) {
+                        self.plan_steps = steps;
+                    }
+                }
+            }
+        }
         let mut text = format!("⏺ {name} {}", preview(args, 4_000));
         if let Some(result_event) = tool_result {
             let result = result_event.get("result").cloned().unwrap_or(Value::Null);
@@ -2495,6 +2568,29 @@ impl App {
     }
 }
 
+fn parse_plan_steps(value: &Value) -> Option<Vec<PlanStep>> {
+    let items = value.get("plan")?.as_array()?;
+    if items.is_empty() {
+        return None;
+    }
+    items
+        .iter()
+        .map(|item| {
+            let text = item.get("step")?.as_str()?.trim().to_string();
+            if text.is_empty() {
+                return None;
+            }
+            let status = match item.get("status")?.as_str()? {
+                "pending" => PlanStatus::Pending,
+                "in_progress" => PlanStatus::InProgress,
+                "completed" => PlanStatus::Completed,
+                _ => return None,
+            };
+            Some(PlanStep { text, status })
+        })
+        .collect()
+}
+
 fn str_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
 }
@@ -2828,5 +2924,73 @@ mod user_input_tests {
             app.user_input.as_ref().map(|x| x.request_id.as_str()),
             Some("ui-b")
         );
+    }
+}
+
+#[cfg(test)]
+mod plan_tests {
+    use super::*;
+
+    fn test_app() -> App {
+        let (writer, _reader) = UnixStream::pair().expect("unix socket pair");
+        App::new("/tmp".to_string(), writer, json!({}))
+    }
+
+    #[test]
+    fn plan_updates_from_tool_request_and_result_then_clears_on_completion() {
+        let mut app = test_app();
+        app.apply_event(&json!({"seq": 1, "type": "turn/started"}));
+        app.apply_event(&json!({
+            "seq": 2,
+            "type": "tool/requested",
+            "callId": "plan-1",
+            "name": "update_plan",
+            "args": {"plan": [
+                {"step": "inspect", "status": "in_progress"},
+                {"step": "implement", "status": "pending"}
+            ]}
+        }));
+        assert_eq!(app.plan_steps.len(), 2);
+        assert_eq!(app.plan_steps[0].status, PlanStatus::InProgress);
+
+        app.apply_event(&json!({
+            "seq": 3,
+            "type": "tool/result",
+            "callId": "plan-1",
+            "result": {
+                "status": "ok",
+                "output": {"plan": [
+                    {"step": "inspect", "status": "completed"},
+                    {"step": "implement", "status": "in_progress"}
+                ]}
+            }
+        }));
+        assert_eq!(app.plan_steps[0].status, PlanStatus::Completed);
+        assert_eq!(app.plan_steps[1].status, PlanStatus::InProgress);
+
+        app.apply_event(&json!({
+            "seq": 4,
+            "type": "turn/completed",
+            "outcome": {"status": "completed"}
+        }));
+        assert!(app.plan_steps.is_empty());
+        assert_eq!(app.latest_plan_call_id, None);
+    }
+
+    #[test]
+    fn failed_or_interrupted_turn_clears_plan() {
+        for outcome in ["failed", "interrupted"] {
+            let mut app = test_app();
+            app.plan_steps = vec![PlanStep {
+                text: "stale".to_string(),
+                status: PlanStatus::InProgress,
+            }];
+            app.apply_event(&json!({
+                "seq": 1,
+                "type": "turn/completed",
+                "outcome": {"status": outcome, "error": "boom"}
+            }));
+            assert!(app.plan_steps.is_empty(), "{outcome} should clear plan");
+        }
     }
 }

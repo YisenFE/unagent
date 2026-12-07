@@ -9,7 +9,8 @@ use ratatui::widgets::{Block, Paragraph};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::model::{
-    App, Row, RowKind, Tone, TranscriptRenderCache, AGENT_PANEL_WINDOW, APPROVAL_CHOICES,
+    App, PlanStatus, PlanStep, Row, RowKind, Tone, TranscriptRenderCache, AGENT_PANEL_WINDOW,
+    APPROVAL_CHOICES,
 };
 
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
@@ -22,12 +23,21 @@ const COMPOSER_PAD_X: u16 = 1;
 const REASONING_GUTTER_WIDTH: usize = 4;
 const REASONING_GUTTER: &str = "  │ ";
 const REASONING_GUTTER_COLOR: Color = Color::Rgb(71, 85, 105);
+const MAX_VISIBLE_PLAN_STEPS: usize = 6;
+const PLAN_AREA_EXTRA_ROWS: usize = 3;
 
 pub fn draw(frame: &mut Frame, app: &mut App) {
     let approval_height = if app.current_approval().is_some() {
         9
     } else {
         0
+    };
+    let show_plan =
+        app.agent_history.is_none() && app.user_input.is_none() && !app.plan_steps.is_empty();
+    let plan_height = if show_plan {
+        u16::try_from(visible_plan_steps(&app.plan_steps).len() + PLAN_AREA_EXTRA_ROWS).unwrap_or(1)
+    } else {
+        1
     };
     let composer_width = frame.area().width.saturating_sub(COMPOSER_PAD_X * 2);
     let composer_content_height = u16::try_from(
@@ -50,8 +60,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     } else {
         0
     };
-    // transcript(3) + top row + composer + gap + command menu + five status rows.
-    let fixed_height = 3 + approval_height + 1 + composer_height + 1 + command_menu_height + 5;
+    // transcript(3) + plan/badge rows + composer + gap + command menu + five status rows.
+    let fixed_height =
+        3 + approval_height + plan_height + composer_height + 1 + command_menu_height + 5;
     let agent_panel_height = if app.agents.is_empty() {
         0
     } else {
@@ -64,7 +75,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     let chunks = Layout::vertical([
         Constraint::Min(3),
         Constraint::Length(approval_height),
-        Constraint::Length(1),
+        Constraint::Length(plan_height),
         Constraint::Length(composer_height),
         Constraint::Length(1),
         Constraint::Length(command_menu_height),
@@ -82,8 +93,12 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     } else {
         draw_transcript(frame, app, chunks[0]);
     }
-    // chunks[2] is the row above the composer; [4], [6], [8] are status gaps.
-    draw_presentation_badge(frame, app, chunks[2]);
+    // chunks[2] is the plan/badge area directly above the composer.
+    if show_plan {
+        draw_plan(frame, app, chunks[2]);
+    } else {
+        draw_presentation_badge(frame, app, chunks[2]);
+    }
     draw_composer(frame, app, chunks[3]);
     draw_model_status(frame, app, chunks[6]);
     draw_usage_status(frame, app, chunks[8]);
@@ -509,6 +524,69 @@ fn draw_agent_strip(frame: &mut Frame, app: &App, area: Rect) {
         ));
     }
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+fn visible_plan_steps(steps: &[PlanStep]) -> &[PlanStep] {
+    if steps.len() <= MAX_VISIBLE_PLAN_STEPS {
+        return steps;
+    }
+    let active = steps
+        .iter()
+        .position(|step| step.status == PlanStatus::InProgress)
+        .unwrap_or(0);
+    let start = active
+        .saturating_sub(MAX_VISIBLE_PLAN_STEPS / 2)
+        .min(steps.len() - MAX_VISIBLE_PLAN_STEPS);
+    &steps[start..start + MAX_VISIBLE_PLAN_STEPS]
+}
+
+fn draw_plan(frame: &mut Frame, app: &App, area: Rect) {
+    let lines = render_plan_area_lines(
+        visible_plan_steps(&app.plan_steps),
+        app.tick,
+        usize::from(area.width),
+    );
+    frame.render_widget(Paragraph::new(lines), area);
+}
+
+fn render_plan_area_lines(steps: &[PlanStep], tick: usize, width: usize) -> Vec<Line<'static>> {
+    let mut lines = Vec::with_capacity(steps.len() + PLAN_AREA_EXTRA_ROWS);
+    // One quiet row above the header/steps and one between steps and composer.
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        "  plan",
+        Style::default().fg(Color::Rgb(143, 173, 153)).bold(),
+    )));
+    lines.extend(render_plan_lines(steps, tick, width));
+    lines.push(Line::from(""));
+    lines
+}
+
+fn render_plan_lines(steps: &[PlanStep], tick: usize, width: usize) -> Vec<Line<'static>> {
+    let spinner = SPINNER[(tick / 2) % SPINNER.len()];
+    let text_width = width.saturating_sub(4).max(1);
+    steps
+        .iter()
+        .map(|step| {
+            let text = truncate_to_width(&step.text, text_width);
+            match step.status {
+                PlanStatus::InProgress => Line::from(shimmer_text(
+                    &format!("  {spinner} {text}"),
+                    tick,
+                    (34, 211, 238),
+                    true,
+                )),
+                PlanStatus::Pending => Line::from(vec![
+                    Span::styled("  ○ ", Style::default().fg(Color::White)),
+                    Span::styled(text, Style::default().fg(Color::White)),
+                ]),
+                PlanStatus::Completed => Line::from(vec![
+                    Span::styled("  ✓ ", Style::default().fg(Color::Rgb(134, 179, 150))),
+                    Span::styled(text, Style::default().fg(Color::Rgb(148, 163, 184))),
+                ]),
+            }
+        })
+        .collect()
 }
 
 fn draw_presentation_badge(frame: &mut Frame, app: &App, area: Rect) {
@@ -2425,6 +2503,58 @@ mod tests {
             .expect("snapshot tool row");
         assert!(tool.text.contains("very/long/file.rs"));
         assert!(tool.text.contains("LAZY_DETAIL_MARKER"));
+    }
+
+    #[test]
+    fn plan_lines_distinguish_pending_running_and_completed_steps() {
+        use ratatui::prelude::Modifier;
+
+        use crate::model::{PlanStatus, PlanStep};
+
+        let steps = vec![
+            PlanStep {
+                text: "pending step".to_string(),
+                status: PlanStatus::Pending,
+            },
+            PlanStep {
+                text: "running step".to_string(),
+                status: PlanStatus::InProgress,
+            },
+            PlanStep {
+                text: "done step".to_string(),
+                status: PlanStatus::Completed,
+            },
+        ];
+        let lines = super::render_plan_lines(&steps, 0, 80);
+        let text = |line: &ratatui::text::Line<'static>| {
+            line.spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect::<String>()
+        };
+
+        assert!(text(&lines[0]).contains("○ pending step"));
+        assert!(text(&lines[1]).contains("⠋ running step"));
+        assert!(text(&lines[2]).contains("✓ done step"));
+
+        assert!(lines[0]
+            .spans
+            .iter()
+            .all(|span| !span.style.add_modifier.contains(Modifier::BOLD)));
+        assert!(lines[1]
+            .spans
+            .iter()
+            .all(|span| span.style.add_modifier.contains(Modifier::BOLD)));
+        assert!(lines[2]
+            .spans
+            .iter()
+            .all(|span| !span.style.add_modifier.contains(Modifier::BOLD)));
+
+        let area = super::render_plan_area_lines(&steps, 0, 80);
+        assert_eq!(area.len(), steps.len() + 3);
+        assert_eq!(text(&area[0]), "");
+        assert_eq!(text(&area[1]), "  plan");
+        assert_eq!(text(area.last().expect("bottom spacing")), "");
     }
 
     #[test]

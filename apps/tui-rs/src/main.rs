@@ -304,7 +304,11 @@ fn run(
                 || !app.stream_text.is_empty()
                 || !app.stream_reasoning.is_empty()
                 || !app.running_tools.is_empty()
-                || app.copy_feedback.is_some();
+                || app.copy_feedback.is_some()
+                || app
+                    .plan_steps
+                    .iter()
+                    .any(|step| step.status == crate::model::PlanStatus::InProgress);
             // Avoid periodic full redraws while idle; continuous redraws can
             // interfere with terminal IME composition and waste input latency.
             if animation_active {
