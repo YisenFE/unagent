@@ -342,6 +342,7 @@ pub struct App {
     pub block_regions: Vec<BlockRegion>,
     pub copy_regions: Vec<CopyRegion>,
     pub copy_feedback: Option<CopyFeedback>,
+    pub connection_status: Option<String>,
     pub transcript_render_cache: Option<TranscriptRenderCache>,
     pub commands: Vec<Value>,
     pub agents: Vec<Value>,
@@ -425,6 +426,7 @@ impl App {
             block_regions: Vec::new(),
             copy_regions: Vec::new(),
             copy_feedback: None,
+            connection_status: None,
             transcript_render_cache: None,
             commands: Vec::new(),
             agents: Vec::new(),
@@ -554,6 +556,21 @@ impl App {
             _ => {}
         }
         self.prune_rows();
+    }
+
+    pub fn replace_writer(&mut self, writer: UnixStream) {
+        self.writer = writer;
+    }
+
+    pub fn apply_reattach(&mut self, result: Value) {
+        // Requests owned by the dead connection can never receive replies.
+        self.pending_commands.clear();
+        self.pending_tool_details.clear();
+        self.pending_agent_history.clear();
+        self.stream_text.clear();
+        self.stream_reasoning.clear();
+        self.reasoning_started_at = None;
+        self.apply_attach(result);
     }
 
     fn apply_attach(&mut self, result: Value) {
@@ -1899,7 +1916,7 @@ impl App {
 
     pub fn submit_input(&mut self) {
         let text = self.input.trim().to_string();
-        if text.is_empty() || self.session_id.is_empty() {
+        if text.is_empty() || self.session_id.is_empty() || self.connection_status.is_some() {
             return;
         }
         self.send_rpc(

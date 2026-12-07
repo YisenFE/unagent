@@ -14,7 +14,7 @@ pub fn request(
     id: u64,
     method: &str,
     params: Value,
-) -> RpcResult<Value> {
+) -> RpcResult<(Value, Vec<Value>)> {
     writer.write_all(
         format!(
             "{}\n",
@@ -24,6 +24,7 @@ pub fn request(
     )?;
     writer.flush()?;
 
+    let mut notifications = Vec::new();
     loop {
         let mut line = String::new();
         if reader.read_line(&mut line)? == 0 {
@@ -34,12 +35,18 @@ pub fn request(
             Err(_) => continue,
         };
         if message.get("id").and_then(Value::as_u64) != Some(id) {
+            // The daemon subscribes during attach and may emit before the RPC
+            // response arrives. Keep these for ordered post-attach handling.
+            if message.get("method").is_some() {
+                notifications.push(message);
+            }
             continue;
         }
         if let Some(error) = message.get("error") {
             return Err(format!("RPC {method} failed: {error}").into());
         }
-        return Ok(message.get("result").cloned().unwrap_or(Value::Null));
+        let result = message.get("result").cloned().unwrap_or(Value::Null);
+        return Ok((result, notifications));
     }
 }
 
@@ -65,15 +72,66 @@ pub fn attach(
     writer: &mut UnixStream,
     cwd: &str,
     session_id: Option<&str>,
-) -> RpcResult<Value> {
+    after_seq: u64,
+) -> RpcResult<(Value, Vec<Value>)> {
     match session_id {
         Some(id) => request(
             reader,
             writer,
             2,
             "session.resume",
-            json!({"sessionId": id, "afterSeq": 0}),
+            json!({"sessionId": id, "afterSeq": after_seq}),
         ),
         None => request(reader, writer, 2, "session.create", json!({"cwd": cwd})),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::thread;
+
+    use super::*;
+
+    #[test]
+    fn attach_resumes_after_seq_and_buffers_notifications_before_response() {
+        let (client, mut server) = UnixStream::pair().expect("unix socket pair");
+        let server_thread = thread::spawn(move || {
+            let mut reader = BufReader::new(server.try_clone().expect("server clone"));
+            let mut line = String::new();
+            reader.read_line(&mut line).expect("read attach");
+            let request: Value = serde_json::from_str(line.trim()).expect("request json");
+            assert_eq!(request["method"], "session.resume");
+            assert_eq!(request["params"]["sessionId"], "session-1");
+            assert_eq!(request["params"]["afterSeq"], 42);
+
+            server
+                .write_all(
+                    format!(
+                        "{}\n",
+                        json!({"method": "session.event", "params": {"event": {"seq": 43}}})
+                    )
+                    .as_bytes(),
+                )
+                .expect("write notification");
+            server
+                .write_all(
+                    format!(
+                        "{}\n",
+                        json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "session-1"}})
+                    )
+                    .as_bytes(),
+                )
+                .expect("write response");
+        });
+
+        let mut reader = BufReader::new(client.try_clone().expect("client clone"));
+        let mut writer = client;
+        let (attach, pending) =
+            attach(&mut reader, &mut writer, "/tmp", Some("session-1"), 42).expect("attach result");
+
+        assert_eq!(attach["sessionId"], "session-1");
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0]["method"], "session.event");
+        server_thread.join().expect("server thread");
     }
 }

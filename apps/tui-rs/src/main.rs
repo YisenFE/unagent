@@ -5,7 +5,8 @@ mod rpc;
 mod ui;
 
 use std::error::Error;
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
 use std::panic;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
@@ -21,6 +22,7 @@ use ratatui::crossterm::terminal::{
     disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
 };
 use ratatui::prelude::*;
+use serde_json::Value;
 
 #[derive(Debug, Clone, Default)]
 struct Cli {
@@ -54,6 +56,70 @@ fn default_socket_path() -> String {
     format!("{home}/.unagent/daemon.sock")
 }
 
+enum ConnectionEvent {
+    Message(Value),
+    Lost,
+    Restored {
+        reader: BufReader<UnixStream>,
+        writer: UnixStream,
+        attach: Value,
+        pending: Vec<Value>,
+    },
+}
+
+fn spawn_reader(mut reader: BufReader<UnixStream>, tx: mpsc::Sender<ConnectionEvent>) {
+    thread::spawn(move || loop {
+        let mut line = String::new();
+        match reader.read_line(&mut line) {
+            Ok(0) | Err(_) => {
+                let _ = tx.send(ConnectionEvent::Lost);
+                break;
+            }
+            Ok(_) => {
+                if let Ok(message) = serde_json::from_str::<Value>(line.trim()) {
+                    if tx.send(ConnectionEvent::Message(message)).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+}
+
+fn spawn_reconnect(
+    tx: mpsc::Sender<ConnectionEvent>,
+    socket_path: String,
+    cwd: String,
+    session_id: String,
+    after_seq: u64,
+) {
+    thread::spawn(move || loop {
+        let attempt = (|| {
+            let (mut reader, mut writer) = rpc::connect(&socket_path).ok()?;
+            rpc::initialize(&mut reader, &mut writer).ok()?;
+            let session = if session_id.is_empty() {
+                None
+            } else {
+                Some(session_id.as_str())
+            };
+            let (attach, pending) =
+                rpc::attach(&mut reader, &mut writer, &cwd, session, after_seq).ok()?;
+            Some((reader, writer, attach, pending))
+        })();
+
+        if let Some((reader, writer, attach, pending)) = attempt {
+            let _ = tx.send(ConnectionEvent::Restored {
+                reader,
+                writer,
+                attach,
+                pending,
+            });
+            return;
+        }
+        thread::sleep(Duration::from_millis(500));
+    });
+}
+
 fn install_panic_hook() {
     let original = panic::take_hook();
     panic::set_hook(Box::new(move |info| {
@@ -83,22 +149,10 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let (mut reader, mut writer) = rpc::connect(&socket_path)?;
     rpc::initialize(&mut reader, &mut writer)?;
-    let attach = rpc::attach(&mut reader, &mut writer, &cwd, cli.session.as_deref())?;
+    let (attach, pending) = rpc::attach(&mut reader, &mut writer, &cwd, cli.session.as_deref(), 0)?;
 
-    let (tx, rx) = mpsc::channel();
-    thread::spawn(move || loop {
-        let mut line = String::new();
-        match reader.read_line(&mut line) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {
-                if let Ok(message) = serde_json::from_str::<serde_json::Value>(line.trim()) {
-                    if tx.send(message).is_err() {
-                        break;
-                    }
-                }
-            }
-        }
-    });
+    let (tx, rx) = mpsc::channel::<ConnectionEvent>();
+    spawn_reader(reader, tx.clone());
 
     install_panic_hook();
     enable_raw_mode()?;
@@ -118,8 +172,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     )?;
 
     let mut app = App::new(cwd, writer, attach);
+    for message in pending {
+        app.handle_server_message(message);
+    }
     app.refresh_commands();
-    let result = run(&mut terminal, &mut app, &rx);
+    let result = run(&mut terminal, &mut app, &rx, &tx, &socket_path);
 
     disable_raw_mode()?;
     execute!(
@@ -149,18 +206,57 @@ fn print_resume_hint(session_id: &str) {
 fn run(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     app: &mut App,
-    rx: &mpsc::Receiver<serde_json::Value>,
+    rx: &mpsc::Receiver<ConnectionEvent>,
+    tx: &mpsc::Sender<ConnectionEvent>,
+    socket_path: &str,
 ) -> Result<(), Box<dyn Error>> {
     // (column, row, in_composer, dragged)
     let mut mouse_press: Option<(u16, u16, bool, bool)> = None;
+    let mut reconnecting = false;
     let tick_interval = Duration::from_millis(60);
     let mut next_tick = Instant::now() + tick_interval;
     let mut dirty = true;
     while !app.should_exit {
         let mut received_server_message = false;
-        while let Ok(message) = rx.try_recv() {
-            app.handle_server_message(message);
-            received_server_message = true;
+        while let Ok(event) = rx.try_recv() {
+            match event {
+                ConnectionEvent::Message(message) => {
+                    app.handle_server_message(message);
+                    received_server_message = true;
+                }
+                ConnectionEvent::Lost => {
+                    if !reconnecting {
+                        reconnecting = true;
+                        app.connection_status =
+                            Some("● disconnected from daemon · reconnecting…".to_string());
+                        spawn_reconnect(
+                            tx.clone(),
+                            socket_path.to_string(),
+                            app.cwd.clone(),
+                            app.session_id.clone(),
+                            app.last_seq,
+                        );
+                        dirty = true;
+                    }
+                }
+                ConnectionEvent::Restored {
+                    reader,
+                    writer,
+                    attach,
+                    pending,
+                } => {
+                    app.replace_writer(writer);
+                    app.apply_reattach(attach);
+                    for message in pending {
+                        app.handle_server_message(message);
+                    }
+                    app.refresh_commands();
+                    app.connection_status = None;
+                    reconnecting = false;
+                    spawn_reader(reader, tx.clone());
+                    dirty = true;
+                }
+            }
         }
         dirty |= received_server_message;
         if app.expire_copy_feedback(Instant::now()) {

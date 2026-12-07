@@ -755,6 +755,15 @@ fn draw_command_menu(frame: &mut Frame, app: &App, area: Rect) {
 }
 
 fn draw_model_status(frame: &mut Frame, app: &App, area: Rect) {
+    if let Some(status) = &app.connection_status {
+        let line = Line::from(Span::styled(
+            status.clone(),
+            Style::default().fg(Color::Yellow).bold(),
+        ));
+        frame.render_widget(Paragraph::new(line), area);
+        return;
+    }
+
     let model = app
         .model
         .clone()
