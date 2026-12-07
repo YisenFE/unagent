@@ -1,4 +1,4 @@
-import type { ChatMessage, FinishReason, JsonValue, ModelRequest } from '@unagent/contracts';
+import { toolArgumentsJson, type ChatMessage, type FinishReason, type JsonValue, type ModelRequest } from '@unagent/contracts';
 
 /** Provider tag on raw blocks this plugin logs: DeepSeek's server tool steps of one reply. */
 export const DEEPSEEK_SERVER_TOOLS = 'deepseek-server-tools';
@@ -22,7 +22,11 @@ const toWire = (message: ChatMessage): WireMessage => {
   const toolCalls = message.toolCalls.map((call): WireToolCall => ({
     id: call.id,
     type: 'function',
-    function: { name: call.name, arguments: JSON.stringify(call.args) },
+    // Never JSON.stringify a raw argument string: that double-encodes it and
+    // endpoints reject the replayed call because arguments parse to a string,
+    // not an object. Malformed/truncated args normalize to '{}'; the paired
+    // invalid_input tool result makes the model re-issue the call.
+    function: { name: call.name, arguments: toolArgumentsJson(call.args) },
   }));
   // DeepSeek requires earlier reasoning to be sent back whenever the request carries tools.
   const reasoning = message.reasoning === undefined ? {} : { reasoning_content: message.reasoning };

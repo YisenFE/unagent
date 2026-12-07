@@ -1,5 +1,5 @@
 import type Anthropic from '@anthropic-ai/sdk';
-import type { ChatMessage, JsonValue, ToolSpec } from '@unagent/contracts';
+import { toolArgsAsObject, type ChatMessage, type JsonValue, type ToolSpec } from '@unagent/contracts';
 
 type MessageParam = Anthropic.Beta.BetaMessageParam;
 type BlockParam = Anthropic.Beta.BetaContentBlockParam;
@@ -21,7 +21,7 @@ export const echoContent = (content: readonly BlockParam[]): BlockParam[] => {
 /** An assistant message from another provider (or before raw blocks were logged): text and tool calls only. */
 const plainAssistant = (message: Extract<ChatMessage, { role: 'assistant' }>): BlockParam[] => [
   ...(message.content === '' ? [] : [{ type: 'text' as const, text: message.content }]),
-  ...message.toolCalls.map((call) => ({ type: 'tool_use' as const, id: call.id, name: call.name, input: (call.args ?? {}) as Record<string, unknown> })),
+  ...message.toolCalls.map((call) => ({ type: 'tool_use' as const, id: call.id, name: call.name, input: toolArgsAsObject(call.args) })),
 ];
 
 const assistantBlocks = (message: Extract<ChatMessage, { role: 'assistant' }>): BlockParam[] => {

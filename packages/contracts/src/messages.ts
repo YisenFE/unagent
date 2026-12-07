@@ -1,10 +1,39 @@
-import type { CallId, JsonValue } from './ids.ts';
+import type { CallId, JsonObject, JsonValue } from './ids.ts';
 
 export interface ToolCall {
   id: CallId;
   name: string;
   args: JsonValue;
 }
+
+/**
+ * Coerces logged tool-call args into the JSON object that provider wire
+ * formats require (`function.arguments` parses to an object for OpenAI-compat;
+ * `tool_use.input` is an object for Anthropic).
+ *
+ * A truncated or malformed model call is logged with its raw argument string
+ * (see the openai-compat `parseArguments` passthrough) so schema validation can
+ * report the failure. Replaying that string unchanged breaks the next request:
+ * `JSON.stringify(stringArgs)` double-encodes it and the endpoint then parses a
+ * JSON string instead of an object, returning HTTP 400 "tool calls require a
+ * name and object arguments". An unrecoverable value becomes `{}`; the paired
+ * tool-result error still tells the model to re-issue the call.
+ */
+export const toolArgsAsObject = (args: JsonValue | undefined): JsonObject => {
+  if (args !== null && typeof args === 'object' && !Array.isArray(args)) return args;
+  if (typeof args === 'string') {
+    try {
+      const parsed: unknown = JSON.parse(args);
+      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed as JsonObject;
+    } catch {
+      // Truncated or otherwise invalid JSON: fall through to an empty object.
+    }
+  }
+  return {};
+};
+
+/** Wire form of {@link toolArgsAsObject} for OpenAI-style `function.arguments`. */
+export const toolArgumentsJson = (args: JsonValue | undefined): string => JSON.stringify(toolArgsAsObject(args));
 
 /**
  * A provider's own record of an assistant message, e.g. Claude content blocks

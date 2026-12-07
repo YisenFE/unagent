@@ -86,6 +86,22 @@ describe('model-anthropic', () => {
     ]);
   });
 
+  it('normalizes malformed string tool args to an object when replaying another provider history', () => {
+    // Same poisoned-history regression as the OpenAI-compat adapter: a truncated
+    // call is logged with raw string args and must not reach tool_use.input as a
+    // string (the Messages API requires an object).
+    const history: ChatMessage[] = [
+      { role: 'user', content: 'write it' },
+      { role: 'assistant', content: '', toolCalls: [{ id: 'toolu_bad' as never, name: 'write_file', args: '{"path":"a.rs","content":"fn ' }] },
+      { role: 'tool', callId: 'toolu_bad' as never, content: '[error:invalid_input] input must be object' },
+    ];
+    const messages = toMessages(history);
+    const assistantContent = messages[1]?.content;
+    expect(Array.isArray(assistantContent)).toBe(true);
+    const block = (assistantContent as { type: string; input: unknown }[])[0];
+    expect(block).toMatchObject({ type: 'tool_use', name: 'write_file', input: {} });
+  });
+
   it('drops declined blocks before the last fallback block and keeps the block in place', () => {
     const fallback = { type: 'fallback', from: {}, to: {}, trigger: {} };
     const content = [{ type: 'text', text: 'a' }, thinking, toolUse, fallback, { ...thinking, signature: 'sig-2' }] as never[];

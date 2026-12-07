@@ -98,6 +98,52 @@ describe('OpenAiCompatProvider', () => {
     expect(await collect(provider(url))).toContainEqual({ type: 'tool.call', id: 'c1', name: 'read_file', args: '{"path":' });
   });
 
+  it('normalizes malformed string args when replaying history so the endpoint receives object arguments', async () => {
+    // Regression for HTTP 400 "v65 tool calls require a name and object arguments":
+    // a truncated write_file call is logged with its raw argument string; replaying
+    // it must not JSON.stringify that string a second time.
+    const { url, received } = await serve(OPENAI_STYLE);
+    const poisoned: ModelRequest = {
+      ...request,
+      messages: [
+        { role: 'user', content: 'write it' },
+        {
+          role: 'assistant',
+          content: '',
+          toolCalls: [{ id: 'call_bad' as never, name: 'write_file', args: '{"path":"markdown.rs","content":"fn x() {' }],
+        },
+        { role: 'tool', callId: 'call_bad' as never, content: '[error:invalid_input] input must be object' },
+      ],
+    };
+    await collectRequest(provider(url), poisoned);
+    const sentMessages = received[0]?.messages as Record<string, unknown>[];
+    const assistant = sentMessages[2] as {
+      tool_calls: { function: { arguments: string } }[];
+    };
+    const wireArguments = assistant.tool_calls[0]?.function.arguments ?? '';
+    expect(wireArguments).toBe('{}');
+    expect(JSON.parse(wireArguments)).toEqual({});
+  });
+
+  it('re-encodes a valid JSON-object argument string without double encoding', async () => {
+    const { url, received } = await serve(OPENAI_STYLE);
+    const stringArgs: ModelRequest = {
+      ...request,
+      messages: [
+        { role: 'user', content: 'hi' },
+        { role: 'assistant', content: '', toolCalls: [{ id: 'call_str' as never, name: 'glob', args: '{"pattern":"*"}' }] },
+        { role: 'tool', callId: 'call_str' as never, content: 'a.txt' },
+      ],
+    };
+    await collectRequest(provider(url), stringArgs);
+    const sentMessages = received[0]?.messages as Record<string, unknown>[];
+    const assistant = sentMessages[2] as {
+      tool_calls: { function: { arguments: string } }[];
+    };
+    expect(assistant.tool_calls[0]?.function.arguments).toBe('{"pattern":"*"}');
+    expect(JSON.parse(assistant.tool_calls[0]?.function.arguments ?? '')).toEqual({ pattern: '*' });
+  });
+
   it('reports HTTP errors without leaking the key', async () => {
     const { url } = await serve('{"error":"bad key"}', 401);
     await expect(collect(provider(url))).rejects.toThrow(/HTTP 401: \{"error":"bad key"\}/);
