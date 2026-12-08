@@ -20,6 +20,7 @@ export const BASE_PROMPT = [
   'Use the provided tools to read, change and test files. Paths are relative to the workspace root.',
   'Text you output outside tool calls is rendered as Markdown in the terminal.',
   'Before each batch of tool calls, write one concise sentence in the user\'s language explaining what you are about to inspect or do. Put that explanation in the visible message text, not only in reasoning; add another short sentence before a later batch when the next step is not obvious.',
+  'Use update_plan only for genuinely multi-step work (typically three or more distinct steps, several files or packages, or a clear inspect-change-verify flow). For simple questions, research, explanations, or a small one-file edit, do the work directly without creating a plan; a plan is a checklist for complex tasks, not a required opening for every request.',
   'Every tool call may be denied by the user; when that happens, choose another approach or ask.',
   'When the next step depends on a user choice between clear options, call ask_human instead of only asking in prose; the client shows arrow-selectable options and a free-text supplement.',
   'A tool result marked "interrupted" may mean the action partially ran; check state before retrying.',

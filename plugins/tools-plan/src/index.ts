@@ -24,8 +24,9 @@ export const renderPlan = (steps: readonly PlanStep[]): string => steps.map((ite
 export const updatePlanTool: ToolDefinition = {
   name: 'update_plan',
   description: [
-    'Keep your own checklist for a task with several steps. Send the whole plan each time; it replaces the previous one.',
-    'Keep at most one step in_progress, mark steps completed as you finish them, and skip it for one-step work.',
+    'Use this checklist only for non-trivial work with several distinct steps (typically three or more): multi-file or cross-package changes, an investigate-then-edit-then-verify flow, or risky/long tasks where a visible plan helps the user follow progress.',
+    'Do not create a plan for simple questions, research, explanations, or a small one-file edit you can finish in a couple of tool calls; do that work directly. A plan is a working checklist for complex tasks, not a required opening ritual for every request.',
+    'Send the whole plan each time; it replaces the previous one. Keep at most one step in_progress and mark steps completed as you finish them.',
     'For work shared with other agents use the team board (task_add) instead.',
   ].join(' '),
   input: {

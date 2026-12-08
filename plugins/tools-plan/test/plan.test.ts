@@ -22,4 +22,10 @@ describe('update_plan', () => {
   it('renders a checklist', () => {
     expect(renderPlan([{ step: 'a', status: 'completed' }, { step: 'b', status: 'in_progress' }, { step: 'c', status: 'pending' }])).toBe('[x] a\n[~] b\n[ ] c');
   });
+
+  it('sets a high bar for planning and tells simple tasks to skip it', () => {
+    expect(updatePlanTool.description).toContain('several distinct steps');
+    expect(updatePlanTool.description).toMatch(/do not create a plan for simple/i);
+    expect(updatePlanTool.description).toContain('team board (task_add)');
+  });
 });

@@ -126,6 +126,8 @@ describe('layered AGENTS.md prompt files', () => {
     expect(BASE_PROMPT).toContain('use agent_list and close leftovers');
     expect(BASE_PROMPT).toContain('Before each batch of tool calls');
     expect(BASE_PROMPT).toContain('not only in reasoning');
+    expect(BASE_PROMPT).toContain('Use update_plan only for genuinely multi-step work');
+    expect(BASE_PROMPT).toContain('do the work directly without creating a plan');
   });
 
   it('returns the base prompt when no AGENTS.md exists and appends the section through the builder', async () => {
