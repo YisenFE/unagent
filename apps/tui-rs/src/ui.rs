@@ -93,12 +93,13 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     } else {
         draw_transcript(frame, app, chunks[0]);
     }
-    // chunks[2] is the plan/badge area directly above the composer.
+    // chunks[2] is the plan/badge area directly above the composer. The
+    // presentation tag stays pinned at the area's top-right even while a plan
+    // occupies the slot; draw_plan leaves its first row blank for the badge.
     if show_plan {
         draw_plan(frame, app, chunks[2]);
-    } else {
-        draw_presentation_badge(frame, app, chunks[2]);
     }
+    draw_presentation_badge(frame, app, chunks[2]);
     draw_composer(frame, app, chunks[3]);
     draw_model_status(frame, app, chunks[6]);
     draw_usage_status(frame, app, chunks[8]);
@@ -2615,6 +2616,49 @@ mod tests {
         assert_eq!(text(&area[0]), "");
         assert_eq!(text(&area[1]), "  plan");
         assert_eq!(text(area.last().expect("bottom spacing")), "");
+    }
+
+    #[test]
+    fn presentation_badge_stays_visible_when_plan_is_active() {
+        use std::os::unix::net::UnixStream;
+
+        use ratatui::{backend::TestBackend, Terminal};
+        use serde_json::json;
+
+        use crate::model::{App, PlanStatus, PlanStep};
+
+        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let mut app = App::new("/tmp".to_string(), writer, json!({}));
+        app.presentation = Some("code".to_string());
+        app.plan_steps = vec![PlanStep {
+            text: "fix the badge layout".to_string(),
+            status: PlanStatus::InProgress,
+        }];
+
+        let mut terminal = Terminal::new(TestBackend::new(120, 40)).expect("terminal");
+        terminal
+            .draw(|frame| super::draw(frame, &mut app))
+            .expect("draw with plan and badge");
+
+        let buffer_text: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        let compact: String = buffer_text
+            .chars()
+            .filter(|ch| !ch.is_whitespace())
+            .collect();
+        assert!(
+            compact.contains("codemode"),
+            "code mode badge must remain visible with a plan; compact buffer: {compact}"
+        );
+        assert!(
+            compact.contains("fixthebadgelayout"),
+            "active plan step must still render; compact buffer: {compact}"
+        );
     }
 
     #[test]
