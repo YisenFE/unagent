@@ -129,6 +129,8 @@ pub struct AgentHistoryView {
     pub error: Option<String>,
     pub running_tools: HashSet<String>,
     pub nested_tools: HashSet<String>,
+    /// step/started timestamps for live appends while this view is open.
+    pub step_started_at: HashMap<(String, u64), u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -371,6 +373,9 @@ pub struct App {
     pub transcript_selection_anchor: Option<(usize, u16)>,
     pub transcript_selection_head: Option<(usize, u16)>,
     pub reasoning_started_at: Option<Instant>,
+    /// step/started envelope timestamps keyed by (turnId, step); restores
+    /// Thinking durations while replaying history that has no live timer.
+    step_started_at: HashMap<(String, u64), u64>,
     last_click_at: Option<Instant>,
     last_click_position: (u16, u16),
     click_count: u8,
@@ -454,6 +459,7 @@ impl App {
             transcript_selection_anchor: None,
             transcript_selection_head: None,
             reasoning_started_at: None,
+            step_started_at: HashMap::new(),
             last_click_at: None,
             last_click_position: (0, 0),
             click_count: 0,
@@ -574,6 +580,9 @@ impl App {
     }
 
     fn apply_attach(&mut self, result: Value) {
+        // Replay rebuilds step timing from the attached log; drop state left
+        // by a previous connection (daemon restart / reconnect).
+        self.step_started_at.clear();
         if let Some(subagents) = result.get("subagents").and_then(Value::as_array) {
             self.agents = subagents.clone();
         }
@@ -895,6 +904,15 @@ impl App {
                 self.plan_steps.clear();
                 self.latest_plan_call_id = None;
             }
+            "step/started" => {
+                if let (Some(at), Some(turn)) = (
+                    event.get("at").and_then(Value::as_u64),
+                    event.get("turnId").and_then(Value::as_str),
+                ) {
+                    let step = event.get("step").and_then(Value::as_u64).unwrap_or(0);
+                    self.step_started_at.insert((turn.to_string(), step), at);
+                }
+            }
             "turn/completed" => {
                 self.running = false;
                 self.plan_steps.clear();
@@ -927,8 +945,12 @@ impl App {
                 if let Some(message) = event.get("message") {
                     if let Some(reasoning) = message.get("reasoning").and_then(Value::as_str) {
                         if !reasoning.trim().is_empty() {
-                            let duration_ms =
-                                reasoning_started_at.map(|at| at.elapsed().as_millis());
+                            // Live turns time the first reasoning delta; event
+                            // replay (resume) has no live timer, so fall back
+                            // to the logged step span.
+                            let duration_ms = reasoning_started_at
+                                .map(|at| at.elapsed().as_millis())
+                                .or_else(|| reasoning_duration_ms(event, &self.step_started_at));
                             self.rows.push(Row {
                                 text: reasoning.to_string(),
                                 tone: Tone::Dim,
@@ -1570,12 +1592,22 @@ impl App {
 
         if let Some(view) = self.agent_history.as_mut() {
             if view.id == id {
+                if event_type == "step/started" {
+                    if let (Some(at), Some(turn)) = (
+                        event.get("at").and_then(Value::as_u64),
+                        event.get("turnId").and_then(Value::as_str),
+                    ) {
+                        let step = event.get("step").and_then(Value::as_u64).unwrap_or(0);
+                        view.step_started_at.insert((turn.to_string(), step), at);
+                    }
+                }
                 let at_bottom = view.scroll == 0;
                 append_agent_event_row(
                     &mut view.rows,
                     &mut view.running_tools,
                     &mut view.nested_tools,
                     event,
+                    &view.step_started_at,
                 );
                 if view.rows.len() > MAX_ROWS {
                     let extra = view.rows.len() - MAX_ROWS;
@@ -2296,6 +2328,7 @@ impl App {
             error: None,
             running_tools: HashSet::new(),
             nested_tools: HashSet::new(),
+            step_started_at: HashMap::new(),
         });
         self.agent_picker_open = false;
     }
@@ -2372,6 +2405,7 @@ impl App {
                     error: Some(format!("agent.history failed: {error}")),
                     running_tools: HashSet::new(),
                     nested_tools: HashSet::new(),
+                    step_started_at: HashMap::new(),
                 });
                 return;
             }
@@ -2382,6 +2416,7 @@ impl App {
                     .or_else(|| result.as_array())
                     .cloned()
                     .unwrap_or_default();
+                let step_started_at = step_start_times(&events);
                 let (rows, running_tools, nested_tools) = rows_from_agent_events(&events);
                 self.agent_history = Some(AgentHistoryView {
                     id: pending.id,
@@ -2391,6 +2426,7 @@ impl App {
                     error: None,
                     running_tools,
                     nested_tools,
+                    step_started_at,
                 });
             }
             return;
@@ -2612,12 +2648,47 @@ fn str_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
 }
 
+/// Step start timestamps (the event "at" field is epoch millis) keyed by
+/// (turnId, step). Historical event views have no live reasoning timer, so the
+/// Thinking label derives its duration from the logged step/started to
+/// model/message span.
+fn step_start_times(events: &[Value]) -> HashMap<(String, u64), u64> {
+    let mut starts = HashMap::new();
+    for event in events {
+        if event.get("type").and_then(Value::as_str) != Some("step/started") {
+            continue;
+        }
+        let Some(at) = event.get("at").and_then(Value::as_u64) else {
+            continue;
+        };
+        let turn = event
+            .get("turnId")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let step = event.get("step").and_then(Value::as_u64).unwrap_or(0);
+        starts.insert((turn, step), at);
+    }
+    starts
+}
+
+/// Reasoning duration in milliseconds for a model/message event, when the
+/// matching step/started timestamp is present in the event slice.
+fn reasoning_duration_ms(event: &Value, step_starts: &HashMap<(String, u64), u64>) -> Option<u128> {
+    let at = event.get("at").and_then(Value::as_u64)?;
+    let turn = event.get("turnId").and_then(Value::as_str).unwrap_or("");
+    let step = event.get("step").and_then(Value::as_u64).unwrap_or(0);
+    let started = step_starts.get(&(turn.to_string(), step))?;
+    Some(at.saturating_sub(*started) as u128)
+}
+
 fn rows_from_agent_events(events: &[Value]) -> (Vec<Row>, HashSet<String>, HashSet<String>) {
     let mut rows = Vec::new();
     let mut running = HashSet::new();
     let mut nested = HashSet::new();
+    let step_starts = step_start_times(events);
     for event in events {
-        append_agent_event_row(&mut rows, &mut running, &mut nested, event);
+        append_agent_event_row(&mut rows, &mut running, &mut nested, event, &step_starts);
     }
     (rows, running, nested)
 }
@@ -2627,6 +2698,7 @@ fn append_agent_event_row(
     running: &mut HashSet<String>,
     nested: &mut HashSet<String>,
     event: &Value,
+    step_starts: &HashMap<(String, u64), u64>,
 ) {
     let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
     match kind {
@@ -2656,12 +2728,13 @@ fn append_agent_event_row(
             } else if let Some(reasoning) = message.get("reasoning").and_then(Value::as_str) {
                 if !reasoning.trim().is_empty() {
                     let seq = event.get("seq").and_then(Value::as_u64).unwrap_or_default();
+                    let duration_ms = reasoning_duration_ms(event, step_starts);
                     rows.push(Row {
                         text: reasoning.to_string(),
                         tone: Tone::Dim,
                         kind: RowKind::Reasoning,
                         block_id: Some(format!("agent-reasoning-{seq}")),
-                        duration_ms: None,
+                        duration_ms,
                     });
                 }
             }
@@ -3009,5 +3082,50 @@ mod plan_tests {
             }));
             assert!(app.plan_steps.is_empty(), "{outcome} should clear plan");
         }
+    }
+}
+
+#[cfg(test)]
+mod resume_duration_tests {
+    use super::*;
+
+    fn test_app() -> App {
+        let (writer, _reader) = UnixStream::pair().expect("unix socket pair");
+        App::new("/tmp".to_string(), writer, json!({}))
+    }
+
+    #[test]
+    fn agent_history_reasoning_duration_uses_event_timestamps() {
+        let events = vec![
+            json!({"seq": 1, "at": 1_000, "type": "step/started", "turnId": "turn-1", "step": 0}),
+            json!({"seq": 2, "at": 2_234, "type": "model/message", "turnId": "turn-1", "step": 0,
+                "message": {"text": "", "reasoning": "pondering"}}),
+        ];
+        let (rows, _, _) = rows_from_agent_events(&events);
+        let reasoning = rows
+            .iter()
+            .find(|row| row.kind == RowKind::Reasoning)
+            .expect("reasoning row");
+        assert_eq!(reasoning.duration_ms, Some(1_234));
+    }
+
+    #[test]
+    fn replayed_resume_events_restore_reasoning_duration() {
+        let mut app = test_app();
+        app.apply_attach(json!({
+            "sessionId": "session-1",
+            "lastSeq": 2,
+            "events": [
+                {"seq": 1, "at": 5_000, "type": "step/started", "turnId": "turn-1", "step": 0},
+                {"seq": 2, "at": 6_500, "type": "model/message", "turnId": "turn-1", "step": 0,
+                 "message": {"text": "", "reasoning": "pondering"}}
+            ]
+        }));
+        let reasoning = app
+            .rows
+            .iter()
+            .find(|row| row.kind == RowKind::Reasoning)
+            .expect("replayed reasoning row");
+        assert_eq!(reasoning.duration_ms, Some(1_500));
     }
 }
