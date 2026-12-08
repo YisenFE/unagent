@@ -22,6 +22,16 @@ const COPY_LABEL_WIDTH: usize = 6;
 const COPY_DONE_LABEL: &str = "[copied ✅]";
 const COPY_RIGHT_MARGIN: usize = 2;
 const COPY_DONE_FG: Color = Color::Rgb(134, 239, 172);
+/// Major headings (h1/h2): soft lavender, distinct from the sky inline-code
+/// color and the cyan used for live status elements.
+const HEADING_MAJOR_FG: Color = Color::Rgb(196, 181, 253);
+/// Minor headings (h3-h6): soft amber that stays warm but muted.
+const HEADING_MINOR_FG: Color = Color::Rgb(252, 211, 77);
+/// Nested bold runs inside a heading use near-white so emphasis survives
+/// although the whole heading is already bold.
+const HEADING_EMPHASIS_FG: Color = Color::Rgb(248, 250, 252);
+/// Subtle chip background for inline code that appears inside a heading.
+const HEADING_CODE_BG: Color = Color::Rgb(30, 41, 59);
 
 struct HighlightResources {
     syntaxes: SyntaxSet,
@@ -369,7 +379,7 @@ fn render_uncached(input: &str, width: usize, dim: bool) -> MarkdownRender {
             }
         }
 
-        out.push(render_inline_line(line, width, dim));
+        out.extend(render_inline_lines(line, width, dim));
     }
 
     if out.is_empty() {
@@ -869,8 +879,7 @@ struct StyledChar {
     width: usize,
 }
 
-fn wrap_cell(cell: &str, width: usize, base: Style) -> Vec<Vec<StyledChar>> {
-    let spans = parse_inline_spans(cell, base);
+fn styled_chars_from_spans(spans: &[Span<'static>]) -> Vec<StyledChar> {
     let mut chars = Vec::new();
     for span in spans {
         for ch in span.content.chars() {
@@ -882,7 +891,15 @@ fn wrap_cell(cell: &str, width: usize, base: Style) -> Vec<Vec<StyledChar>> {
             });
         }
     }
-    wrap_styled_chars(&chars, width)
+    chars
+}
+
+fn wrap_spans(spans: &[Span<'static>], width: usize) -> Vec<Vec<StyledChar>> {
+    wrap_styled_chars(&styled_chars_from_spans(spans), width)
+}
+
+fn wrap_cell(cell: &str, width: usize, base: Style) -> Vec<Vec<StyledChar>> {
+    wrap_spans(&parse_inline_spans(cell, base), width)
 }
 
 fn wrap_styled_chars(chars: &[StyledChar], width: usize) -> Vec<Vec<StyledChar>> {
@@ -1050,25 +1067,58 @@ fn truncate_width(text: &str, max_width: usize) -> String {
     out
 }
 
-fn render_inline_line(mut line: &str, _width: usize, dim: bool) -> Line<'static> {
-    let mut base = if dim {
+/// Renders one markdown source line into terminal rows wrapped at width.
+///
+/// The transcript line model treats every returned Line as one terminal row
+/// (scrolling, selection and copy-target mapping index these lines), so wrapping
+/// with East-Asian width awareness happens here. The transcript Paragraph is
+/// rendered without Wrap and would otherwise clip long CJK lines at the edge.
+fn render_inline_lines(line: &str, width: usize, dim: bool) -> Vec<Line<'static>> {
+    let width = width.max(1);
+    let trimmed = line.trim_start();
+    let hashes = trimmed.chars().take_while(|ch| *ch == '#').count();
+    let is_heading =
+        (1..=6).contains(&hashes) && trimmed.chars().nth(hashes).is_some_and(|ch| ch == ' ');
+
+    if is_heading {
+        let content = &trimmed[hashes + 1..];
+        let heading_fg = if hashes <= 2 {
+            HEADING_MAJOR_FG
+        } else {
+            HEADING_MINOR_FG
+        };
+        let spans = heading_spans(content, heading_fg);
+        return wrap_spans(&spans, width)
+            .into_iter()
+            .map(|styled| Line::from(chars_to_spans(&styled)))
+            .collect();
+    }
+
+    let base = if dim {
         Style::default().italic()
     } else {
         Style::default()
     };
+    wrap_cell(line, width, base)
+        .into_iter()
+        .map(|styled| Line::from(chars_to_spans(&styled)))
+        .collect()
+}
 
-    let trimmed = line.trim_start();
-    let hashes = trimmed.chars().take_while(|ch| *ch == '#').count();
-    if (1..=6).contains(&hashes) && trimmed.chars().nth(hashes).is_some_and(|ch| ch == ' ') {
-        line = &trimmed[hashes + 1..];
-        base = Style::default().bold().fg(if hashes <= 2 {
-            Color::Rgb(34, 211, 238)
-        } else {
-            Color::Rgb(250, 204, 21)
-        });
+/// Parses heading inline markup and retunes nested emphasis. The whole heading
+/// is bold, but bold runs are recolored near-white and inline code gets a
+/// subtle chip background so nested markup stays distinct from the heading hue.
+fn heading_spans(content: &str, heading_fg: Color) -> Vec<Span<'static>> {
+    let mut spans = parse_inline_spans(content, Style::default().fg(heading_fg));
+    for span in &mut spans {
+        if span.style.fg == Some(heading_fg) && span.style.add_modifier.contains(Modifier::BOLD) {
+            span.style.fg = Some(HEADING_EMPHASIS_FG);
+        } else if span.style.fg == Some(INLINE_CODE_FG) {
+            span.style.bg = Some(HEADING_CODE_BG);
+        }
+        span.style = span.style.add_modifier(Modifier::BOLD);
     }
-
-    Line::from(parse_inline_spans(line, base))
+    spans
 }
 
 fn parse_inline_spans(input: &str, base: Style) -> Vec<Span<'static>> {
@@ -1243,6 +1293,110 @@ mod tests {
 
     fn line_width(line: &Line<'static>) -> usize {
         UnicodeWidthStr::width(line_text(line).as_str())
+    }
+
+    #[test]
+    fn long_cjk_paragraph_wraps_at_display_width_without_losing_text() {
+        let paragraph = "优点：架构边界执行得非常严格（契约/内核/协议零依赖 + 插件只依赖 contracts，且有自动化检查）；事件溯源与崩溃恢复是真实的工程核心而非口号，有 SIGKILL 级验收；测试密度高（681 用例）且 testkit/conformance 完备。";
+        let width = 48;
+        let rendered = render(paragraph, width, false);
+
+        assert!(
+            rendered.len() > 1,
+            "long CJK paragraph should wrap into multiple rows"
+        );
+        for line in &rendered {
+            assert!(
+                line_width(line) <= width,
+                "line exceeds {width} columns: {}",
+                line_text(line)
+            );
+        }
+
+        // A break at a space consumes that break space; compare the compact
+        // non-whitespace character stream instead.
+        let joined: String = rendered.iter().map(line_text).collect();
+        let compact = |value: &str| {
+            value
+                .chars()
+                .filter(|ch| !ch.is_whitespace())
+                .collect::<String>()
+        };
+        assert_eq!(compact(&joined), compact(paragraph));
+        for fragment in [
+            "优点",
+            "架构边界",
+            "contracts",
+            "SIGKILL",
+            "681",
+            "testkit/conformance",
+            "完备",
+        ] {
+            assert!(
+                joined.contains(fragment),
+                "missing {fragment:?} in wrapped text: {joined}"
+            );
+        }
+    }
+
+    #[test]
+    fn wrapped_cjk_paragraph_preserves_inline_styles() {
+        let markdown = format!("**{}** tail", "思".repeat(80));
+        let width = 30;
+        let rendered = render(&markdown, width, false);
+
+        assert!(rendered.len() > 1, "bold CJK paragraph should wrap");
+        for line in &rendered {
+            assert!(line_width(line) <= width, "line exceeds {width} columns");
+        }
+        let bold_chars = rendered
+            .iter()
+            .flat_map(|line| line.spans.iter())
+            .filter(|span| span.style.add_modifier.contains(Modifier::BOLD))
+            .map(|span| span.content.chars().count())
+            .sum::<usize>();
+        assert_eq!(
+            bold_chars, 80,
+            "all bold CJK characters must survive wrapping"
+        );
+    }
+
+    #[test]
+    fn heading_palette_separates_nested_bold_and_code() {
+        let backtick = char::from(96);
+        let markdown = format!("## Title with **bold** and {backtick}code{backtick}");
+        let rendered = render(&markdown, 80, false);
+        let spans: Vec<&Span<'static>> =
+            rendered.iter().flat_map(|line| line.spans.iter()).collect();
+
+        let plain = spans
+            .iter()
+            .find(|span| span.content.contains("Title with"))
+            .expect("plain heading span");
+        assert_eq!(plain.style.fg, Some(HEADING_MAJOR_FG));
+        assert!(plain.style.add_modifier.contains(Modifier::BOLD));
+
+        let bold = spans
+            .iter()
+            .find(|span| span.content.as_ref() == "bold")
+            .expect("nested bold span");
+        assert_eq!(bold.style.fg, Some(HEADING_EMPHASIS_FG));
+        assert!(bold.style.add_modifier.contains(Modifier::BOLD));
+
+        let code = spans
+            .iter()
+            .find(|span| span.content.as_ref() == "code")
+            .expect("heading code span");
+        assert_eq!(code.style.fg, Some(INLINE_CODE_FG));
+        assert_eq!(code.style.bg, Some(HEADING_CODE_BG));
+
+        let minor = render("### Minor heading", 80, false);
+        let minor_span = minor
+            .iter()
+            .flat_map(|line| line.spans.iter())
+            .find(|span| span.content.contains("Minor heading"))
+            .expect("minor heading span");
+        assert_eq!(minor_span.style.fg, Some(HEADING_MINOR_FG));
     }
 
     fn table_lines<'a>(rendered: &'a [Line<'static>]) -> Vec<&'a Line<'static>> {

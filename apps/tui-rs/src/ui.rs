@@ -2017,6 +2017,57 @@ mod tests {
     }
 
     #[test]
+    fn long_cjk_markdown_is_wrapped_inside_transcript_buffer() {
+        use std::os::unix::net::UnixStream;
+
+        use ratatui::{backend::TestBackend, Terminal};
+        use serde_json::json;
+
+        use crate::model::{App, Row, RowKind, Tone};
+
+        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let mut app = App::new("/tmp".to_string(), writer, json!({}));
+        let long = format!("{} 结尾标记TAIL", "架构边界严格".repeat(24));
+        app.rows.push(Row {
+            text: long,
+            tone: Tone::Normal,
+            kind: RowKind::Markdown,
+            block_id: None,
+            duration_ms: None,
+        });
+
+        let mut terminal = Terminal::new(TestBackend::new(72, 40)).expect("terminal");
+        terminal
+            .draw(|frame| super::draw_transcript(frame, &mut app, frame.area()))
+            .expect("draw wrapped CJK transcript");
+
+        let buffer_text: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        // A wide CJK glyph occupies two cells; ratatui resets the spacer cell
+        // to a default space, so flattening the buffer inserts spaces between
+        // CJK glyphs. Filter whitespace to recover the rendered glyph stream.
+        let compact_buffer: String = buffer_text
+            .chars()
+            .filter(|ch| !ch.is_whitespace())
+            .collect();
+        assert!(
+            compact_buffer.contains("结尾标记TAIL"),
+            "wrapped CJK tail must be rendered inside the buffer"
+        );
+        assert!(
+            app.transcript_lines
+                .iter()
+                .any(|line| line.contains("结尾标记TAIL")),
+            "transcript line model must keep the wrapped tail"
+        );
+    }
+
+    #[test]
     fn expanded_reasoning_content_is_rendered_as_markdown() {
         use std::collections::HashSet;
 
