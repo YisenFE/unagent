@@ -48,6 +48,11 @@ export class ModelSwitcher {
     return this.options.directory?.list() ?? [];
   }
 
+  /** Refreshes endpoint discovery before `/model` opens the list. */
+  async refresh(): Promise<void> {
+    await this.options.directory?.refresh?.();
+  }
+
   /** The model this session runs now; after resume, what its log says it last switched to. */
   name(): string {
     if (this.value !== null) return this.value;

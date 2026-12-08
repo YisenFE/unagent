@@ -38,6 +38,12 @@ export interface OpenedModel {
 export interface ModelDirectory {
   list(): ModelChoice[];
   /**
+   * Re-runs endpoint discovery and atomically updates the choices. Directories
+   * without a model source do nothing. A failed refresh keeps the last good
+   * directory rather than clearing it.
+   */
+  refresh?(): Promise<void>;
+  /**
    * A provider for `name`. The first call loads it, later calls reuse it; a
    * failed load is not cached, so it can be retried. Throws `model_unknown`
    * for a name the directory does not have.

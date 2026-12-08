@@ -149,7 +149,10 @@ export const modelCommand: CommandDefinition = {
     const current = ctx.session.model();
     const effort = ctx.session.reasoningEffort();
     const [first, second, extra] = ctx.args.split(/\s+/).filter((word) => word !== '');
-    if (first === undefined) return initialList(models, current, effort);
+    if (first === undefined) {
+      await ctx.session.refreshModels();
+      return initialList(ctx.session.models(), current, effort);
+    }
     if (extra !== undefined) return print(USAGE);
     if (first.startsWith(TAB)) return providerTab(models, current, effort, first);
     const chosen = models.find((choice) => choice.name === first);

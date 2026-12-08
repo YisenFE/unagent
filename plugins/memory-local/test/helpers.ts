@@ -56,6 +56,7 @@ export const createCommandContext = (args: string, cwd: string, events?: readonl
     approvalPolicy: () => null,
     setApprovalPolicy: async () => undefined,
     models: () => [],
+    refreshModels: async () => undefined,
     model: () => 'fake-model',
     reasoningEffort: () => null,
     setModel: async () => 'now',

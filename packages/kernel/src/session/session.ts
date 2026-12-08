@@ -280,6 +280,9 @@ export class Session {
     return this.modelSwitch.list();
   }
 
+  /** Refreshes the shared model directory before `/model` opens. */
+  async refreshModels(): Promise<void> { await this.modelSwitch.refresh(); }
+
   /** The model this session runs now; after resume, what its log says it last switched to. */
   modelName(): string {
     return this.modelSwitch.name();

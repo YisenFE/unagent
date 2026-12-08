@@ -106,6 +106,10 @@ export class CommandBus {
         live();
         return session.models();
       },
+      refreshModels: async () => {
+        live();
+        await session.refreshModels();
+      },
       model: () => {
         live();
         return session.modelName();

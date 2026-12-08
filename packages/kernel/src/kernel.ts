@@ -109,10 +109,17 @@ export const createKernel = async (options: KernelOptions): Promise<Kernel> => {
   // What the endpoints serve joins the operator's explicit entries. A source fails
   // soft, but a broken one must not take the daemon down either.
   const source = profile.tryGet('modelSource');
-  const discovered = source === undefined ? [] : await source.list().catch(() => []);
-  const entries = mergeModelEntries(options.models ?? [], discovered);
+  const explicitEntries = options.models ?? [];
+  const discoverEntries = async () => {
+    const discovered = source === undefined ? [] : await source.list();
+    return mergeModelEntries(explicitEntries, discovered);
+  };
+  const entries = await discoverEntries().catch(() => [...explicitEntries]);
   // Loaded from the profile scope so a provider lives as long as the kernel; a session only shadows it.
-  const models = entries.length === 0 ? undefined : createModelDirectory(profile, entries);
+  // A source keeps an empty directory alive so /model can retry discovery after a bad startup.
+  const models = entries.length === 0 && source === undefined
+    ? undefined
+    : createModelDirectory(profile, entries, source === undefined ? undefined : discoverEntries);
   // The window the session starts on is the one its own model reports: a `[models.x]`
   // cap the operator wrote, or what the endpoint says about the model it wrote back.
   const started = entries.find((entry) => entry.name === options.selectedModel);

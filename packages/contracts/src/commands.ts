@@ -68,6 +68,8 @@ export interface SessionHandle {
   setApprovalPolicy(policy: SessionApprovalPolicy | null): Promise<void>;
   /** The models this session may switch to, as `/model` lists them. */
   models(): readonly ModelChoice[];
+  /** Re-runs model discovery before opening `/model`; failures preserve the last good list. */
+  refreshModels(): Promise<void>;
   /** The name of the model this session runs now: the one it switched to, or the profile's. */
   model(): string;
   /**

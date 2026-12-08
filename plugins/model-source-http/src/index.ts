@@ -187,9 +187,9 @@ const writeCache = async (home: string, cache: Record<string, Cached>): Promise<
 
 /**
  * Models from the endpoints the operator listed: `GET <baseUrl>/models` at
- * startup, filtered, cached, and handed to `/model` as ordinary directory
- * entries. A provider that is down, or that answers with something unexpected,
- * falls back to its cache and never stops the daemon from starting.
+ * startup and whenever bare `/model` refreshes, filtered, cached, and handed to
+ * the directory as ordinary entries. A provider that is down, or that answers
+ * with something unexpected, falls back to its cache and never stops startup.
  */
 export const modelSourceHttp = definePlugin<ModelSourceHttpConfig>({
   name: 'model-source-http',

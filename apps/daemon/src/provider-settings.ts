@@ -17,7 +17,7 @@ export interface ProviderEntry {
   effortLevels?: string[];
   /** Per-model override of {@link effortLevels}, keyed by the endpoint's own model id. */
   effortLevelsByModel?: Record<string, string[]>;
-  /** Ask `GET /models` at startup; false lists only hand-written `[models.x]` entries. */
+  /** Ask `GET /models` at startup and on `/model` refresh; false lists only hand-written entries. */
   discover: boolean;
   /** The rest of the table, camelCased: settings every model of this endpoint shares (thinking, headers…). */
   extra?: Record<string, unknown>;

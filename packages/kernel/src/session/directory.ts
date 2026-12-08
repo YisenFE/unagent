@@ -92,24 +92,51 @@ const openEntry = async (scope: Scope, entry: ModelEntrySpec): Promise<OpenedMod
  * request is rebuilt from the session log. `scope` owns the loaded plugins, so
  * disposing it closes them; disposing a failed load lets the next attempt retry.
  */
-export const createModelDirectory = (scope: Scope, entries: readonly ModelEntrySpec[]): ModelDirectory => {
+const indexEntries = (entries: readonly ModelEntrySpec[]): { byName: Map<string, ModelEntrySpec>; choices: ModelChoice[] } => {
   const byName = new Map<string, ModelEntrySpec>();
   for (const entry of entries) {
     if (byName.has(entry.name)) throw new HarnessError('config_invalid', `two models are named "${entry.name}"`);
     byName.set(entry.name, entry);
   }
-  const choices = entries.map(choiceOf);
+  return { byName, choices: entries.map(choiceOf) };
+};
+
+export const createModelDirectory = (
+  scope: Scope,
+  entries: readonly ModelEntrySpec[],
+  reload?: () => Promise<readonly ModelEntrySpec[]>,
+): ModelDirectory => {
+  let index = indexEntries(entries);
   const opened = new Map<string, Promise<OpenedModel>>();
+  let refreshing: Promise<void> | undefined;
+
+  const refresh = (): Promise<void> => {
+    if (reload === undefined) return Promise.resolve();
+    if (refreshing !== undefined) return refreshing;
+    refreshing = (async () => {
+      try {
+        index = indexEntries(await reload());
+      } catch {
+        // Discovery is fail-soft: keep the last good directory on a transient error.
+      }
+    })().finally(() => {
+      refreshing = undefined;
+    });
+    return refreshing;
+  };
+
   return {
-    list: () => choices,
+    list: () => index.choices,
+    refresh,
     open(name) {
-      const entry = byName.get(name);
+      const entry = index.byName.get(name);
       if (entry === undefined) {
-        const known = choices.map((choice) => choice.name).join(', ');
+        const known = index.choices.map((choice) => choice.name).join(', ');
         throw new HarnessError('model_unknown', `there is no model named "${name}"${known === '' ? '' : `; available: ${known}`}`);
       }
       const existing = opened.get(name);
-      if (existing !== undefined) return existing;
+      // Reuse the provider, but describe it with the latest discovery metadata.
+      if (existing !== undefined) return existing.then((opened) => ({ ...opened, choice: choiceOf(entry) }));
       const promise = openEntry(scope, entry);
       opened.set(name, promise);
       promise.catch(() => opened.delete(name));
