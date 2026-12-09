@@ -1,7 +1,11 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Write;
-use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use crate::transport::Stream;
+#[cfg(unix)]
+#[allow(unused_imports)]
+use std::os::unix::net::UnixStream;
 
 use serde_json::{json, Value};
 use unicode_segmentation::UnicodeSegmentation;
@@ -379,12 +383,12 @@ pub struct App {
     last_click_at: Option<Instant>,
     last_click_position: (u16, u16),
     click_count: u8,
-    writer: UnixStream,
+    writer: Stream,
     next_rpc_id: u64,
 }
 
 impl App {
-    pub fn new(cwd: String, writer: UnixStream, attach: Value) -> Self {
+    pub fn new(cwd: String, writer: Stream, attach: Value) -> Self {
         let mut app = Self {
             cwd,
             model: None,
@@ -564,7 +568,7 @@ impl App {
         self.prune_rows();
     }
 
-    pub fn replace_writer(&mut self, writer: UnixStream) {
+    pub fn replace_writer(&mut self, writer: Stream) {
         self.writer = writer;
     }
 

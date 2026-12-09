@@ -1,16 +1,23 @@
 use std::error::Error;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 
 use serde_json::{json, Value};
+
+use crate::transport::{self, Stream};
+
+// The Unix socket-pair test below names `UnixStream` through `super::*`.
+// Production code is platform-agnostic and uses `crate::transport::Stream`.
+#[cfg(unix)]
+#[allow(unused_imports)]
+use std::os::unix::net::UnixStream;
 
 pub type RpcResult<T> = Result<T, Box<dyn Error>>;
 
 /// Performs one newline-delimited JSON-RPC request and waits for its response.
 /// Startup is sequential; after attach the notification reader owns the BufReader.
 pub fn request(
-    reader: &mut BufReader<UnixStream>,
-    writer: &mut UnixStream,
+    reader: &mut BufReader<Stream>,
+    writer: &mut Stream,
     id: u64,
     method: &str,
     params: Value,
@@ -50,13 +57,11 @@ pub fn request(
     }
 }
 
-pub fn connect(socket_path: &str) -> RpcResult<(BufReader<UnixStream>, UnixStream)> {
-    let stream = UnixStream::connect(socket_path)?;
-    let reader_stream = stream.try_clone()?;
-    Ok((BufReader::new(reader_stream), stream))
+pub fn connect(socket_path: &str) -> RpcResult<(BufReader<Stream>, Stream)> {
+    Ok(transport::connect_endpoint(socket_path)?)
 }
 
-pub fn initialize(reader: &mut BufReader<UnixStream>, writer: &mut UnixStream) -> RpcResult<()> {
+pub fn initialize(reader: &mut BufReader<Stream>, writer: &mut Stream) -> RpcResult<()> {
     request(
         reader,
         writer,
@@ -68,8 +73,8 @@ pub fn initialize(reader: &mut BufReader<UnixStream>, writer: &mut UnixStream) -
 }
 
 pub fn attach(
-    reader: &mut BufReader<UnixStream>,
-    writer: &mut UnixStream,
+    reader: &mut BufReader<Stream>,
+    writer: &mut Stream,
     cwd: &str,
     session_id: Option<&str>,
     after_seq: u64,

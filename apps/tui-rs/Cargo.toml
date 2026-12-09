@@ -14,6 +14,21 @@ two-face = "0.5.1"
 unicode-segmentation = "1.12"
 unicode-width = "0.2"
 
+[target.'cfg(windows)'.dependencies]
+# windows-sys 0.59 is already in Cargo.lock via crossterm. The extra features
+# are required by 0.59's per-item cfg gates: CreateFileW is gated on
+# Win32_Security (its signature names SECURITY_ATTRIBUTES), ReadFile/WriteFile
+# on Win32_System_IO (OVERLAPPED), and GetCurrentProcess lives in
+# Win32_System_Threading. Win32_Foundation provides the handle/close/duplicate
+# APIs and INVALID_HANDLE_VALUE.
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_Security",
+    "Win32_System_IO",
+    "Win32_System_Threading",
+] }
+
 # Keep local iteration rebuilds quick while avoiding unoptimized string/layout
 # hot paths in the interactive TUI.
 [profile.dev]

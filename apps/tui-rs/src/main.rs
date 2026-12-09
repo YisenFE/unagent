@@ -2,17 +2,18 @@ mod intro;
 mod markdown;
 mod model;
 mod rpc;
+mod transport;
 mod ui;
 
 use std::error::Error;
 use std::io::{self, BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::panic;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::transport::Stream;
 use model::App;
 use ratatui::crossterm::event::{
     self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
@@ -60,14 +61,14 @@ enum ConnectionEvent {
     Message(Value),
     Lost,
     Restored {
-        reader: BufReader<UnixStream>,
-        writer: UnixStream,
+        reader: BufReader<Stream>,
+        writer: Stream,
         attach: Value,
         pending: Vec<Value>,
     },
 }
 
-fn spawn_reader(mut reader: BufReader<UnixStream>, tx: mpsc::Sender<ConnectionEvent>) {
+fn spawn_reader(mut reader: BufReader<Stream>, tx: mpsc::Sender<ConnectionEvent>) {
     thread::spawn(move || loop {
         let mut line = String::new();
         match reader.read_line(&mut line) {
