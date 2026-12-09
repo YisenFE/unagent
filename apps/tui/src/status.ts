@@ -86,7 +86,9 @@ const modelRow = (status: StatusState, style: Style): string => {
   const { info, usage } = status;
   if (!status.connected) return style.dim('connecting to daemon…');
   if (info === null) {
-    return style.yellow('daemon is older than this client: model and usage are unavailable · restart it: pkill -f apps/daemon/src/main.ts');
+    return style.yellow(process.platform === 'win32'
+      ? 'daemon is older than this client: model and usage are unavailable · restart the daemon (Ctrl+C in its terminal)'
+      : 'daemon is older than this client: model and usage are unavailable · restart it: pkill -f apps/daemon/src/main.ts');
   }
   const thinking = `${style.cyan('effort')} ${info.reasoning === null ? style.dim('default') : style.magenta(sanitize(info.reasoning))}`;
   const ratio = usage.requests === 0 ? 0 : usage.lastInput / info.contextLimit;

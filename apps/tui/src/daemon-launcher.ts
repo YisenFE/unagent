@@ -162,13 +162,13 @@ const planStop = async (probe: DaemonProbe, reasons: string[], options: LaunchOp
 const stopStale = async (probe: DaemonProbe, plan: StopPlan, options: LaunchOptions): Promise<void> => {
   if (plan.stop === 'signal') {
     const pid = await daemonPid(probe, options.socketPath);
-    if (pid === null) throw new Error('could not find the old daemon process to restart it; stop it with: pkill -f apps/daemon/src/main.ts');
+    if (pid === null) throw new Error('could not find the old daemon process to restart it; stop it with: ' + (process.platform === 'win32' ? 'end the node.exe daemon in Task Manager or Ctrl+C its terminal' : 'pkill -f apps/daemon/src/main.ts'));
     await stopDaemonProcess(pid, options.socketPath);
     return;
   }
   if (!(await waitUntil(async () => !(await canConnect(options.socketPath)), 5_000))) {
     const pid = await daemonPid(probe, options.socketPath);
-    if (pid === null) throw new Error('the old daemon did not stop within 5 s; stop it with: pkill -f apps/daemon/src/main.ts');
+    if (pid === null) throw new Error('the old daemon did not stop within 5 s; stop it with: ' + (process.platform === 'win32' ? 'taskkill /PID <daemon-pid> /T /F' : 'pkill -f apps/daemon/src/main.ts'));
     await stopDaemonProcess(pid, options.socketPath);
   }
 };
