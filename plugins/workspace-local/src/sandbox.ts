@@ -2,6 +2,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HarnessError } from '@unagent/contracts';
+import { findBwrap, resolveNativeShell, resolveWindowsShell, type ShellPlatformDeps } from './shell-platform.ts';
 
 /**
  * How shell commands are confined. `auto` uses the OS sandbox (macOS
@@ -90,13 +91,7 @@ export const bwrapArgs = (root: string, config: SandboxConfig, command: string):
 
 const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
 
-const findOnPath = (name: string): string | null => {
-  for (const dir of (process.env.PATH ?? '').split(':')) {
-    if (dir !== '' && existsSync(join(dir, name))) return join(dir, name);
-  }
-  return null;
-};
-
+// Platform binary discovery (PATH delimiter + absolute fallbacks) lives in shell-platform.ts.
 export interface Launch {
   file: string;
   args: string[];
@@ -105,13 +100,34 @@ export interface Launch {
 }
 
 /** How to run `command` in `root` under `config`; throws when `auto` finds no sandbox on this platform. */
-export const launchFor = (root: string, command: string, config: SandboxConfig, platform: NodeJS.Platform = process.platform): Launch => {
-  if (config.mode === 'off') return { file: '/bin/sh', args: ['-c', command], sandbox: null };
+export const launchFor = (
+  root: string,
+  command: string,
+  config: SandboxConfig,
+  platform: NodeJS.Platform = process.platform,
+  deps: ShellPlatformDeps = {},
+): Launch => {
+  const arch = deps.arch ?? process.arch;
+  if (config.mode === 'off') {
+    const shell = resolveNativeShell(command, { ...deps, platform, arch });
+    return { file: shell.file, args: shell.args, sandbox: null };
+  }
   if (platform === 'darwin' && existsSync(SANDBOX_EXEC)) {
     return { file: SANDBOX_EXEC, args: ['-p', seatbeltProfile(root, config), '/bin/sh', '-c', command], sandbox: 'sandbox-exec' };
   }
-  const bwrap = platform === 'linux' ? findOnPath('bwrap') : null;
+  const bwrap = platform === 'linux' ? findBwrap({ ...deps, platform: 'linux' }) : null;
   if (bwrap !== null) return { file: bwrap, args: bwrapArgs(root, config, command), sandbox: 'bubblewrap' };
+  if (platform === 'win32') {
+    if (arch !== 'x64') {
+      throw new HarnessError('config_invalid', 'Windows compatibility targets x64 (64-bit) only; got architecture ' + arch + '.');
+    }
+    // Explicit degradation: this version has no Seatbelt/bwrap equivalent on
+    // Windows. Use the native shell (Git Bash preferred, cmd fallback); the
+    // workspace path boundary and the approval pipeline (default ask mode
+    // gates every destructive shell call) remain the enforcement boundaries.
+    const shell = resolveWindowsShell(command, { ...deps, platform, arch });
+    return { file: shell.file, args: shell.args, sandbox: null };
+  }
   throw new HarnessError(
     'config_invalid',
     platform === 'linux'

@@ -1,20 +1,12 @@
 import { spawn } from 'node:child_process';
 import type { BackgroundProcess } from '@unagent/contracts';
 import { launchFor, type SandboxConfig } from './sandbox.ts';
+import { killProcessTree } from './shell-platform.ts';
 
 /** Output kept per process between reads; older bytes are dropped first. */
 export const BACKGROUND_BUFFER = 200_000;
 /** Background processes one session may have at once (running or not yet removed). */
 export const MAX_BACKGROUND = 8;
-
-const killGroup = (pid: number | undefined): void => {
-  if (pid === undefined) return;
-  try {
-    process.kill(-pid, 'SIGKILL');
-  } catch {
-    // Already exited.
-  }
-};
 
 /**
  * Background commands of one workspace: started in the same OS sandbox as
@@ -73,7 +65,7 @@ export class BackgroundTable {
       get running() {
         return running;
       },
-      kill: () => killGroup(child.pid),
+      kill: () => killProcessTree(child.pid),
     };
     this.processes.set(id, entry);
     return entry;

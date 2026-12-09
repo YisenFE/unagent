@@ -37,7 +37,8 @@ const SEATBELT = [
 ].join('');
 
 const findOnPath = (name: string): string | null => {
-  for (const dir of (process.env.PATH ?? '').split(':')) if (dir !== '' && existsSync(join(dir, name))) return join(dir, name);
+  for (const dir of (process.env.PATH ?? '').split(process.platform === 'win32' ? ';' : ':'))
+    if (dir !== '' && existsSync(join(dir, name))) return join(dir, name);
   return null;
 };
 
@@ -48,6 +49,11 @@ export const launchArgs = (limits: RunnerLimits, platform: NodeJS.Platform = pro
   const bwrap = platform === 'linux' ? findOnPath('bwrap') : null;
   if (bwrap !== null) {
     return { file: bwrap, args: ['--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--unshare-all', '--die-with-parent', '--new-session', ...node] };
+  }
+  if (platform === 'win32' && process.arch === 'x64') {
+    // The Node permission model (--permission plus allow-fs-read) still
+    // confines the child; the POSIX OS-sandbox wrappers have no Windows port.
+    return { file: process.execPath, args: node.slice(1) };
   }
   throw new HarnessError('config_invalid', `model-written plugins need an OS sandbox (sandbox-exec on macOS, bubblewrap on Linux); none is available on ${platform}`);
 };

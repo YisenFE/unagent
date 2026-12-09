@@ -21,7 +21,7 @@ const settle = async (job: BackgroundProcess, waitMs: number, signal: AbortSigna
 export const createShellTool = (config: ToolsShellConfig): ToolDefinition => ({
   name: 'shell',
   description: [
-    'Run a shell command (/bin/sh -c) in the workspace root. Returns exit code, stdout and stderr.',
+    'Run a shell command in the workspace root (POSIX /bin/sh on macOS/Linux; Git Bash or cmd.exe on Windows x64). Returns exit code, stdout and stderr.',
     'With background: true it starts the command (a dev server, a watcher, a long build) and returns its id at once; read its output with shell_output and stop it with shell_kill.',
   ].join(' '),
   input: {

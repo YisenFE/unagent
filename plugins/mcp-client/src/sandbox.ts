@@ -45,7 +45,8 @@ export const seatbeltProfile = (rules: Confinement): string => [
 ].join('\n');
 
 const findOnPath = (name: string): string | null => {
-  for (const dir of (process.env.PATH ?? '').split(':')) if (dir !== '' && existsSync(join(dir, name))) return join(dir, name);
+  for (const dir of (process.env.PATH ?? '').split(process.platform === 'win32' ? ';' : ':'))
+    if (dir !== '' && existsSync(join(dir, name))) return join(dir, name);
   return null;
 };
 
@@ -65,6 +66,11 @@ export const confined = (command: string, args: readonly string[], rules: Confin
         command, ...args,
       ],
     };
+  }
+  if (platform === 'win32' && process.arch === 'x64') {
+    // Windows has no seatbelt/bwrap equivalent here; MCP servers are
+    // operator-configured commands, so launch them directly.
+    return { command, args: [...args] };
   }
   throw new Error(`local MCP servers run in an OS sandbox (sandbox-exec or bubblewrap), and none is available on ${platform}`);
 };

@@ -2,17 +2,9 @@ import { spawn } from 'node:child_process';
 import type { ShellCapability, ShellResult } from '@unagent/contracts';
 import { BackgroundTable } from './background.ts';
 import { DEFAULT_SANDBOX, launchFor, type SandboxConfig } from './sandbox.ts';
+import { killProcessTree } from './shell-platform.ts';
 
 const OUTPUT_CAP = 1_000_000;
-
-const killGroup = (pid: number | undefined): void => {
-  if (pid === undefined) return;
-  try {
-    process.kill(-pid, 'SIGKILL');
-  } catch {
-    // The process group already exited.
-  }
-};
 
 /**
  * Runs `/bin/sh -c` in the workspace root inside the OS sandbox (writes only to
@@ -37,9 +29,9 @@ export const localShell = (root: string, sandbox: SandboxConfig = DEFAULT_SANDBO
         child.stderr.on('data', (chunk: Buffer) => (stderr = append(stderr, chunk)));
         const timer = setTimeout(() => {
           timedOut = true;
-          killGroup(child.pid);
+          killProcessTree(child.pid);
         }, timeoutMs);
-        const onAbort = (): void => killGroup(child.pid);
+        const onAbort = (): void => killProcessTree(child.pid);
         signal.addEventListener('abort', onAbort, { once: true });
         child.on('error', (error) => {
           clearTimeout(timer);

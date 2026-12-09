@@ -27,9 +27,42 @@ describe('shell sandbox', () => {
     expect(bwrapArgs('/w', { ...config, network: true }, 'x')).not.toContain('--unshare-net');
   });
 
-  it('refuses to run unsandboxed unless the sandbox is turned off', () => {
-    expect(() => launchFor('/w', 'ls', config, 'win32')).toThrow(/no OS sandbox is available on win32/);
-    expect(launchFor('/w', 'ls', { ...config, mode: 'off' }, 'win32')).toEqual({ file: '/bin/sh', args: ['-c', 'ls'], sandbox: null });
+  it('uses the native Windows shell on x64 with explicit degradation', () => {
+    const winEnv = { ComSpec: 'C:/Windows/System32/cmd.exe' } as NodeJS.ProcessEnv;
+    const cmd = launchFor('/w', 'ls', config, 'win32', { arch: 'x64', env: winEnv, exists: () => false });
+    expect(cmd).toEqual({ file: 'C:/Windows/System32/cmd.exe', args: ['/d', '/c', 'ls'], sandbox: null });
+
+    const gitSh = 'C:/Program Files/Git/bin/sh.exe';
+    const bash = launchFor('/w', 'ls', config, 'win32', {
+      arch: 'x64',
+      env: { ProgramFiles: 'C:/Program Files' } as NodeJS.ProcessEnv,
+      exists: (path) => path === gitSh,
+    });
+    expect(bash).toEqual({ file: gitSh, args: ['-c', 'ls'], sandbox: null });
+
+    const off = launchFor('/w', 'ls', { ...config, mode: 'off' }, 'win32', {
+      arch: 'x64',
+      env: winEnv,
+      exists: () => false,
+    });
+    expect(off.file).toBe('C:/Windows/System32/cmd.exe');
+  });
+
+  it('rejects Windows architectures outside x64', () => {
+    expect(() => launchFor('/w', 'ls', config, 'win32', { arch: 'ia32' })).toThrow(/x64/);
+    expect(() => launchFor('/w', 'ls', config, 'win32', { arch: 'arm64' })).toThrow(/x64/);
+  });
+
+  it('keeps the POSIX unsandboxed shell for explicit off mode', () => {
+    expect(launchFor('/w', 'ls', { ...config, mode: 'off' }, 'darwin')).toEqual({
+      file: '/bin/sh',
+      args: ['-c', 'ls'],
+      sandbox: null,
+    });
+  });
+
+  it('reports a missing Linux sandbox with an actionable error', () => {
+    expect(() => launchFor('/w', 'ls', config, 'linux', { env: { PATH: '' }, exists: () => false })).toThrow(/bubblewrap/);
   });
 
   it.runIf(process.platform === 'darwin')('reopens a read-only exception below a denied directory on macOS', async () => {
