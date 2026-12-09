@@ -3,6 +3,6 @@ export { ERRORS, RpcError, toRpcError, type ErrorKind, type RpcErrorData } from 
 export * from './methods.ts';
 export { paramsObject, readEnum, readInteger, readRequestId, readSessionId, readString, readUserInputDecision } from './params.ts';
 export { LineDecoder, RemoteError, RpcPeer, type NotificationHandler, type RequestHandler } from './peer.ts';
-export { HOME_DIR_NAME, defaultSocketPath, settingsPath, unagentHome } from './paths.ts';
+export { HOME_DIR_NAME, defaultSocketPath, isWindowsX64, settingsPath, socketEndpoint, unagentHome } from './paths.ts';
 export { canConnect } from './socket.ts';
 export { computeBuildId, hashText } from './build.ts';

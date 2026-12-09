@@ -4,7 +4,7 @@ import type { ModelChoice } from '@unagent/contracts';
 import { createKernel, type AgentCatalog, type ModelEntrySpec, type SessionConfig } from '@unagent/kernel';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { computeBuildId, defaultSocketPath, hashText, settingsPath, unagentHome } from '@unagent/protocol';
+import { computeBuildId, hashText, settingsPath, socketEndpoint, unagentHome } from '@unagent/protocol';
 import { BUILTIN_PLUGINS, defaultProfile, loadProfileFile, modelEntries } from './profile.ts';
 import { agentCatalog } from './agent-settings.ts';
 import { selectedModel } from './model-settings.ts';
@@ -29,7 +29,7 @@ const exitWith = (message: string): never => {
 
 const home = unagentHome();
 const dataDir = resolve(values['data-dir'] ?? home);
-const socketPath = resolve(values.socket ?? defaultSocketPath(dataDir));
+const socketPath = resolve(values.socket ?? socketEndpoint(dataDir));
 const settingsFile = resolve(values.settings ?? settingsPath(home));
 
 /** Startup defaults. New sessions additionally re-read the few operator limits that are safe to scope per session. */

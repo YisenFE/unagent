@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { asSessionId } from '@unagent/contracts';
-import { computeBuildId, defaultSocketPath, unagentHome } from '@unagent/protocol';
+import { computeBuildId, socketEndpoint, unagentHome } from '@unagent/protocol';
 import { TuiApp } from './app.ts';
 import { CLI_USAGE, parseTuiArgs } from './args.ts';
 import { ensureDaemon, type LaunchResult } from './daemon-launcher.ts';
@@ -24,7 +24,7 @@ if (values.help) {
 }
 
 const home = unagentHome();
-const socketPath = resolve(values.socket ?? defaultSocketPath(home));
+const socketPath = resolve(values.socket ?? socketEndpoint(home));
 
 const report = (result: LaunchResult, logPath: string): void => {
   if (result.status === 'started') console.error(`unagent: started daemon (pid ${result.pid}), log: ${logPath}`);
