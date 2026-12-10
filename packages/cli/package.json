@@ -1,0 +1,31 @@
+{
+  "name": "@unagent/cli",
+  "version": "0.1.0",
+  "description": "unAgent terminal coding agent — installable CLI (Rust/Ratatui TUI + Node daemon)",
+  "type": "module",
+  "bin": {
+    "unagent": "./bin/unagent.mjs"
+  },
+  "files": [
+    "bin",
+    "dist",
+    "vendor",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "prepack": "node scripts/build.mjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.11.0",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "ajv": "^8.20.0",
+    "smol-toml": "1.9.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

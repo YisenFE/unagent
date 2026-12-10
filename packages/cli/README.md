@@ -1,0 +1,151 @@
+# @unagent/cli
+
+`unagent` is a local-first, plugin-based terminal coding agent. This package is
+the installable CLI: it ships the **Rust/Ratatui TUI** (the interactive client)
+and a bundled **Node daemon** (kernel, contracts/protocol and all built-in
+plugins) that the TUI talks to over a newline-delimited JSON-RPC socket.
+
+> Status: early. The npm artifact currently ships the native TUI binary for the
+> platform it was built on (used here to simulate packaging locally).
+
+## Install
+
+```sh
+npm install -g @unagent/cli
+unagent
+```
+
+Requirements: Node.js >= 20. On first run the TUI starts the bundled daemon
+automatically (it needs the runtime third-party dependencies installed by npm).
+
+## Usage
+
+```sh
+unagent [options] [session-id]
+unagent resume [session-id]
+```
+
+Run `unagent --help` for the built-in summary.
+
+## CLI parameters
+
+| Parameter | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `--cwd <path>` | path | current working directory | Working directory (workspace root) for a **new session**. Relative paths are resolved against the current shell directory. Also determines which project `AGENTS.md` and project skills are loaded. Ignored when resuming a session (the session keeps its original cwd). |
+| `--socket <path>` | path | `$UNAGENT_HOME/daemon.sock` (Unix) or the Win32 named pipe | Override the daemon RPC endpoint. Usually not needed; set it to run a private/second daemon. On Windows x64 the default is the named pipe matching `packages/protocol/src/paths.ts`. |
+| `--session <id>` | string | none (creates a new session) | Resume a specific session by id instead of creating one. The session's stored cwd/history are restored. |
+| `--pick-session` | flag | off | Before entering the TUI, show a numbered list of resumable sessions for the current cwd (`session.list`) and choose one. Typing a number, an id prefix, or pressing Enter (newest) selects it. |
+| `--no-daemon` | flag | off | Do **not** auto-start the daemon. Use this when you already run `unagent daemon` yourself (or the daemon is managed separately); the client will only connect. |
+| `-h`, `--help` | flag | — | Print usage and exit. |
+| `[session-id]` (positional) | string | — | Bare session id: equivalent to `--session <id>`. |
+| `resume [session-id]` | subcommand | — | `unagent resume` opens the session chooser; `unagent resume <id>` resumes that id directly. |
+
+### Examples
+
+```sh
+# Start a new session in the current directory
+cd ~/code/my-project
+unagent
+
+# Work on a specific project from anywhere
+unagent --cwd ~/code/my-project
+
+# Resume the newest session in this project via the chooser
+unagent resume
+
+# Resume a known session id
+unagent resume a1b2c3d4-....
+unagent --session a1b2c3d4-....
+
+# Connect to a daemon you started manually
+pnpm daemon            # in a source checkout, or the bundled daemon
+unagent --no-daemon
+
+# Use a private socket/pipe
+unagent --socket /tmp/my-unagent.sock
+```
+
+### cwd precedence
+
+For a new session the working directory is resolved as:
+
+1. `--cwd <path>` if provided;
+2. `INIT_CWD` (set by pnpm/npm to the directory you ran the command from);
+3. `process.cwd()` (your current shell directory).
+
+Resumed sessions always use the cwd recorded in the session log.
+
+## Environment variables
+
+| Variable | Used by | Purpose |
+| --- | --- | --- |
+| `UNAGENT_HOME` | daemon + TUI | Per-user home for `settings.toml`, sessions, memory, packages and `daemon.log`. Defaults to `~/.unAgent`. |
+| `UNAGENT_DAEMON_ENTRY` | Rust TUI bootstrap | Override the daemon entry the TUI spawns. The npm launcher sets this to the bundled `dist/daemon.mjs` automatically. |
+| `UNAGENT_NODE` | Rust TUI bootstrap | Node binary used to spawn the daemon (default `node`). |
+| `UNAGENT_TUI_BIN` | npm launcher / Rust | Override the native TUI binary path (for debugging or a platform not shipped in `vendor/`). |
+
+## Configuration
+
+The daemon reads `$UNAGENT_HOME/settings.toml` (model providers, API keys,
+approval mode, MCP servers, memory, etc.). On first run it writes a template and
+exits; fill in a model API key, then start `unagent` again. The same home is
+shared by every project, while sessions and project context are scoped per cwd.
+
+Project skills are auto-discovered from `<cwd>/skills`, `<cwd>/.agents/skills`
+and `<cwd>/.claude/skills` (and the Git root) and appear as `project:<name>`
+slash commands in the session.
+
+## Local packaging simulation (without publishing)
+
+From the repository root, the fastest way is the packaged pnpm script:
+
+```sh
+pnpm cli:sim    # build + pack + install into a temp prefix + run `unagent --help` from /tmp
+pnpm cli:pack   # build + pack only; prints the tarball path and install commands
+```
+
+`cli:sim` does not touch your global npm prefix; it prints the isolated install
+path and a cleanup command. `cli:pack` leaves `packages/cli/unagent-cli-<version>.tgz`.
+
+Manual steps (what the script runs):
+
+From the repository root:
+
+```sh
+# 1. Build the Rust TUI for this platform (release is smaller)
+cargo build --release --manifest-path apps/tui-rs/Cargo.toml
+
+# 2. Build the CLI artifact (bundles daemon.mjs + child.mjs + copies the binary)
+pnpm install --filter @unagent/cli
+node packages/cli/scripts/build.mjs
+
+# 3. Pack a tarball
+cd packages/cli && npm pack
+
+# 4. Install the tarball into an isolated prefix (does not touch your global env)
+npm install -g --prefix /tmp/unagent-global ./unagent-cli-0.1.0.tgz
+
+# 5. Use it from another directory
+cd /tmp
+/tmp/unagent-global/bin/unagent --help
+```
+
+To install into your real global npm prefix instead, run
+`npm install -g ./unagent-cli-0.1.0.tgz`; uninstall with
+`npm uninstall -g @unagent/cli`.
+
+`npm pack --dry-run` lists the files that would be published. The `dist/` and
+`vendor/` directories are build outputs and are git-ignored.
+
+## Layout
+
+- `bin/unagent.mjs` — cross-platform launcher: selects `vendor/<platform>-<arch>/unagent-tui`,
+  points `UNAGENT_DAEMON_ENTRY` at `dist/daemon.mjs`, forwards stdio/signals.
+- `scripts/build.mjs` — esbuild bundle of `apps/daemon` into `dist/daemon.mjs`,
+  copies the plugin-runner `child.mjs` and the Rust binary into `vendor/`.
+- `dist/` — generated daemon bundle (not committed).
+- `vendor/<platform>-<arch>/` — generated native TUI binary (not committed).
+
+Multi-platform distribution will use optional platform packages
+(`@unagent/cli-darwin-arm64`, etc.); this first artifact ships the build host
+platform for local end-to-end verification.
