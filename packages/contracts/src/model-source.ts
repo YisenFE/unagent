@@ -27,10 +27,11 @@ export interface ModelSource {
   list(): Promise<DiscoveredModel[]>;
 }
 
-const MAX_NAME = 32;
+/** Legacy cap, used only by {@link legacyModelNameFor} when reading old session logs. */
+const LEGACY_MAX_NAME = 32;
 const NAME_TAIL = 3;
 
-/** FNV-1a, 3 chars: enough to keep two long vendor ids apart after truncation. */
+/** FNV-1a, 3 chars, also used for ids that normalize to nothing usable. */
 const hash = (text: string): string => {
   let value = 0x811c9dc5;
   for (const char of text) {
@@ -40,16 +41,32 @@ const hash = (text: string): string => {
   return value.toString(36).padStart(NAME_TAIL, '0').slice(-NAME_TAIL);
 };
 
+const normalizeModelId = (id: string): string =>
+  id.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+
 /**
- * A vendor id as a `/model` name: lowercase, digits and dashes, at most 32
- * characters (`NAME` in the daemon's model settings). `model_api/example-chat-flash`
- * would lose the part that tells it apart, so a long id keeps a short hash of
- * itself instead.
+ * A vendor id as a `/model` name: lowercase letters, digits and dashes. The whole
+ * id is preserved; there is no length cap. Truncating long ids used to make
+ * distinct models collapse onto one name: `model_api/example-serving-test-20261128`
+ * was shortened to `model-api-example-serving-t-9x4`, exactly the name of
+ * `model_api/example-serving-t-9x4`.
  */
 export const modelNameFor = (id: string): string => {
-  const cleaned = id.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  const cleaned = normalizeModelId(id);
+  // Names must start with a lowercase letter (the daemon's model-name rule).
+  const headed = cleaned.replace(/^[^a-z]+/, '');
+  return headed === '' ? `model-${hash(id)}` : headed;
+};
+
+/**
+ * The pre-0.1 naming rule: a 32-char cap with a 3-char hash tail. Kept only to
+ * resolve model names persisted by older session logs during resume; new names
+ * come from {@link modelNameFor}.
+ */
+export const legacyModelNameFor = (id: string): string => {
+  const cleaned = normalizeModelId(id);
   if (cleaned === '') return `model-${hash(id)}`;
-  if (cleaned.length <= MAX_NAME && /^[a-z]/.test(cleaned)) return cleaned;
-  const head = cleaned.replace(/^[^a-z]+/, '').slice(0, MAX_NAME - NAME_TAIL - 1) || 'model';
+  if (cleaned.length <= LEGACY_MAX_NAME && /^[a-z]/.test(cleaned)) return cleaned;
+  const head = cleaned.replace(/^[^a-z]+/, '').slice(0, LEGACY_MAX_NAME - NAME_TAIL - 1) || 'model';
   return `${head}-${hash(id)}`;
 };

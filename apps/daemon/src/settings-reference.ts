@@ -32,7 +32,7 @@ export const SETTINGS_REFERENCE_TEMPLATE = `# ==================================
 # -----------------------------------------------------------------------------
 # Style A (recommended): named models + a selection.
 # Each [models.<name>] is a model the main agent and /model can use.
-# The name must match ^[a-z][a-z0-9-]{0,31}$ (lowercase letters/digits/dash).
+# The name must match ^[a-z][a-z0-9-]*$ (lowercase letters/digits/dash; no length cap).
 # -----------------------------------------------------------------------------
 # [models.deepseek]
 # # Built-in model plugin:

@@ -92,8 +92,8 @@ describe('model-source-http', () => {
       'auto-model-best',
       modelNameFor('model_api/example-chat-flash-20251029'),
     ]);
-    // A name is what /model takes: short, lowercase, and unique per id.
-    expect(names.at(-1)).toMatch(/^[a-z][a-z0-9-]{0,31}$/);
+    // A name is what /model takes: lowercase, digits and dashes, and unique per id.
+    expect(names.at(-1)).toMatch(/^[a-z][a-z0-9-]*$/);
     expect(names.at(-1)).not.toBe(modelNameFor('some-other-long-vendor-id-that-truncates'));
     expect(endpointA.seen.url).toBe('/v1/models');
     expect(endpointA.seen.authorization).toBe('Bearer sk-relay');

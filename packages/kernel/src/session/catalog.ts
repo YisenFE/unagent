@@ -130,10 +130,15 @@ export class PreparedCatalog {
   }
 }
 
-const checkNames = (items: readonly CatalogItem[], kind: string): void => {
+// Model names preserve the full vendor id (no length cap, see modelNameFor);
+// capability/preset names remain short operator-chosen identifiers.
+const ITEM_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+const MODEL_NAME = /^[a-z][a-z0-9-]*$/;
+
+const checkNames = (items: readonly CatalogItem[], kind: string, pattern: RegExp = ITEM_NAME): void => {
   const seen = new Set<string>();
   for (const item of items) {
-    if (!/^[a-z][a-z0-9-]{0,31}$/.test(item.name)) throw invalid(`subagent catalog: ${kind} name "${item.name}" must be lowercase letters, digits and dashes`);
+    if (!pattern.test(item.name)) throw invalid(`subagent catalog: ${kind} name "${item.name}" must be lowercase letters, digits and dashes`);
     if (seen.has(item.name)) throw invalid(`subagent catalog: two ${kind}s are named "${item.name}"`);
     seen.add(item.name);
   }
@@ -157,7 +162,7 @@ const trialLoad = async (profile: Scope, name: string, plugins: readonly PluginE
 /** Validates the catalog by loading each entry once, so a bad entry fails at startup, not when a model picks it. */
 export const prepareCatalog = async (profile: Scope, catalog: AgentCatalog | undefined): Promise<PreparedCatalog> => {
   const full: Required<AgentCatalog> = { models: catalog?.models ?? [], capabilities: catalog?.capabilities ?? [], presets: catalog?.presets ?? [] };
-  checkNames(full.models, 'model');
+  checkNames(full.models, 'model', MODEL_NAME);
   checkNames(full.capabilities, 'capability');
   checkNames(full.presets, 'preset');
   const view: AgentCatalogView = { models: await describeModels(profile, full.models), capabilities: await describeCapabilities(profile, full.capabilities), presets: [] };

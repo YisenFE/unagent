@@ -1,4 +1,4 @@
-import { HarnessError, type ModelChoice, type ModelDirectory, type OpenedModel } from '@unagent/contracts';
+import { HarnessError, legacyModelNameFor, type ModelChoice, type ModelDirectory, type OpenedModel } from '@unagent/contracts';
 import type { Scope } from '../host/scope.ts';
 import type { EventLog } from '../log/event-log.ts';
 import { latestModel } from './directory.ts';
@@ -102,11 +102,29 @@ export class ModelSwitcher {
     try {
       opened = await directory.open(name);
     } catch (error) {
-      throw new HarnessError('config_invalid', `this session ran on model "${name}", which is gone: ${error instanceof Error ? error.message : String(error)}`);
+      // Older builds capped names at 32 chars and hashed the tail; a session log may
+      // store that alias. Map it to the unique current choice whose raw id produced it.
+      const legacy = this.resolveLegacyName(name);
+      if (legacy === undefined) {
+        throw new HarnessError('config_invalid', `this session ran on model "${name}", which is gone: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      opened = await directory.open(legacy);
     }
     this.disposer = this.options.scope.provide('model', opened.provider);
     this.value = opened.choice.name;
     this.limit = opened.choice.contextWindow;
+  }
+
+  /**
+   * Finds the current name behind a pre-32-char-cap alias stored in an old log.
+   * The mapping is accepted only when exactly one current choice's raw id hashes
+   * to it; ambiguous or unknown aliases fail closed.
+   */
+  private resolveLegacyName(stored: string): string | undefined {
+    const matches = (this.options.directory?.list() ?? [])
+      .filter((choice) => choice.info?.id !== undefined && legacyModelNameFor(choice.info.id) === stored)
+      .map((choice) => choice.name);
+    return matches.length === 1 ? matches[0] : undefined;
   }
 
   /** Applies a switch requested during a turn; called at every turn boundary and when the session goes idle. */

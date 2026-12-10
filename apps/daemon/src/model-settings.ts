@@ -5,7 +5,8 @@ import { readProviders, readSelectedProvider, type ProviderEntry } from './provi
 export const DEFAULT_CONTEXT_WINDOW = 1_000_000;
 export const PLACEHOLDER_KEY = 'replace-with-your-key';
 const DEFAULT_PLUGIN = 'model-openai-compat';
-const NAME = /^[a-z][a-z0-9-]{0,31}$/;
+// No length cap: discovered names preserve the full vendor id (see modelNameFor).
+const NAME = /^[a-z][a-z0-9-]*$/;
 /** Keys of a [models.<name>] table that are not the plugin's own config. */
 const OWN_KEYS = new Set(['plugin', 'description', 'context_window', 'effort_levels']);
 
