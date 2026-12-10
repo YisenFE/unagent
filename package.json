@@ -13,12 +13,12 @@
     "check:deps": "node scripts/check-deps.ts",
     "check": "pnpm typecheck && pnpm lint && pnpm check:deps && pnpm test",
     "daemon": "node apps/daemon/src/main.ts",
-    "tui": "node apps/tui/src/main.ts",
-    "tui:ratatui": "node apps/tui/src/main.ts --ui ratatui",
+    "tui": "cargo run --manifest-path apps/tui-rs/Cargo.toml",
+    "tui:ratatui": "cargo run --manifest-path apps/tui-rs/Cargo.toml",
     "tui:ratatui:check": "cargo check --manifest-path apps/tui-rs/Cargo.toml",
     "tui:ratatui:build": "cargo build --manifest-path apps/tui-rs/Cargo.toml",
-    "unagent": "node apps/tui/src/main.ts",
-    "start": "node apps/tui/src/main.ts"
+    "unagent": "cargo run --manifest-path apps/tui-rs/Cargo.toml",
+    "start": "cargo run --manifest-path apps/tui-rs/Cargo.toml"
   },
   "devDependencies": {
     "@rslint/core": "0.10.0",
@@ -48,7 +48,6 @@
     "@unagent/plugin-workspace-local": "workspace:*",
     "@unagent/protocol": "workspace:*",
     "@unagent/testkit": "workspace:*",
-    "@unagent/tui": "workspace:*",
     "jiti": "^2.7.0",
     "typescript": "^6.0.3",
     "vitest": "^5.1.0"

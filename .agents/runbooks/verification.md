@@ -39,8 +39,8 @@ pnpm vitest run plugins/prompt-default/test/prompt.test.ts
 # built-in /init scaffolding command
 pnpm vitest run plugins/commands-core/test/init.test.ts
 
-# TUI command handling
-pnpm vitest run apps/tui/test/commands.test.ts
+# kernel command registry / layered session commands
+pnpm vitest run packages/kernel/test/commands.test.ts packages/kernel/test/layered-commands.test.ts
 
 # kernel subagents; catalog coverage is in subagent-catalog.test.ts
 pnpm vitest run packages/kernel/test/subagent.test.ts
@@ -49,7 +49,7 @@ pnpm vitest run packages/kernel/test/subagent.test.ts
 Narrow a file to specific cases with a name pattern:
 
 ```sh
-pnpm vitest run apps/tui/test/commands.test.ts -t "case name"
+pnpm vitest run packages/kernel/test/commands.test.ts -t "case name"
 ```
 
 Prefer `@unagent/testkit` fakes (`FakeModel`, `say(...)`, test profiles) over
@@ -110,7 +110,7 @@ intentionally slow and can time out when the machine is loaded.
 When a full run reports a timeout or an isolated-looking failure:
 
 1. Rerun only the failing file in isolation first, for example
-   `pnpm vitest run apps/tui/test/commands.test.ts`.
+   `pnpm vitest run packages/kernel/test/commands.test.ts`.
 2. If it passes alone, treat load or test interaction as likely; do not edit
    unrelated code or loosen timeouts before reproducing the problem.
 3. If it still fails, debug that surface and add or update a regression test

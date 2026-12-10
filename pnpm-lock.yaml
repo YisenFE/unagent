@@ -89,9 +89,6 @@ importers:
       '@unagent/testkit':
         specifier: workspace:*
         version: link:packages/testkit
-      '@unagent/tui':
-        specifier: workspace:*
-        version: link:apps/tui
       jiti:
         specifier: ^2.7.0
         version: 2.7.0
@@ -189,34 +186,6 @@ importers:
         specifier: 1.9.0
         version: 1.9.0
     devDependencies:
-      '@unagent/testkit':
-        specifier: workspace:*
-        version: link:../../packages/testkit
-
-  apps/tui:
-    dependencies:
-      '@unagent/contracts':
-        specifier: workspace:*
-        version: link:../../packages/contracts
-      '@unagent/daemon':
-        specifier: workspace:*
-        version: link:../daemon
-      '@unagent/protocol':
-        specifier: workspace:*
-        version: link:../../packages/protocol
-    devDependencies:
-      '@unagent/kernel':
-        specifier: workspace:*
-        version: link:../../packages/kernel
-      '@unagent/plugin-approval-client':
-        specifier: workspace:*
-        version: link:../../plugins/approval-client
-      '@unagent/plugin-commands-core':
-        specifier: workspace:*
-        version: link:../../plugins/commands-core
-      '@unagent/plugin-multiagent-default':
-        specifier: workspace:*
-        version: link:../../plugins/multiagent-default
       '@unagent/testkit':
         specifier: workspace:*
         version: link:../../packages/testkit

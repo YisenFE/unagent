@@ -12,7 +12,7 @@ normal development: Node.js (>= 22.18) runs TypeScript sources directly.
 
 Core runtime shape:
 
-- `apps/tui`: terminal UI, input/rendering, daemon probe and launcher.
+- `apps/tui-rs`: Rust/Ratatui terminal UI (the only TUI) with daemon bootstrap and session selection.
 - `apps/daemon`: local RPC daemon, settings/model loading, plugin profile wiring.
 - `packages/contracts`: shared interfaces and event/command/tool contracts.
 - `packages/kernel`: sessions, agent tree, command bus, model calls, prompts, scripts.
@@ -39,10 +39,10 @@ Run one test file while iterating:
 
 ```sh
 pnpm vitest run plugins/prompt-default/test/prompt.test.ts
-pnpm vitest run apps/tui/test/commands.test.ts
+pnpm vitest run packages/kernel/test/commands.test.ts
 ```
 
-Useful applications are `pnpm tui` for the terminal UI and `pnpm daemon` for the daemon entry point. When model settings exist, run the smoke script directly with `node scripts/smoke-model.ts`.
+Useful applications are `pnpm tui` (builds/runs the Rust terminal UI) and `pnpm daemon` for the daemon entry point. When model settings exist, run the smoke script directly with `node scripts/smoke-model.ts`.
 
 For small changes, run the targeted test file plus `pnpm typecheck` and
 `pnpm lint`. For cross-package, plugin, daemon/TUI protocol, or session/event
@@ -83,7 +83,7 @@ When adding a user-visible action or event, inspect the full vertical slice:
 2. kernel behavior and event emission in `packages/kernel/src`
 3. RPC method/projection changes in `packages/protocol/src`
 4. daemon handlers in `apps/daemon/src/connection.ts`
-5. TUI state/rendering in `apps/tui/src`
+5. TUI state/rendering in `apps/tui-rs/src` (Rust); run its tests with `cargo test --manifest-path apps/tui-rs/Cargo.toml`
 6. tests at the lowest useful level plus integration coverage when behavior crosses processes
 
 Session events and the JSONL event log are important state/recovery boundaries.
@@ -205,7 +205,7 @@ carries the verified file map, traps and targeted commands.
 | `packages/kernel/src/**` | session, turn, agent tree/team, command bus, model call, pipeline, script, mounts | [`packages/kernel/AGENTS.md`](packages/kernel/AGENTS.md), then the [domain doc](.agents/domains/kernel-runtime/index.md) |
 | `packages/protocol/src/**` | RPC methods/notifications, peer framing, errors, socket/home paths, build hash | [Daemon RPC](.agents/domains/daemon-rpc/index.md) |
 | `apps/daemon/src/**` | startup, `connection.ts`, profile, `settings.toml`, model entries, attachments, restart/shutdown | [`apps/daemon/AGENTS.md`](apps/daemon/AGENTS.md), then the [domain doc](.agents/domains/daemon-rpc/index.md) |
-| `apps/tui/src/**` | terminal, raw input, screen/layout, markdown, render, menus/pickers, approvals, probe/launcher | [`apps/tui/AGENTS.md`](apps/tui/AGENTS.md), then the [TUI domain](.agents/domains/tui/index.md) |
+| `apps/tui-rs/src/**` | Rust/Ratatui TUI: input, layout/markdown, render, menus, approvals, RPC/transport, daemon bootstrap (`daemon.rs`), session picker (`session_picker.rs`) | [`apps/tui-rs/README.md`](apps/tui-rs/README.md); `cargo test --manifest-path apps/tui-rs/Cargo.toml` |
 | `plugins/*/src/**` | plugin, tool, service key, hook/stage, model provider, MCP, skill/package, workspace sandbox | [Plugins and tools](.agents/domains/plugins-and-tools/index.md) |
 | `plugins/prompt-default/**` | system prompt, `AGENTS.md` discovery, user-global instructions | Section 6 above; `plugins/prompt-default/src/agents-files.ts` |
 | `plugins/commands-core/**` | built-in slash commands such as `/init`, `/code`, `/workflow` | [Plugins and tools catalog](.agents/domains/plugins-and-tools/index.md#package-catalog) |

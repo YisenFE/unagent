@@ -1,7 +1,9 @@
+mod daemon;
 mod intro;
 mod markdown;
 mod model;
 mod rpc;
+mod session_picker;
 mod transport;
 mod ui;
 
@@ -31,10 +33,12 @@ struct Cli {
     cwd: Option<String>,
     session: Option<String>,
     pick_session: bool,
+    no_daemon: bool,
 }
 
 fn parse_args() -> Cli {
     let mut cli = Cli::default();
+    let mut positionals: Vec<String> = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -42,19 +46,27 @@ fn parse_args() -> Cli {
             "--cwd" => cli.cwd = args.next(),
             "--session" => cli.session = args.next(),
             "--pick-session" => cli.pick_session = true,
+            "--no-daemon" => cli.no_daemon = true,
             "--help" | "-h" => {
-                println!("unagent-ratatui\n\n--socket <path>\n--cwd <path>\n--session <id>\n--pick-session");
+                println!("unagent (Ratatui TUI)\n\nUsage: unagent [options] [session-id]\n       unagent resume [session-id]\n\nOptions:\n  --cwd <path>     working directory for a new session (default: current dir)\n  --socket <path>  daemon socket/pipe endpoint\n  --session <id>   resume a specific session\n  --pick-session   choose a session from a list\n  --no-daemon      do not auto-start the daemon\n  -h, --help       show this help");
                 std::process::exit(0);
             }
+            other if !other.starts_with('-') => positionals.push(other.to_string()),
             _ => {}
         }
     }
+    if let Some(first) = positionals.first() {
+        if first == "resume" {
+            if let Some(id) = positionals.get(1) {
+                cli.session = Some(id.clone());
+            } else {
+                cli.pick_session = true;
+            }
+        } else {
+            cli.session = Some(first.clone());
+        }
+    }
     cli
-}
-
-fn default_socket_path() -> String {
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    format!("{home}/.unagent/daemon.sock")
 }
 
 enum ConnectionEvent {
@@ -136,8 +148,8 @@ fn install_panic_hook() {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let cli = parse_args();
-    let socket_path = cli.socket.clone().unwrap_or_else(default_socket_path);
+    let mut cli = parse_args();
+    let socket_path = cli.socket.clone().unwrap_or_else(daemon::default_socket);
     let cwd = cli
         .cwd
         .clone()
@@ -147,6 +159,18 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .map(|p| p.display().to_string())
         })
         .unwrap_or_else(|| ".".to_string());
+
+    if !cli.no_daemon {
+        if let Err(message) = daemon::ensure_daemon(&socket_path) {
+            eprintln!("unagent: {message}");
+        }
+    }
+
+    if cli.pick_session && cli.session.is_none() {
+        if let Some(id) = session_picker::pick(&socket_path, &cwd) {
+            cli.session = Some(id);
+        }
+    }
 
     let (mut reader, mut writer) = rpc::connect(&socket_path)?;
     rpc::initialize(&mut reader, &mut writer)?;

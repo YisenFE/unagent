@@ -1,6 +1,6 @@
 # Daemon RPC, profile, and process lifecycle
 
-This domain owns the headless daemon (`apps/daemon`), its JSON-RPC contract and transport (`packages/protocol`), `settings.toml`/plugin-profile wiring, the unix-socket and restart-safety machinery, and the **boundary** client/probe/launcher code in `apps/tui`. TUI rendering, input and app-state internals belong to the TUI domain.
+This domain owns the headless daemon (`apps/daemon`), its JSON-RPC contract and transport (`packages/protocol`), `settings.toml`/plugin-profile wiring, and the unix-socket and restart-safety machinery. The TypeScript TUI (`apps/tui`) was removed; the Rust client (`apps/tui-rs`) now owns the boundary client: `src/rpc.rs` (JSON-RPC), `src/transport.rs` (Unix socket / Windows pipe), `src/daemon.rs` (ensure/start the daemon) and `src/session_picker.rs`. The detailed `apps/tui/src/*` references later in this page describe the removed TypeScript implementation as design history. The build/settings stale-probe and TTY confirmation restart flow from `daemon-probe.ts`/`daemon-launcher.ts` is not yet ported: the Rust bootstrap starts a daemon only when none is reachable, so restart a stale daemon manually with `pnpm daemon`.
 
 ## Capabilities
 
@@ -83,7 +83,7 @@ TUI orchestration boundary (TUI domain owns UI copy/prompts):
 - Daemon package tests live in `apps/daemon/test/`; run the protocol vertical slice with `pnpm vitest run apps/daemon/test/daemon.test.ts`. Sibling files cover `settings`, `settings-policy`, `settings-write`, `model-entries`, `provider-settings`, `agent-settings`, `mcp-settings`, and `session-list`.
 - `daemon.test.ts` boots the real `startServer` through `startTestDaemon` in `test/support/daemon.ts` on a temp socket, but builds the kernel from a small test plugin set with `FakeModel` and `MemorySessionStore` — **not** `defaultProfile`. It covers socket mode `0600`, initialize/version gating, attached-client counting and shutdown protection, streaming/interrupt, disconnect-survives-turn plus seq replay, concurrent approval responses, subagent `agent.changed`, and restart resume/resync snapshots.
 - `settings-policy.test.ts` pins which TOML keys are ignored by the restart hash (`max_script_calls`, `script_hint_after`) versus retained (`max_steps`, approval).
-- Launcher/probe orchestration and confirmation behavior are tested on the TUI side in `apps/tui/test/daemon-launcher.test.ts` and documented by the [TUI domain](../tui/index.md). The Daemon RPC domain owns timeout and shutdown safety semantics, including attachment counts, `canShutdown`, force shutdown, and the server-side enforcement boundary; the TUI domain owns confirmation copy, TTY behavior, and prompt/menu UX.
+- Launcher/probe orchestration and confirmation behavior are tested on the TUI side in `apps/tui/test/daemon-launcher.test.ts` ; the Rust client now owns the boundary under `apps/tui-rs` (see its README). The Daemon RPC domain owns timeout and shutdown safety semantics, including attachment counts, `canShutdown`, force shutdown, and the server-side enforcement boundary; the TUI domain owns confirmation copy, TTY behavior, and prompt/menu UX.
 
 ## Change surfaces
 

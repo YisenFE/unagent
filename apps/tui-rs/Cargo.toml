@@ -3,7 +3,7 @@ name = "unagent-tui"
 version = "0.0.0"
 edition = "2021"
 publish = false
-description = "Parallel Ratatui client for unAgent; intended to reach parity with apps/tui"
+description = "unAgent terminal client (Rust/Ratatui)"
 
 [dependencies]
 ratatui = "0.29"
@@ -28,6 +28,7 @@ windows-sys = { version = "0.59", features = [
     "Win32_System_IO",
     "Win32_System_Threading",
 ] }
+sha2 = "0.10"
 
 # Keep local iteration rebuilds quick while avoiding unoptimized string/layout
 # hot paths in the interactive TUI.

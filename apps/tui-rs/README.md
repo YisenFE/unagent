@@ -1,34 +1,37 @@
-# unAgent Ratatui client
+# unAgent TUI (Rust/Ratatui)
 
-Parallel Rust/Ratatui TUI. The TypeScript client in `apps/tui` remains the default until this client has feature parity.
+The sole terminal client for unAgent: a Rust + Ratatui UI over the local Node daemon.
 
 ## Run from the repository
 
-Install stable Rust (<https://rustup.rs>), then either:
+Install Node >= 22.18 (the daemon runs `apps/daemon` directly from TypeScript) and stable Rust.
 
-```sh
-pnpm tui:ratatui
-```
+    pnpm install
+    pnpm tui            # builds and runs the Rust client via cargo
 
-or:
+The client ensures the daemon is running: if no endpoint accepts connections it spawns
+`node apps/daemon/src/main.ts --socket <endpoint>` detached, appends output to
+`~/.unAgent/daemon.log`, and waits for the endpoint. Pass `--no-daemon` to skip this and
+start the daemon yourself with `pnpm daemon`. A prebuilt binary can be selected with
+`UNAGENT_RATATUI_BIN=/path/to/unagent-tui`.
 
-```sh
-pnpm unagent --ui ratatui
-```
+## CLI
 
-The Node entry still handles argument parsing, daemon startup and (temporarily) the session picker, then launches this crate. During development it always runs `cargo run` so Rust edits are rebuilt. Packaged distributions can set `UNAGENT_RATATUI_BIN=/path/to/unagent-tui` to launch a native binary directly.
+    unagent [options] [session-id]
+    unagent resume [session-id]
 
-## Current scope
+Options: `--cwd <path>` (defaults to the current directory), `--socket <path>`,
+`--session <id>`, `--pick-session` (numbered chooser), `--no-daemon`, `-h`.
 
-The Ratatui client now connects to the daemon socket and implements the core conversation loop:
+The default endpoint is `$UNAGENT_HOME/daemon.sock` (or `~/.unAgent/daemon.sock`); on
+Windows x64 it is the named pipe matching `packages/protocol/src/paths.ts`.
 
-- JSON-RPC `initialize` and `session.create` / `session.resume`;
-- newline-delimited event stream reader;
-- snapshot/event replay and live `session.event` / `session.delta` / `session.reasoning`;
-- plain-text transcript rendering for user/assistant messages, reasoning fallback, tool calls/results, turn state and errors;
-- basic single-line UTF-8-aware composer, submit, interrupt and Ctrl-C twice to exit;
-- `y` / `a` / `n` approval responses;
-- transcript scrolling with wheel, arrow, PageUp/PageDown;
-- alternate screen and terminal restoration/panic hook.
+## Develop
 
-Markdown is intentionally plain text for this parity slice; rendering will be replaced by the new block/markdown design. Not ported yet: slash-command menus, local command actions, Rust session picker, subagent/team panels, rich status/model/context footer, syntax-highlighted args/results, and collapsible blocks.
+    cargo test --manifest-path apps/tui-rs/Cargo.toml
+    cargo clippy --manifest-path apps/tui-rs/Cargo.toml --all-targets
+    cargo fmt --manifest-path apps/tui-rs/Cargo.toml
+
+Modules: `main` (CLI/run loop), `ui` (rendering/input), `model` (state/events),
+`markdown` (rendering/highlight), `rpc` (JSON-RPC), `transport` (Unix socket / Windows
+pipe), `daemon` (bootstrap), `session_picker` (pre-TUI chooser), `intro`.
