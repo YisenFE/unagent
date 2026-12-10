@@ -8,43 +8,15 @@ import { EMPTY_MOUNTS, type MountRegistry } from '../mounts/registry.ts';
 import { MountTable, type MountRef } from '../mounts/table.ts';
 import { ToolPipeline, type ScriptHost } from '../tools/pipeline.ts';
 import { createScriptHost } from '../scripts/host.ts';
-import { latestPolicy, normalizePolicy } from '../tools/session-policy.ts';
+import { effectiveApprovalMode, effectiveApprovalPolicyValue, latestPolicy, normalizePolicy } from '../tools/session-policy.ts';
 import { isWorkflowTurn } from '../scripts/workflow.ts';
 import { runTurn } from './turn.ts';
 import { ModelSwitcher } from './model-switch.ts';
 import { latestPresentation } from './directory.ts';
+import { DEFAULT_SESSION_CONFIG, type SessionConfig } from './config.ts';
 
-export interface SessionConfig {
-  approvalTimeoutMs: number;
-  spillChars: number;
-  /** Requests estimated above this size fail the turn instead of being sent. The daemon injects the selected model's window. */
-  maxContextTokens: number;
-  /** Calls one run_script may make; null means no limit. */
-  maxScriptCalls: number | null;
-  /** Direct read-only calls in a turn after which a result suggests run_script; 0 turns it off. */
-  scriptHintEvery: number;
-  /**
-   * Per-turn model-request cap resolved when the session is created. Omitted
-   * when the operator setting is absent so the loop plugin's own config
-   * (including profile-file config) stays authoritative; an explicit null
-   * means unlimited and overrides that default.
-   */
-  maxSteps?: number | null;
-  /**
-   * Approval mode seeded from fresh operator settings for a new session.
-   * Omitted when the profile supplies no session default; the approver
-   * service's mode applies. A user policy in the log always wins on resume.
-   */
-  approvalMode?: SessionApprovalMode;
-}
-
-export const DEFAULT_SESSION_CONFIG: SessionConfig = {
-  approvalTimeoutMs: 5 * 60_000,
-  spillChars: 30_000,
-  maxContextTokens: 1_000_000,
-  maxScriptCalls: null,
-  scriptHintEvery: 8,
-};
+export { DEFAULT_SESSION_CONFIG };
+export type { SessionConfig };
 
 export type SessionState = 'idle' | 'running' | 'closed';
 
@@ -136,7 +108,7 @@ export class Session {
     // settings-derived mode seed stays separate so info().sessionApproval does
     // not present a fresh baseline as a user change.
     this.approvalPolicyValue = latestPolicy(init.log.events);
-    this.approvalModeSeed = init.config.approvalMode ?? null;
+    this.approvalModeSeed = init.config.approvalMode;
     this.presentationValue = latestPresentation(init.log.events) ?? 'native';
     this.modelSwitch = new ModelSwitcher({
       scope: init.scope, log: init.log, contextLimit: init.config.maxContextTokens,
@@ -151,7 +123,7 @@ export class Session {
     this.pipeline = new ToolPipeline({
       scope: init.scope, log: init.log, sessionId: init.id, cwd: init.cwd, workspace: init.workspace,
       approvalTimeoutMs: init.config.approvalTimeoutMs, spillChars: init.config.spillChars, now: init.now ?? Date.now,
-      sessionPolicy: () => this.effectiveApprovalPolicy(),
+      sessionPolicy: () => effectiveApprovalPolicyValue(this.approvalPolicyValue, this.approvalModeSeed),
       teamTools: init.teamTools ?? new Set(),
       spawnHandle: init.spawnHandle ?? NO_SPAWN,
       spawnRisk: init.spawnRisk ?? (() => 'low'),
@@ -190,14 +162,14 @@ export class Session {
     const model = this.init.scope.tryGet('model');
     const approver = this.init.scope.tryGet('approver');
     const policy = approver === undefined ? null : (approver.describe?.() ?? { mode: 'custom', allowTools: [], denyTools: [] });
-    // The settings-derived seed / user override changes the effective mode even
-    // though the approver service itself was built at daemon startup.
-    const effectiveMode = this.approvalPolicyValue?.mode ?? this.approvalModeSeed ?? policy?.mode;
+    // The seed/user override changes the effective mode even though the approver
+    // service itself was built at daemon startup.
+    const effectiveMode = effectiveApprovalMode(this.approvalPolicyValue?.mode, this.approvalModeSeed, policy?.mode);
     const effort = this.modelSwitch.effort();
     return {
       model: model?.displayName ?? model?.id ?? 'none',
       reasoning: typeof effort === 'string' ? effort : (model?.reasoning ?? null),
-      approval: policy === null || effectiveMode === undefined ? policy : { ...policy, mode: effectiveMode },
+      approval: policy === null ? null : { ...policy, mode: effectiveMode ?? policy.mode },
       sessionApproval: this.approvalPolicyValue,
       contextLimit: this.modelSwitch.contextLimit(),
       presentation: this.presentationValue,
@@ -281,18 +253,6 @@ export class Session {
   /** The user's approval override for this session, or null when the profile policy applies unchanged. */
   approvalPolicy(): SessionApprovalPolicy | null {
     return this.approvalPolicyValue;
-  }
-
-  /**
-   * Policy handed to the approval pipeline: the logged user override when one
-   * exists, otherwise the settings-derived mode seed (empty lists, so the
-   * approver's baseline allow/deny lists stay in force).
-   */
-  effectiveApprovalPolicy(): SessionApprovalPolicy | null {
-    if (this.approvalPolicyValue !== null) return this.approvalPolicyValue;
-    return this.approvalModeSeed === null
-      ? null
-      : { mode: this.approvalModeSeed, allowTools: [], denyTools: [] };
   }
 
   /**
@@ -409,7 +369,7 @@ export class Session {
         maxContextTokens: this.modelSwitch.contextLimit(),
         signal: this.turnAbort.signal, onDelta: (turnId, text) => this.publish({ kind: 'delta', turnId, text }),
         onReasoning: (turnId, text) => this.publish({ kind: 'reasoning', turnId, text }),
-        sessionPolicy: () => this.effectiveApprovalPolicy(),
+        sessionPolicy: () => effectiveApprovalPolicyValue(this.approvalPolicyValue, this.approvalModeSeed),
         reasoningEffort: () => this.modelSwitch.effort(),
         workflowMode: () => this.workflowTurn,
         presentation: () => this.presentationValue,

@@ -1,0 +1,39 @@
+import type { SessionApprovalMode } from '@unagent/contracts';
+
+/**
+ * Runtime limits resolved when a session is created and captured in its
+ * `session/created.runtimeConfig`; a resume replays the snapshot instead of
+ * the current operator settings.
+ */
+export interface SessionConfig {
+  approvalTimeoutMs: number;
+  spillChars: number;
+  /** Requests estimated above this size fail the turn instead of being sent. The daemon injects the selected model's window. */
+  maxContextTokens: number;
+  /** Calls one run_script may make; null means no limit. */
+  maxScriptCalls: number | null;
+  /** Direct read-only calls in a turn after which a result suggests run_script; 0 turns it off. */
+  scriptHintEvery: number;
+  /**
+   * Per-turn model-request cap resolved when the session is created. Omitted
+   * when the operator setting is absent so the loop plugin's own config
+   * (including profile-file config) stays authoritative; an explicit null
+   * means unlimited and overrides that default.
+   */
+  maxSteps?: number | null;
+  /**
+   * Approval mode seeded from fresh operator settings for a new session; null
+   * when the profile supplies no session default. A user policy in the log
+   * always wins on resume.
+   */
+  approvalMode: SessionApprovalMode | null;
+}
+
+export const DEFAULT_SESSION_CONFIG: SessionConfig = {
+  approvalTimeoutMs: 5 * 60_000,
+  spillChars: 30_000,
+  maxContextTokens: 1_000_000,
+  maxScriptCalls: null,
+  scriptHintEvery: 8,
+  approvalMode: null,
+};

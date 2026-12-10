@@ -39,7 +39,7 @@ export interface SessionRuntimeConfig {
    * service's own mode then applies. User changes are logged separately as
    * approval/policy-changed and take precedence on replay.
    */
-  approvalMode?: SessionApprovalMode;
+  approvalMode?: SessionApprovalMode | null;
 }
 
 export interface SessionEventMap {

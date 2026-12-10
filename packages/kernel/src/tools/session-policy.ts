@@ -26,3 +26,23 @@ export const latestPolicy = (events: readonly SessionEvent[]): SessionApprovalPo
   for (const event of events) if (event.type === 'approval/policy-changed') policy = event.policy;
   return policy;
 };
+
+/**
+ * The non-logged policy a fresh settings `approval.mode` seed contributes.
+ * Empty lists keep the approver service's baseline allow/deny lists in force.
+ */
+export const seededApprovalPolicy = (mode: SessionApprovalMode | null): SessionApprovalPolicy | null =>
+  mode === null ? null : { mode, allowTools: [], denyTools: [] };
+
+/** Policy the approval pipeline should use: logged user override, else settings seed. */
+export const effectiveApprovalPolicyValue = (
+  user: SessionApprovalPolicy | null,
+  seedMode: SessionApprovalMode | null,
+): SessionApprovalPolicy | null => user ?? seededApprovalPolicy(seedMode);
+
+/** Status-display mode: user override > settings seed > approver service baseline. */
+export const effectiveApprovalMode = (
+  userMode: string | undefined,
+  seedMode: SessionApprovalMode | null,
+  baselineMode: string | undefined,
+): string | undefined => userMode ?? seedMode ?? baselineMode;
