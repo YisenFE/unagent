@@ -1,8 +1,9 @@
 import { resolve } from 'node:path';
 import { configObject, configString, definePlugin, type McpServerSpec } from '@unagent/contracts';
-import { syncCommands } from './commands.ts';
+import { skillCommandDefinition, syncCommands } from './commands.ts';
 import { PackageManager } from './manager.ts';
 import { createPluginCommand } from './menus.ts';
+import { registerProjectSkills } from './project-skills.ts';
 import { createSkillTool, skillsSection } from './skills.ts';
 
 export { PackageManager, type CatalogEntry } from './manager.ts';
@@ -35,7 +36,11 @@ export const packagesLocal = definePlugin<PackagesLocalConfig>({
     const packageCommands = syncCommands(manager, commands);
     ctx.effect(() => ctx.get('tools').register(createSkillTool(manager)));
     ctx.effect(() => commands.register(createPluginCommand(manager)));
-    ctx.section(() => skillsSection(manager));
+    ctx.section((input) => skillsSection(manager, input.cwd));
+    ctx.hook('session/ready', async (input, next) => {
+      await registerProjectSkills(input.commands, input.cwd, skillCommandDefinition).catch(() => undefined);
+      await next(input);
+    });
     await packageCommands.sync();
     ctx.effect(() => manager.onChange(() => packageCommands.sync()));
     ctx.effect(() => packageCommands.dispose);

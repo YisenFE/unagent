@@ -26,3 +26,24 @@ export const createCommandRegistry = (): CommandRegistry => {
     list: () => [...commands].sort((a, b) => a.name.localeCompare(b.name)),
   };
 };
+
+/**
+ * A session-local command registry layered over the shared profile/root
+ * registry. Registrations go to the local layer; lookups fall back to the
+ * parent, and list merges both with local commands winning name collisions.
+ * This lets cwd-scoped contributions (project skills) exist for one session.
+ */
+export const layeredCommandRegistry = (parent: CommandRegistry): CommandRegistry => {
+  const local = createCommandRegistry();
+  return {
+    register: (command) => local.register(command),
+    get: (name) => local.get(name) ?? parent.get(name),
+    list: () => {
+      const localCommands = local.list();
+      const localNames = new Set(localCommands.map((command) => command.name));
+      return [...parent.list().filter((command) => !localNames.has(command.name)), ...localCommands].sort((a, b) =>
+        a.name.localeCompare(b.name),
+      );
+    },
+  };
+};;

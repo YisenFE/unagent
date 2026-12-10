@@ -10,6 +10,8 @@ import { upgradeLog } from '../log/format.ts';
 import { recoverLog, type RecoveryResult } from './recovery.ts';
 import { Session, type SessionConfig } from './session.ts';
 import { filteredToolRegistry, layeredToolRegistry } from '../tools/registry.ts';
+import { layeredCommandRegistry } from '../commands/registry.ts';
+import { runWaterfall } from '../host/hooks.ts';
 import type { Composition, PreparedCatalog } from './catalog.ts';
 import { AgentTree, type ChildPlan } from './agent-tree.ts';
 import type { MountRegistry } from '../mounts/registry.ts';
@@ -226,6 +228,9 @@ export class SessionManager {
 
   protected async start(id: SessionId, log: EventLog, cwd: string, lineage: Lineage, config: SessionConfig): Promise<Session> {
     const scope = this.profile.fork(id);
+    // Session-local commands layered over the shared profile/root registry, so
+    // cwd-scoped contributions (project skills) never leak into other sessions.
+    scope.defer(scope.provide('commands', layeredCommandRegistry(scope.get('commands'))));
     try {
       await this.compose(scope, lineage);
     } catch (error) {
@@ -234,6 +239,18 @@ export class SessionManager {
     }
     const provider = requireContract('workspace', scope.tryGet('workspace'), WORKSPACE_CONTRACTS, ['open'], 'add workspace-local to the profile');
     const workspace = await provider.open(cwd);
+    // Let profile plugins contribute session-scoped commands before the session
+    // is served; a contributor failure must not prevent the session from starting.
+    try {
+      await runWaterfall(
+        scope,
+        'session/ready',
+        { sessionId: id, cwd: workspace.root, commands: scope.get('commands') },
+        async () => undefined,
+      );
+    } catch {
+      // Session command contributions are best-effort; the shared commands remain.
+    }
     // `spawn` runs only after construction, so the closure never sees an unassigned binding.
     const session: Session = new Session({
       id, scope, log, cwd: workspace.root, workspace, config, now: this.now,

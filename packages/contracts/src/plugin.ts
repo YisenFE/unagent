@@ -68,6 +68,22 @@ export interface ToolExecution {
 /** Waterfall hooks: each handler must call `next` or it short-circuits the chain. */
 export interface WaterfallHooks {
   'tool/execute': { input: ToolExecution; output: ToolResult };
+  /**
+   * Fired once per session after its workspace is opened and the session-local
+   * command layer is in place. Plugins may register session-scoped commands
+   * (for example project skills) into commands. The kernel awaits the chain
+   * before serving the session, so the first command.list includes them.
+   */
+  'session/ready': { input: SessionReadyInput; output: void };
+}
+
+/** Payload of the session/ready waterfall hook. */
+export interface SessionReadyInput {
+  sessionId: SessionId;
+  /** Real workspace root (the resolved session cwd). */
+  cwd: string;
+  /** Session-layered registry: shared parent commands plus this session's own. */
+  commands: CommandRegistry;
 }
 export type WaterfallHandler<K extends keyof WaterfallHooks> = (
   input: WaterfallHooks[K]['input'],

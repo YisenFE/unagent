@@ -80,7 +80,7 @@ Workspace naming: directory `plugins/<kebab-name>` → package `@unagent/plugin-
 | Approval enforcement | `plugins/approval-auto`, `plugins/approval-client` |
 | Model providers, mapping, SSE, discovery | `plugins/model-anthropic`, `plugins/model-openai-compat`, `plugins/model-source-http` |
 | MCP servers/tools/OAuth | `plugins/mcp-client/src/` |
-| Skills `SKILL.md`, package installs, marketplace sources | `plugins/packages-local/src/skills.ts`, `src/manager.ts` |
+| Skills `SKILL.md`, package installs, marketplace sources, project skill auto-discovery | `plugins/packages-local/src/skills.ts`, `src/project-skills.ts`, `src/manager.ts` |
 | Session persistence/recovery | `plugins/store-jsonl/src/jsonl-store.ts` |
 | Model-written plugin storage/execution | `plugins/plugin-store-local`, `plugins/plugin-runner-node` |
 | Context projection, compaction, loop, multiagent | `plugins/context-default`, `plugins/compaction`, `plugins/loop-default`, `plugins/multiagent-default` |

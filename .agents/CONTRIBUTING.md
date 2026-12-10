@@ -13,7 +13,7 @@ This file owns how unAgent's repository-level agent knowledge is organized and m
 | Hard-to-reverse, surprising, real-trade-off decisions | `.agents/adr/NNNN-kebab-slug.md` |
 | Business/operator terminology and synonyms | `.agents/contexts/<context>/CONTEXT.md` |
 | Package-local commands, traps and conventions | `<package>/AGENTS.md` |
-| Reusable task workflows and resources | `.agents/skills/<name>/SKILL.md` (planned auto-discovery) |
+| Reusable task workflows and resources | `.agents/skills/<name>/SKILL.md` (auto-discovered with `skills/` and `.claude/skills/`; exposed as `project:<name>` commands for the session) |
 
 Do not create empty directories or placeholder indexes. Create the first real document that justifies a zone.
 

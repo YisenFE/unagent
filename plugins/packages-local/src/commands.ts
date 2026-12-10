@@ -22,7 +22,7 @@ const fromCommand = (command: PackageCommand): CommandDefinition => ({
 });
 
 /** A skill as a slash command: a short prompt that asks the model to load it with the skill tool, so the transcript stays readable. */
-const fromSkill = (skill: Skill): CommandDefinition => ({
+export const skillCommandDefinition = (skill: Skill): CommandDefinition => ({
   name: skill.id,
   description: skill.description === '' ? `Use the ${skill.id} skill` : skill.description.slice(0, 200),
   argumentHint: '[task]',
@@ -48,7 +48,7 @@ export const syncCommands = (manager: PackageManager, registry: CommandRegistry)
     const enabled = await manager.enabled();
     dispose();
     for (const { record, components } of enabled) {
-      for (const definition of [...components.commands.map(fromCommand), ...components.skills.map(fromSkill)]) {
+      for (const definition of [...components.commands.map(fromCommand), ...components.skills.map(skillCommandDefinition)]) {
         try {
           registered.push(registry.register(definition));
         } catch (error) {
