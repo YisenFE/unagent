@@ -441,7 +441,6 @@ fn draw_agent_view(frame: &mut Frame, app: &mut App, area: Rect) {
         &app.expanded_blocks,
         &view.running_tools,
         &view.nested_tools,
-        app.tick,
     );
     let block_spans = rendered.blocks;
     let copy_targets = rendered.copies;
@@ -482,7 +481,14 @@ fn draw_agent_view(frame: &mut Frame, app: &mut App, area: Rect) {
 
     record_copy_regions(app, copy_targets, &range, area);
 
-    let visible_content = content[range.clone()].to_vec();
+    let mut visible_content = content[range.clone()].to_vec();
+    apply_tool_shimmer(
+        &mut visible_content,
+        range.start,
+        prefix,
+        &rendered.shimmer,
+        app.tick,
+    );
     frame.render_widget(Paragraph::new(visible_content), area);
     paint_transcript_selection(frame, app, area, &range);
 }
@@ -935,6 +941,8 @@ struct RenderedRows {
     lines: Vec<Line<'static>>,
     blocks: Vec<(String, usize, usize)>,
     copies: Vec<crate::markdown::CopyTarget>,
+    /// Running tool headers as (line index inside `lines`, tool name).
+    shimmer: Vec<(usize, String)>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -945,11 +953,11 @@ fn render_transcript_rows(
     expanded_blocks: &std::collections::HashSet<String>,
     running_tools: &std::collections::HashSet<String>,
     nested_tools: &std::collections::HashSet<String>,
-    tick: usize,
 ) -> RenderedRows {
     let mut content = Vec::new();
     let mut block_spans = Vec::new();
     let mut copy_targets = Vec::new();
+    let mut shimmer_targets: Vec<(usize, String)> = Vec::new();
 
     for row in rows {
         let start = offset + content.len();
@@ -1009,15 +1017,21 @@ fn render_transcript_rows(
                     .block_id
                     .as_ref()
                     .is_some_and(|id| nested_tools.contains(id));
+                let header_index = content.len();
                 let (lines, params_span, result_span) = render_tool_row(
                     &row.text,
                     width,
                     params_expanded,
                     result_expanded,
-                    tool_running,
                     tool_nested,
-                    tick,
                 );
+                if tool_running {
+                    // The name is the second span of the header line; remember it
+                    // so the per-frame shimmer pass can repaint just this name.
+                    if let Some(name) = lines.first().and_then(|line| line.spans.get(1)) {
+                        shimmer_targets.push((header_index, name.content.to_string()));
+                    }
+                }
                 if let Some(id) = &block_id {
                     if let Some((relative_start, relative_end)) = params_span {
                         block_spans.push((
@@ -1066,6 +1080,7 @@ fn render_transcript_rows(
         lines: content,
         blocks: block_spans,
         copies: copy_targets,
+        shimmer: shimmer_targets,
     }
 }
 
@@ -1090,11 +1105,10 @@ fn transcript_fingerprint(app: &App, width: usize, prefix: usize) -> u64 {
     let mut nested = app.nested_tools.iter().collect::<Vec<_>>();
     nested.sort();
     nested.hash(&mut hasher);
-    // Tick only changes tool shimmer; use a coarse phase so the whole transcript
-    // cache does not miss on every animation frame.
-    if !app.running_tools.is_empty() {
-        (app.tick / 6).hash(&mut hasher);
-    }
+    // The sweep is repainted per frame on only the visible running tool names, so
+    // tick is intentionally absent: the cached transcript (including markdown
+    // layout) stays valid across animation frames instead of being rebuilt at a
+    // coarse ~3 Hz phase.
     hasher.finish()
 }
 
@@ -1125,6 +1139,7 @@ fn draw_transcript(frame: &mut Frame, app: &mut App, area: Rect) {
             lines: cache.lines.clone(),
             blocks: cache.blocks.clone(),
             copies: cache.copies.clone(),
+            shimmer: cache.shimmer.clone(),
         }
     } else {
         let rendered = render_transcript_rows(
@@ -1134,13 +1149,13 @@ fn draw_transcript(frame: &mut Frame, app: &mut App, area: Rect) {
             &app.expanded_blocks,
             &app.running_tools,
             &app.nested_tools,
-            app.tick,
         );
         app.transcript_render_cache = Some(TranscriptRenderCache {
             fingerprint,
             lines: rendered.lines.clone(),
             blocks: rendered.blocks.clone(),
             copies: rendered.copies.clone(),
+            shimmer: rendered.shimmer.clone(),
         });
         rendered
     };
@@ -1225,7 +1240,14 @@ fn draw_transcript(frame: &mut Frame, app: &mut App, area: Rect) {
 
     record_copy_regions(app, copy_targets, &range, area);
 
-    let visible_content = content[range.clone()].to_vec();
+    let mut visible_content = content[range.clone()].to_vec();
+    apply_tool_shimmer(
+        &mut visible_content,
+        range.start,
+        prefix,
+        &rendered_rows.shimmer,
+        app.tick,
+    );
     frame.render_widget(Paragraph::new(visible_content), area);
     paint_transcript_selection(frame, app, area, &range);
 }
@@ -1342,6 +1364,36 @@ fn shimmer_tool_name(name: &str, tick: usize) -> Vec<Span<'static>> {
     shimmer_text(name, tick, (192, 132, 252), true)
 }
 
+/// Repaint the sweep on running tool names in the visible slice only.
+///
+/// `targets` are `(line index inside the rendered rows, name)`. The cached
+/// transcript keeps a static name span, so the expensive layout/markdown render
+/// stays tick-independent; this per-frame pass touches just the few running
+/// tools that are actually on screen and gives a smooth full-rate sweep.
+fn apply_tool_shimmer(
+    visible: &mut [Line<'static>],
+    range_start: usize,
+    prefix: usize,
+    targets: &[(usize, String)],
+    tick: usize,
+) {
+    for (rel_index, name) in targets {
+        let absolute = prefix + rel_index;
+        if absolute < range_start {
+            continue;
+        }
+        let local = absolute - range_start;
+        let Some(line) = visible.get_mut(local) else {
+            continue;
+        };
+        // Header layout is [marker "⏺ ", name, ...optional approval].
+        if line.spans.len() >= 2 {
+            let shimmer = shimmer_tool_name(name, tick);
+            line.spans.splice(1..2, shimmer);
+        }
+    }
+}
+
 fn shimmer_text(text: &str, tick: usize, base: (u8, u8, u8), bold: bool) -> Vec<Span<'static>> {
     let chars = text.chars().collect::<Vec<_>>();
     let sweep_width = (chars.len() + 5) as f32;
@@ -1373,9 +1425,7 @@ fn render_tool_row(
     width: usize,
     params_expanded: bool,
     result_expanded: bool,
-    running: bool,
     nested: bool,
-    tick: usize,
 ) -> (
     Vec<Line<'static>>,
     Option<(usize, usize)>,
@@ -1404,14 +1454,12 @@ fn render_tool_row(
     }
 
     let mut title_spans = vec![Span::styled("⏺ ", Style::default().magenta())];
-    if running {
-        title_spans.extend(shimmer_tool_name(name, tick));
-    } else {
-        title_spans.push(Span::styled(
-            name.to_string(),
-            Style::default().bold().magenta(),
-        ));
-    }
+    // Static base name. Callers repaint the running name with the per-frame
+    // sweep via apply_tool_shimmer, keeping the cached transcript tick-free.
+    title_spans.push(Span::styled(
+        name.to_string(),
+        Style::default().bold().magenta(),
+    ));
     if let Some(approval) = approval_lines.first() {
         title_spans.push(Span::styled(
             format!("  · {approval}"),
@@ -2006,7 +2054,6 @@ mod tests {
             &HashSet::new(),
             &HashSet::new(),
             &HashSet::new(),
-            0,
         );
         let text = rendered
             .lines
@@ -2015,6 +2062,121 @@ mod tests {
             .collect::<String>();
 
         assert!(text.contains("[+] Thinking for 1.2s"));
+    }
+
+    #[test]
+    fn running_tool_name_is_static_in_cache_and_shimmer_applied_per_frame() {
+        use std::collections::HashSet;
+
+        let rows = vec![Row {
+            text: "⏺ shell echo hello".to_string(),
+            tone: crate::model::Tone::Tool,
+            kind: RowKind::Tool,
+            block_id: Some("tool-1".to_string()),
+            duration_ms: None,
+        }];
+        let mut running = HashSet::new();
+        running.insert("tool-1".to_string());
+        let empty = HashSet::new();
+
+        let rendered = super::render_transcript_rows(&rows, 120, 0, &empty, &running, &empty);
+        // The cache records the running header target and keeps one static name span.
+        assert_eq!(rendered.shimmer, vec![(0, "shell".to_string())]);
+        let header = &rendered.lines[0];
+        assert_eq!(header.spans[0].content, "⏺ ");
+        assert_eq!(header.spans[1].content, "shell");
+        assert_eq!(header.spans.len(), 2);
+
+        let colors_at = |tick: usize| -> Vec<Option<ratatui::style::Color>> {
+            let mut visible = rendered.lines.clone();
+            super::apply_tool_shimmer(&mut visible, 0, 0, &rendered.shimmer, tick);
+            let line = &visible[0];
+            assert_eq!(
+                line.spans[1..]
+                    .iter()
+                    .map(|s| s.content.as_ref())
+                    .collect::<String>(),
+                "shell"
+            );
+            line.spans[1..].iter().map(|s| s.style.fg).collect()
+        };
+
+        let tick0 = colors_at(0);
+        let tick21 = colors_at(21);
+        let tick42 = colors_at(42);
+        assert_eq!(tick0.len(), "shell".chars().count());
+        // The sweep moves with the tick and wraps after its 42-tick cycle.
+        assert_ne!(tick0, tick21);
+        assert_eq!(tick0, tick42);
+    }
+
+    #[test]
+    fn transcript_fingerprint_is_independent_of_tick_for_shimmer() {
+        use std::os::unix::net::UnixStream;
+
+        use serde_json::json;
+
+        use crate::model::{App, Tone};
+
+        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let mut app = App::new("/tmp".to_string(), writer, json!({}));
+        app.running_tools.insert("tool-1".to_string());
+        app.rows.push(Row {
+            text: "⏺ shell echo hello".to_string(),
+            tone: Tone::Tool,
+            kind: RowKind::Tool,
+            block_id: Some("tool-1".to_string()),
+            duration_ms: None,
+        });
+
+        let first = super::transcript_fingerprint(&app, 120, 4);
+        app.tick = 1;
+        let second = super::transcript_fingerprint(&app, 120, 4);
+        app.tick = 41;
+        let third = super::transcript_fingerprint(&app, 120, 4);
+        assert_eq!(first, second);
+        assert_eq!(first, third);
+    }
+
+    #[test]
+    fn draw_transcript_keeps_running_tool_name_and_advances_shimmer_every_tick() {
+        use std::os::unix::net::UnixStream;
+
+        use ratatui::{backend::TestBackend, Terminal};
+        use serde_json::json;
+
+        use crate::model::{App, Tone};
+
+        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let mut app = App::new("/tmp".to_string(), writer, json!({}));
+        app.running_tools.insert("tool-1".to_string());
+        app.rows.push(Row {
+            text: "⏺ parallel_tool_name run a job".to_string(),
+            tone: Tone::Tool,
+            kind: RowKind::Tool,
+            block_id: Some("tool-1".to_string()),
+            duration_ms: None,
+        });
+
+        let mut terminal = Terminal::new(TestBackend::new(120, 40)).expect("terminal");
+        for tick in [0usize, 1, 2, 21, 41] {
+            app.tick = tick;
+            terminal
+                .draw(|frame| super::draw_transcript(frame, &mut app, frame.area()))
+                .expect("draw with shimmer");
+        }
+        let buffer_text: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(buffer_text.contains("parallel_tool_name"));
+        assert!(app
+            .transcript_lines
+            .iter()
+            .any(|line| line.contains("parallel_tool_name")));
     }
 
     #[test]
@@ -2088,7 +2250,6 @@ mod tests {
             &expanded,
             &HashSet::new(),
             &HashSet::new(),
-            0,
         );
         let text = rendered
             .lines

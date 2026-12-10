@@ -121,6 +121,10 @@ pub struct TranscriptRenderCache {
     pub lines: Vec<ratatui::text::Line<'static>>,
     pub blocks: Vec<(String, usize, usize)>,
     pub copies: Vec<crate::markdown::CopyTarget>,
+    /// Running tool headers as (line index inside `lines`, tool name). The
+    /// sweep is repainted per frame on the visible slice, so tick is not part
+    /// of the fingerprint.
+    pub shimmer: Vec<(usize, String)>,
 }
 
 #[derive(Debug, Clone, Default)]
