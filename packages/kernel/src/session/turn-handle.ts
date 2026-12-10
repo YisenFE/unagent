@@ -40,6 +40,8 @@ export interface TurnControllerEnv {
   presentation?: () => 'native' | 'code' | 'auto';
   /** Direct read-only calls after which a result suggests run_script; 0 turns it off. Absent: no hints. */
   scriptHintEvery?: number;
+  /** Per-session model-request cap forwarded to the loop handle; undefined keeps the loop default. */
+  maxSteps?: number | null;
   /** Plugin event registry for compaction salvage writes. */
   pluginEvents?: PluginEventRegistry;
   /** Ephemeral compaction progress forwarded to clients. */
@@ -94,6 +96,7 @@ export class TurnController {
     this.handle = Object.freeze({
       turnId: env.turnId,
       signal: env.signal,
+      ...(env.maxSteps === undefined ? {} : { maxSteps: env.maxSteps }),
       history: () => this.history(),
       callModel: () => this.callModel(),
       runTool: (callId: CallId) => this.runTool(callId),

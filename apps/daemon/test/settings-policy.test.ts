@@ -9,6 +9,7 @@ api_key = "sk-test"
 
 [approval]
 mode = "read-only"
+allow_tools = ["read_file"]
 
 [agent]
 max_steps = 12
@@ -24,6 +25,7 @@ max_steps = 12
 
 [approval]
 mode = "read-only"
+allow_tools = ["read_file"]
 
 [model]
 api_key = "sk-test"
@@ -33,13 +35,18 @@ base_url = "https://example.test"
     expect(restartRequiredSettingsText(changed)).toBe(restartRequiredSettingsText(base));
   });
 
-  it('keeps global agent limits that are not yet session scoped', () => {
+  it('ignores max_steps changes because they apply to new sessions', () => {
     const changed = base.replace('max_steps = 12', 'max_steps = 13');
-    expect(restartRequiredSettingsText(changed)).not.toBe(restartRequiredSettingsText(base));
+    expect(restartRequiredSettingsText(changed)).toBe(restartRequiredSettingsText(base));
   });
 
-  it('keeps approval changes restart-required', () => {
+  it('ignores approval.mode changes because it is seeded per session', () => {
     const changed = base.replace('mode = "read-only"', 'mode = "allow-all"');
+    expect(restartRequiredSettingsText(changed)).toBe(restartRequiredSettingsText(base));
+  });
+
+  it('keeps approval allow/deny list changes restart-required', () => {
+    const changed = base.replace('allow_tools = ["read_file"]', 'allow_tools = ["read_file", "grep"]');
     expect(restartRequiredSettingsText(changed)).not.toBe(restartRequiredSettingsText(base));
   });
 });

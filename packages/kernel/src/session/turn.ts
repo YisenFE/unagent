@@ -27,6 +27,8 @@ export interface TurnEnv {
   /** Sticky tool presentation; `code` restricts direct data tools and injects SDK guidance. */
   presentation?: () => 'native' | 'code' | 'auto';
   scriptHintEvery?: number;
+  /** Per-session model-request cap; undefined lets the loop use its own config. */
+  maxSteps?: number | null;
   pluginEvents?: PluginEventRegistry;
   onCompactProgress?: (turnId: TurnId, progress: CompactProgress) => void;
 }

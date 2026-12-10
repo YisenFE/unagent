@@ -1,5 +1,5 @@
 import type { CallId, InputId, JsonValue, RequestId, SessionId, TurnId } from './ids.ts';
-import type { SessionApprovalPolicy } from './approval.ts';
+import type { SessionApprovalMode, SessionApprovalPolicy } from './approval.ts';
 import type { AssistantMessage, ToolResult, TurnOutcome } from './messages.ts';
 import type { TokenUsage } from './model.ts';
 import type { MountSlot } from './mount.ts';
@@ -27,6 +27,19 @@ export interface SessionRuntimeConfig {
   maxContextTokens: number;
   maxScriptCalls: number | null;
   scriptHintEvery: number;
+  /**
+   * Per-turn model-request cap fixed for this session; null means unlimited.
+   * Absent in logs written before per-session step limits existed, in which
+   * case the loop plugin's own configuration applies.
+   */
+  maxSteps?: number | null;
+  /**
+   * Approval mode seeded from settings when the session was created. Absent
+   * when the profile/daemon supplied no session-level default; the approver
+   * service's own mode then applies. User changes are logged separately as
+   * approval/policy-changed and take precedence on replay.
+   */
+  approvalMode?: SessionApprovalMode;
 }
 
 export interface SessionEventMap {

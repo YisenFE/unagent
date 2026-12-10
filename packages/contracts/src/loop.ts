@@ -21,6 +21,13 @@ export interface TurnHandle {
   readonly turnId: TurnId;
   /** Aborted when the user interrupts the turn. */
   readonly signal: AbortSignal;
+  /**
+   * Per-session cap on model requests for this turn, fixed when the session
+   * was created. `null` means unlimited. Undefined on older handles (or
+   * handles from an out-of-process runner that did not forward it); the loop
+   * then falls back to its own resolved configuration.
+   */
+  readonly maxSteps?: number | null;
   /** Model history projected from the logged events. */
   history(): Promise<ChatMessage[]>;
   /**

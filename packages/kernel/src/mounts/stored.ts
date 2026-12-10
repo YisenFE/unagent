@@ -42,6 +42,7 @@ export const cappedTurn = (turn: TurnHandle, events: () => readonly SessionEvent
   const capped: TurnHandle = {
     turnId: turn.turnId,
     signal: turn.signal,
+    ...(turn.maxSteps === undefined ? {} : { maxSteps: turn.maxSteps }),
     history: () => turn.history(),
     runTool: (callId) => turn.runTool(callId),
     callModel: async (): Promise<ModelCallResult> => {

@@ -11,6 +11,7 @@ import { selectedModel } from './model-settings.ts';
 import { startServer } from './server.ts';
 import { applyEnvOverrides, loadSettings, type Settings } from './settings.ts';
 import { restartRequiredSettingsHash } from './settings-policy.ts';
+import { sessionConfigFromSettings } from './session-settings.ts';
 import { selectedModelTarget, writeSelectedModel } from './settings-write.ts';
 
 const { values } = parseArgs({
@@ -79,6 +80,7 @@ const resolveSessionConfig = async (): Promise<Partial<SessionConfig>> => {
     ...startupSessionConfig,
     ...(settings.maxScriptCalls === undefined ? {} : { maxScriptCalls: settings.maxScriptCalls }),
     ...(settings.scriptHintAfter === undefined ? {} : { scriptHintEvery: settings.scriptHintAfter }),
+    ...sessionConfigFromSettings(settings),
   };
 };
 

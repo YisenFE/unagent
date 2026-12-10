@@ -1,4 +1,4 @@
-import { HarnessError, type CallId, type CompactProgress, type InputId, type JsonValue, type InputMode, type InputSource, type ModelChoice, type ModelDirectory, type SessionApprovalPolicy, type SpawnHandle, type SessionEvent, type SessionId, type SessionInfo, type TurnId, type Workspace } from '@unagent/contracts';
+import { HarnessError, type CallId, type CompactProgress, type InputId, type JsonValue, type InputMode, type InputSource, type ModelChoice, type ModelDirectory, type SessionApprovalMode, type SessionApprovalPolicy, type SpawnHandle, type SessionEvent, type SessionId, type SessionInfo, type TurnId, type Workspace } from '@unagent/contracts';
 import { runEmit } from '../host/hooks.ts';
 import type { PluginEventRegistry } from '../host/profile-check.ts';
 import type { Scope } from '../host/scope.ts';
@@ -23,6 +23,19 @@ export interface SessionConfig {
   maxScriptCalls: number | null;
   /** Direct read-only calls in a turn after which a result suggests run_script; 0 turns it off. */
   scriptHintEvery: number;
+  /**
+   * Per-turn model-request cap resolved when the session is created. Omitted
+   * when the operator setting is absent so the loop plugin's own config
+   * (including profile-file config) stays authoritative; an explicit null
+   * means unlimited and overrides that default.
+   */
+  maxSteps?: number | null;
+  /**
+   * Approval mode seeded from fresh operator settings for a new session.
+   * Omitted when the profile supplies no session default; the approver
+   * service's mode applies. A user policy in the log always wins on resume.
+   */
+  approvalMode?: SessionApprovalMode;
 }
 
 export const DEFAULT_SESSION_CONFIG: SessionConfig = {
@@ -103,6 +116,8 @@ export class Session {
   private loop: Promise<void> = Promise.resolve();
   private failure: unknown = undefined;
   private approvalPolicyValue: SessionApprovalPolicy | null;
+  /** Fresh settings-derived mode for a new session; null when none was supplied. */
+  private readonly approvalModeSeed: SessionApprovalMode | null;
   /** Whether the running turn took an input with mode "workflow". */
   private workflowTurn = false;
   /** Sticky tool presentation; restored from the latest `presentation/changed`. */
@@ -117,7 +132,11 @@ export class Session {
     this.log = init.log;
     this.depth = init.depth ?? 0;
     this.allowedTools = init.tools ?? null;
+    // Only a logged user policy is a real override (replayed on resume). The
+    // settings-derived mode seed stays separate so info().sessionApproval does
+    // not present a fresh baseline as a user change.
     this.approvalPolicyValue = latestPolicy(init.log.events);
+    this.approvalModeSeed = init.config.approvalMode ?? null;
     this.presentationValue = latestPresentation(init.log.events) ?? 'native';
     this.modelSwitch = new ModelSwitcher({
       scope: init.scope, log: init.log, contextLimit: init.config.maxContextTokens,
@@ -132,7 +151,7 @@ export class Session {
     this.pipeline = new ToolPipeline({
       scope: init.scope, log: init.log, sessionId: init.id, cwd: init.cwd, workspace: init.workspace,
       approvalTimeoutMs: init.config.approvalTimeoutMs, spillChars: init.config.spillChars, now: init.now ?? Date.now,
-      sessionPolicy: () => this.approvalPolicyValue,
+      sessionPolicy: () => this.effectiveApprovalPolicy(),
       teamTools: init.teamTools ?? new Set(),
       spawnHandle: init.spawnHandle ?? NO_SPAWN,
       spawnRisk: init.spawnRisk ?? (() => 'low'),
@@ -171,11 +190,14 @@ export class Session {
     const model = this.init.scope.tryGet('model');
     const approver = this.init.scope.tryGet('approver');
     const policy = approver === undefined ? null : (approver.describe?.() ?? { mode: 'custom', allowTools: [], denyTools: [] });
+    // The settings-derived seed / user override changes the effective mode even
+    // though the approver service itself was built at daemon startup.
+    const effectiveMode = this.approvalPolicyValue?.mode ?? this.approvalModeSeed ?? policy?.mode;
     const effort = this.modelSwitch.effort();
     return {
       model: model?.displayName ?? model?.id ?? 'none',
       reasoning: typeof effort === 'string' ? effort : (model?.reasoning ?? null),
-      approval: policy,
+      approval: policy === null || effectiveMode === undefined ? policy : { ...policy, mode: effectiveMode },
       sessionApproval: this.approvalPolicyValue,
       contextLimit: this.modelSwitch.contextLimit(),
       presentation: this.presentationValue,
@@ -259,6 +281,18 @@ export class Session {
   /** The user's approval override for this session, or null when the profile policy applies unchanged. */
   approvalPolicy(): SessionApprovalPolicy | null {
     return this.approvalPolicyValue;
+  }
+
+  /**
+   * Policy handed to the approval pipeline: the logged user override when one
+   * exists, otherwise the settings-derived mode seed (empty lists, so the
+   * approver's baseline allow/deny lists stay in force).
+   */
+  effectiveApprovalPolicy(): SessionApprovalPolicy | null {
+    if (this.approvalPolicyValue !== null) return this.approvalPolicyValue;
+    return this.approvalModeSeed === null
+      ? null
+      : { mode: this.approvalModeSeed, allowTools: [], denyTools: [] };
   }
 
   /**
@@ -375,11 +409,12 @@ export class Session {
         maxContextTokens: this.modelSwitch.contextLimit(),
         signal: this.turnAbort.signal, onDelta: (turnId, text) => this.publish({ kind: 'delta', turnId, text }),
         onReasoning: (turnId, text) => this.publish({ kind: 'reasoning', turnId, text }),
-        sessionPolicy: () => this.approvalPolicyValue,
+        sessionPolicy: () => this.effectiveApprovalPolicy(),
         reasoningEffort: () => this.modelSwitch.effort(),
         workflowMode: () => this.workflowTurn,
         presentation: () => this.presentationValue,
         scriptHintEvery: this.init.config.scriptHintEvery,
+        ...(this.init.config.maxSteps === undefined ? {} : { maxSteps: this.init.config.maxSteps }),
         ...(this.init.pluginEvents === undefined ? {} : { pluginEvents: this.init.pluginEvents }),
         onCompactProgress: (turnId, progress) => this.publish({ kind: 'compact', turnId, progress }),
       }, inputIds);

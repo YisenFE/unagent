@@ -5,10 +5,14 @@ import { hashText } from '@unagent/protocol';
 /**
  * Settings keys that are re-read when a new session is created and captured in
  * its session/created event. Changing them must not restart a shared daemon.
+ * `approval.mode` is seeded as the session mode; the allow/deny lists are still
+ * consumed by the process-level approver and stay restart-required.
  */
 export const SESSION_RELOADABLE_SETTING_PATHS = [
   ['agent', 'max_script_calls'],
   ['agent', 'script_hint_after'],
+  ['agent', 'max_steps'],
+  ['approval', 'mode'],
 ] as const;
 
 const stableStringify = (value: unknown): string => {
@@ -23,12 +27,13 @@ const stableStringify = (value: unknown): string => {
 /** Parses settings and removes keys whose new value only has to apply to future sessions. */
 export const restartRequiredSettingsText = (text: string): string => {
   const parsed = parse(text) as Record<string, unknown>;
-  const agent = parsed.agent;
-  if (agent !== null && typeof agent === 'object' && !Array.isArray(agent)) {
-    const table = agent as Record<string, unknown>;
-    delete table.max_script_calls;
-    delete table.script_hint_after;
-    if (Object.keys(table).length === 0) delete parsed.agent;
+  for (const [section, key] of SESSION_RELOADABLE_SETTING_PATHS) {
+    const table = parsed[section];
+    if (table !== null && typeof table === 'object' && !Array.isArray(table)) {
+      const record = table as Record<string, unknown>;
+      delete record[key];
+      if (Object.keys(record).length === 0) delete parsed[section];
+    }
   }
   return stableStringify(parsed);
 };
