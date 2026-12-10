@@ -1,4 +1,4 @@
-import { HarnessError, PROMPT_CONTRACTS, SESSION_FORMAT_VERSION, WORKSPACE_CONTRACTS, type AgentKind, type AgentProfileSpec, type CallId, type ModelChoice, type ModelDirectory, type PromptBuilder, type SessionId, type SessionRuntimeConfig } from '@unagent/contracts';
+import { HarnessError, PROMPT_CONTRACTS, SESSION_FORMAT_VERSION, WORKSPACE_CONTRACTS, type AgentKind, type AgentProfileSpec, type CallId, type ModelChoice, type ModelDirectory, type PromptBuilder, type SessionId, type SessionRuntimeConfig, type ToolRegistry } from '@unagent/contracts';
 import { requireContract } from '../host/contracts.ts';
 import { loadPlugins } from '../host/plugin-host.ts';
 import { checkLoggedPluginEvents, runPluginRecovery } from '../host/plugin-events.ts';
@@ -96,7 +96,20 @@ export class SessionManager {
       openChild: (parent, callId, plan) => this.openChild(parent, callId, plan),
       catalog,
       compositionOf: (id) => this.compositions.get(id) ?? null,
-      baseTools: () => this.profile.get('tools').list().map((tool) => tool.name),
+      baseTools: () => {
+        const names = this.profile.get('tools').list().map((tool) => tool.name);
+        // MCP tools are synced into each session's private layer from the shared
+        // hub; include connected server tools in the ceiling so catalog agents
+        // and their allowlists can still name them.
+        const hub = this.profile.tryGet('mcp');
+        if (hub !== undefined) {
+          for (const server of hub.servers()) {
+            if (server.status !== 'connected') continue;
+            for (const tool of server.tools) names.push(`${server.name}.${tool.name}`);
+          }
+        }
+        return names;
+      },
     });
   }
 
@@ -220,17 +233,18 @@ export class SessionManager {
   }
 
   /**
-   * Builds a subagent's own services in its scope: its tool table (layered on
-   * the parent profile's when it adds capabilities, restricted to its allowed
-   * tools), its model, its capability plugins and its role prompt. Plugins
+   * Builds a subagent's own services in its scope on top of the session's
+   * private tool layer: adds capability layers and/or restricts to the allowed
+   * tools, then loads its model/capability plugins and role prompt. Plugins
    * loaded here are unloaded with the session.
    */
-  private async compose(scope: Scope, lineage: Lineage): Promise<void> {
+  private async compose(scope: Scope, lineage: Lineage, baseTools: ToolRegistry): Promise<void> {
     const composition = lineage.composition ?? null;
     const extra = composition === null ? [] : [...(composition.model === null ? [] : [composition.model.plugin]), ...composition.add.flatMap((entry) => entry.plugins)];
-    const base = extra.length === 0 ? scope.get('tools') : layeredToolRegistry(scope.get('tools'));
-    if (lineage.tools !== undefined) scope.provide('tools', filteredToolRegistry(base, lineage.tools, true));
-    else if (base !== scope.get('tools')) scope.provide('tools', base);
+    let registry: ToolRegistry = baseTools;
+    if (extra.length > 0) registry = layeredToolRegistry(registry);
+    if (lineage.tools !== undefined) registry = filteredToolRegistry(registry, lineage.tools, true);
+    scope.provide('tools', registry);
     if (extra.length > 0) await loadPlugins(scope, extra);
     if (composition?.prompt != null) scope.provide('prompt', withRole(scope.tryGet('prompt'), composition.prompt));
   }
@@ -261,8 +275,12 @@ export class SessionManager {
     // Session-local commands layered over the shared profile/root registry, so
     // cwd-scoped contributions (project skills) never leak into other sessions.
     scope.defer(scope.provide('commands', layeredCommandRegistry(scope.get('commands'))));
+    // Every session gets a private tool layer over the profile registry.
+    // Session-scoped tools (e.g. per-session MCP) register here and are removed
+    // with the scope; inherited profile tools remain visible but unwritable.
+    const sessionTools = layeredToolRegistry(this.profile.get('tools'));
     try {
-      await this.compose(scope, lineage);
+      await this.compose(scope, lineage, sessionTools);
     } catch (error) {
       await scope.dispose();
       throw error;

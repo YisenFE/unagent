@@ -54,4 +54,19 @@ base_url = "https://example.test"
     const changed = base.replace('base_url = "https://example.test"', 'base_url = "https://other.test"');
     expect(restartRequiredSettingsText(changed)).not.toBe(restartRequiredSettingsText(base));
   });
+
+  it('ignores mcp server changes because the shared hub reconciles them per new session', () => {
+    const withMcp = `${base}
+[mcp.servers.notes]
+command = "notes-mcp"
+`;
+    const changed = `${base}
+[mcp.servers.notes]
+command = "notes-mcp-v2"
+
+[mcp.servers.web]
+url = "https://mcp.example.test"
+`;
+    expect(restartRequiredSettingsText(changed)).toBe(restartRequiredSettingsText(withMcp));
+  });
 });

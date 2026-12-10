@@ -187,7 +187,9 @@ export const defaultProfile = (dataDir: string, settings: Settings): PluginEntry
   // Before packages-local: a package's .mcp.json servers are handed to the hub during its apply.
   {
     plugin: mcpClient,
-    config: { home: dataDir, ...(settings.mcp === undefined ? {} : { servers: settings.mcp }) },
+    // Tools are synced per session into each session's private tool layer
+    // (see session-mcp.ts); the hub/connections remain daemon-shared.
+    config: { home: dataDir, syncTools: false, ...(settings.mcp === undefined ? {} : { servers: settings.mcp }) },
   },
   { plugin: packagesLocal, config: { home: dataDir } },
   { plugin: loopDefault, ...(settings.maxSteps === undefined ? {} : { config: { maxSteps: settings.maxSteps } }) },
