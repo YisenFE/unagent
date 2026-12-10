@@ -87,4 +87,26 @@ describe.skipIf(!sandboxed)('plugin-runner-node', () => {
     expect(await plugin.runTurn(handle)).toEqual({ status: 'completed' });
     expect(ran).toEqual(['c1']);
   });
+
+  it('forwards the per-session maxSteps field to the child turn handle', async () => {
+    const plugin = await start(`export default { async runTurn(turn) {
+      return { status: 'failed', error: 'maxSteps=' + String(turn.maxSteps) };
+    } };`, 'loop');
+    const base = {
+      turnId: 't' as TurnId,
+      signal,
+      history: async () => [],
+      callModel: async (): Promise<ModelCallResult> => ({ kind: 'interrupted', step: 0 }),
+      runTool: async () => ({ status: 'ok' as const, output: null }),
+    };
+    const cases: Array<{ maxSteps?: number | null; expected: string }> = [
+      { maxSteps: 2, expected: 'maxSteps=2' },
+      { maxSteps: null, expected: 'maxSteps=null' },
+      { expected: 'maxSteps=undefined' },
+    ];
+    for (const item of cases) {
+      const handle: TurnHandle = { ...base, ...(item.maxSteps === undefined ? {} : { maxSteps: item.maxSteps }) };
+      await expect(plugin.runTurn(handle)).resolves.toMatchObject({ status: 'failed', error: item.expected });
+    }
+  });
 });

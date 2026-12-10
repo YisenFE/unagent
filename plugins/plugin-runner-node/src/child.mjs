@@ -93,13 +93,14 @@ const op = (turn, name, arg) => new Promise((resolve, reject) => {
   send({ type: 'turn-op', id: turn, opId, op: name, arg });
 });
 
-const runTurn = async (id, turnId) => {
+const runTurn = async (id, turnId, maxSteps) => {
   if (kind !== 'loop') return send({ type: 'turn-done', id, error: 'this plugin is not a loop' });
   const controller = new AbortController();
   running.set(id, controller);
   const handle = Object.freeze({
     turnId,
     signal: controller.signal,
+    ...(maxSteps === undefined ? {} : { maxSteps }),
     history: () => op(id, 'history'),
     callModel: () => op(id, 'callModel'),
     runTool: (callId) => op(id, 'runTool', callId),
@@ -117,7 +118,7 @@ const runTurn = async (id, turnId) => {
 const HANDLERS = {
   load: (message) => load(message.source, message.kind).then((tools) => send({ type: 'loaded', tools }), (error) => send({ type: 'load-failed', error: describe(error) })),
   call: (message) => void callTool(message.id, message.name, message.input),
-  turn: (message) => void runTurn(message.id, message.turnId),
+  turn: (message) => void runTurn(message.id, message.turnId, message.maxSteps),
   abort: (message) => running.get(message.id)?.abort(),
   script: (message) => void runScript(message.source),
   'script-call-result': (message) => {

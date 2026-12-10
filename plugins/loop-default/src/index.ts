@@ -19,7 +19,10 @@ export interface LoopDefaultConfig {
 export const createDefaultLoop = (config: LoopDefaultConfig): AgentLoop => ({
   contract: 'agent-loop@1',
   async runTurn(turn: TurnHandle): Promise<TurnOutcome> {
-    for (let step = 0; config.maxSteps === null || step < config.maxSteps; step += 1) {
+    // A per-session handle cap wins over the resolved plugin config; undefined
+    // keeps the old config-driven bound so older handles behave unchanged.
+    const limit = turn.maxSteps === undefined ? config.maxSteps : turn.maxSteps;
+    for (let step = 0; limit === null || step < limit; step += 1) {
       const result = await turn.callModel();
       if (result.kind === 'interrupted') return { status: 'interrupted', reason: 'user' };
       if (result.kind === 'failed') return { status: 'failed', error: result.error };
@@ -28,7 +31,7 @@ export const createDefaultLoop = (config: LoopDefaultConfig): AgentLoop => ({
       else for (const call of result.message.toolCalls) await turn.runTool(call.id);
       if (turn.signal.aborted) return { status: 'interrupted', reason: 'user' };
     }
-    return { status: 'failed', error: `step limit of ${config.maxSteps} reached` };
+    return { status: 'failed', error: `step limit of ${limit} reached` };
   },
 });
 

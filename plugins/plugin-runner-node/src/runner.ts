@@ -149,7 +149,14 @@ class PluginProcess implements RunningPlugin {
           resolve(outcome);
         },
       });
-      this.send({ type: 'turn', id, turnId: turn.turnId });
+      // Only a defined cap travels: an absent field keeps older child handles
+      // on the loop's own config bound; null is an explicit unlimited cap.
+      this.send({
+        type: 'turn',
+        id,
+        turnId: turn.turnId,
+        ...(turn.maxSteps === undefined ? {} : { maxSteps: turn.maxSteps }),
+      });
     });
   }
 
