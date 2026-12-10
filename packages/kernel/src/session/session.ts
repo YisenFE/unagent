@@ -1,4 +1,4 @@
-import { HarnessError, type CallId, type CompactProgress, type InputId, type JsonValue, type InputMode, type InputSource, type ModelChoice, type ModelDirectory, type SessionApprovalMode, type SessionApprovalPolicy, type SpawnHandle, type SessionEvent, type SessionId, type SessionInfo, type TurnId, type Workspace } from '@unagent/contracts';
+import { HarnessError, type CallId, type CompactProgress, type InputId, type JsonValue, type InputMode, type InputSource, type ModelChoice, type ModelDirectory, type SessionApprovalPolicy, type SpawnHandle, type SessionEvent, type SessionId, type SessionInfo, type TurnId, type Workspace } from '@unagent/contracts';
 import { runEmit } from '../host/hooks.ts';
 import type { PluginEventRegistry } from '../host/profile-check.ts';
 import type { Scope } from '../host/scope.ts';
@@ -8,7 +8,7 @@ import { EMPTY_MOUNTS, type MountRegistry } from '../mounts/registry.ts';
 import { MountTable, type MountRef } from '../mounts/table.ts';
 import { ToolPipeline, type ScriptHost } from '../tools/pipeline.ts';
 import { createScriptHost } from '../scripts/host.ts';
-import { effectiveApprovalMode, effectiveApprovalPolicyValue, latestPolicy, normalizePolicy } from '../tools/session-policy.ts';
+import { latestPolicy, normalizePolicy, sessionApprovalInfo } from '../tools/session-policy.ts';
 import { isWorkflowTurn } from '../scripts/workflow.ts';
 import { runTurn } from './turn.ts';
 import { ModelSwitcher } from './model-switch.ts';
@@ -88,8 +88,6 @@ export class Session {
   private loop: Promise<void> = Promise.resolve();
   private failure: unknown = undefined;
   private approvalPolicyValue: SessionApprovalPolicy | null;
-  /** Fresh settings-derived mode for a new session; null when none was supplied. */
-  private readonly approvalModeSeed: SessionApprovalMode | null;
   /** Whether the running turn took an input with mode "workflow". */
   private workflowTurn = false;
   /** Sticky tool presentation; restored from the latest `presentation/changed`. */
@@ -108,7 +106,6 @@ export class Session {
     // settings-derived mode seed stays separate so info().sessionApproval does
     // not present a fresh baseline as a user change.
     this.approvalPolicyValue = latestPolicy(init.log.events);
-    this.approvalModeSeed = init.config.approvalMode;
     this.presentationValue = latestPresentation(init.log.events) ?? 'native';
     this.modelSwitch = new ModelSwitcher({
       scope: init.scope, log: init.log, contextLimit: init.config.maxContextTokens,
@@ -123,7 +120,7 @@ export class Session {
     this.pipeline = new ToolPipeline({
       scope: init.scope, log: init.log, sessionId: init.id, cwd: init.cwd, workspace: init.workspace,
       approvalTimeoutMs: init.config.approvalTimeoutMs, spillChars: init.config.spillChars, now: init.now ?? Date.now,
-      sessionPolicy: () => effectiveApprovalPolicyValue(this.approvalPolicyValue, this.approvalModeSeed),
+      sessionPolicy: () => this.approvalPolicyValue,
       teamTools: init.teamTools ?? new Set(),
       spawnHandle: init.spawnHandle ?? NO_SPAWN,
       spawnRisk: init.spawnRisk ?? (() => 'low'),
@@ -160,16 +157,11 @@ export class Session {
   /** Model, approval policy and context limit this session runs with. */
   info(): SessionInfo {
     const model = this.init.scope.tryGet('model');
-    const approver = this.init.scope.tryGet('approver');
-    const policy = approver === undefined ? null : (approver.describe?.() ?? { mode: 'custom', allowTools: [], denyTools: [] });
-    // The seed/user override changes the effective mode even though the approver
-    // service itself was built at daemon startup.
-    const effectiveMode = effectiveApprovalMode(this.approvalPolicyValue?.mode, this.approvalModeSeed, policy?.mode);
     const effort = this.modelSwitch.effort();
     return {
       model: model?.displayName ?? model?.id ?? 'none',
       reasoning: typeof effort === 'string' ? effort : (model?.reasoning ?? null),
-      approval: policy === null ? null : { ...policy, mode: effectiveMode ?? policy.mode },
+      approval: sessionApprovalInfo(this.init.scope.tryGet('approver'), this.approvalPolicyValue?.mode),
       sessionApproval: this.approvalPolicyValue,
       contextLimit: this.modelSwitch.contextLimit(),
       presentation: this.presentationValue,
@@ -369,7 +361,7 @@ export class Session {
         maxContextTokens: this.modelSwitch.contextLimit(),
         signal: this.turnAbort.signal, onDelta: (turnId, text) => this.publish({ kind: 'delta', turnId, text }),
         onReasoning: (turnId, text) => this.publish({ kind: 'reasoning', turnId, text }),
-        sessionPolicy: () => effectiveApprovalPolicyValue(this.approvalPolicyValue, this.approvalModeSeed),
+        sessionPolicy: () => this.approvalPolicyValue,
         reasoningEffort: () => this.modelSwitch.effort(),
         workflowMode: () => this.workflowTurn,
         presentation: () => this.presentationValue,
@@ -403,3 +395,4 @@ export class Session {
     }
   }
 }
+

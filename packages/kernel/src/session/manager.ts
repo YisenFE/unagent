@@ -60,6 +60,8 @@ export class SessionManager {
   private readonly onModelChange: ((choice: ModelChoice, effort: string | null | undefined) => void) | undefined;
   /** Persisted [selected_model].reasoning_effort adopted by top-level sessions before their own switch. */
   private readonly initialEffort: string | undefined;
+  /** Shadows process-level services per session from its resolved config. */
+  private readonly provideSessionServices: ((scope: Scope, config: SessionConfig) => void | Promise<void>) | undefined;
   /** Open subagents of live sessions. */
   readonly tree: AgentTree;
   protected readonly live = new Map<SessionId, Session>();
@@ -71,12 +73,14 @@ export class SessionManager {
     mounts: { registry: MountRegistry; tools: ReadonlySet<string> }, models?: ModelDirectory, defaultModel?: string, now: () => number = Date.now,
     onModelChange?: (choice: ModelChoice, effort: string | null | undefined) => void,
     initialEffort?: string,
+    provideSessionServices?: (scope: Scope, config: SessionConfig) => void | Promise<void>,
   ) {
     this.mounts = mounts;
     this.models = models;
     this.defaultModel = defaultModel;
     this.onModelChange = onModelChange;
     this.initialEffort = initialEffort;
+    this.provideSessionServices = provideSessionServices;
     this.profile = profile;
     this.config = config;
     this.events = events;
@@ -237,6 +241,9 @@ export class SessionManager {
       await scope.dispose();
       throw error;
     }
+    // Let the composition root shadow process-level services with this
+    // session's resolved config (for example a fresh-settings approver).
+    await this.provideSessionServices?.(scope, config);
     const provider = requireContract('workspace', scope.tryGet('workspace'), WORKSPACE_CONTRACTS, ['open'], 'add workspace-local to the profile');
     const workspace = await provider.open(cwd);
     // Let profile plugins contribute session-scoped commands before the session

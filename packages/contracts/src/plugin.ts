@@ -1,4 +1,4 @@
-import type { ApprovalInbox, Approver } from './approval.ts';
+import type { ApprovalHub, ApprovalInbox, Approver } from './approval.ts';
 import type { UserInputInbox, UserInputPrompter } from './user-input.ts';
 import type { CommandRegistry } from './commands.ts';
 import type { ContextCompactor, ContextProvider } from './context.ts';
@@ -42,6 +42,8 @@ export interface Services {
   multiagent: MultiagentProvider;
   approver: Approver;
   approvalInbox: ApprovalInbox;
+  /** Shared factory for session-scoped approvers; optional for minimal profiles. */
+  approvalHub?: ApprovalHub;
   /** Interactive ask_human backend; optional in headless/test profiles. */
   userInput?: UserInputPrompter;
   userInputInbox?: UserInputInbox;

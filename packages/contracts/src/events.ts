@@ -1,5 +1,5 @@
 import type { CallId, InputId, JsonValue, RequestId, SessionId, TurnId } from './ids.ts';
-import type { SessionApprovalMode, SessionApprovalPolicy } from './approval.ts';
+import type { ApprovalPolicyConfig, SessionApprovalPolicy } from './approval.ts';
 import type { AssistantMessage, ToolResult, TurnOutcome } from './messages.ts';
 import type { TokenUsage } from './model.ts';
 import type { MountSlot } from './mount.ts';
@@ -34,12 +34,13 @@ export interface SessionRuntimeConfig {
    */
   maxSteps?: number | null;
   /**
-   * Approval mode seeded from settings when the session was created. Absent
-   * when the profile/daemon supplied no session-level default; the approver
-   * service's own mode then applies. User changes are logged separately as
-   * approval/policy-changed and take precedence on replay.
+   * Full approval baseline (mode and lists) seeded from settings when the
+   * session was created, used to shadow the process-level approver. Absent in
+   * logs written before per-session approval baselines existed; the approver
+   * service's own configuration then applies. User changes are logged
+   * separately as approval/policy-changed and take precedence on replay.
    */
-  approvalMode?: SessionApprovalMode | null;
+  approvalBaseline?: ApprovalPolicyConfig | null;
 }
 
 export interface SessionEventMap {

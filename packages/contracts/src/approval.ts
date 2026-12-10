@@ -5,6 +5,27 @@ import type { ToolAnnotations } from './tool.ts';
 export type SessionApprovalMode = 'ask' | 'read-only' | 'allow-all';
 
 /**
+ * Full approval baseline (mode plus tool lists). A daemon re-resolves this
+ * from settings for every new session and shadows the process-level approver
+ * with a session approver, so edits apply to new sessions without a restart.
+ */
+export interface ApprovalPolicyConfig {
+  mode: SessionApprovalMode;
+  allowTools: string[];
+  denyTools: string[];
+}
+
+/**
+ * Builds session-scoped approvers that share one interactive inbox. The root
+ * plugin provides the hub; a session shadows `approver` with
+ * `hub.approverFor(freshConfig)` while client responses still reach the shared
+ * `approvalInbox` keyed by request id.
+ */
+export interface ApprovalHub {
+  approverFor(config: ApprovalPolicyConfig): Approver;
+}
+
+/**
  * A user's change to approval for one session (for example through
  * `/approval`). Logged as approval/policy-changed and replayed on resume.
  */

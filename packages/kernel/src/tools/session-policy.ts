@@ -1,4 +1,4 @@
-import { HarnessError, type SessionApprovalMode, type SessionApprovalPolicy, type SessionEvent } from '@unagent/contracts';
+import { HarnessError, type ApprovalPolicyInfo, type Approver, type SessionApprovalMode, type SessionApprovalPolicy, type SessionEvent } from '@unagent/contracts';
 
 const MODES: readonly SessionApprovalMode[] = ['ask', 'read-only', 'allow-all'];
 const TOOL_NAME = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
@@ -28,21 +28,11 @@ export const latestPolicy = (events: readonly SessionEvent[]): SessionApprovalPo
 };
 
 /**
- * The non-logged policy a fresh settings `approval.mode` seed contributes.
- * Empty lists keep the approver service's baseline allow/deny lists in force.
+ * Status-display approval info: the session-scoped approver's description
+ * (fresh settings baseline) with the logged user mode winning when present.
  */
-export const seededApprovalPolicy = (mode: SessionApprovalMode | null): SessionApprovalPolicy | null =>
-  mode === null ? null : { mode, allowTools: [], denyTools: [] };
-
-/** Policy the approval pipeline should use: logged user override, else settings seed. */
-export const effectiveApprovalPolicyValue = (
-  user: SessionApprovalPolicy | null,
-  seedMode: SessionApprovalMode | null,
-): SessionApprovalPolicy | null => user ?? seededApprovalPolicy(seedMode);
-
-/** Status-display mode: user override > settings seed > approver service baseline. */
-export const effectiveApprovalMode = (
-  userMode: string | undefined,
-  seedMode: SessionApprovalMode | null,
-  baselineMode: string | undefined,
-): string | undefined => userMode ?? seedMode ?? baselineMode;
+export const sessionApprovalInfo = (approver: Approver | undefined, userMode: string | undefined): ApprovalPolicyInfo | null => {
+  if (approver === undefined) return null;
+  const described = approver.describe?.() ?? { mode: 'custom', allowTools: [], denyTools: [] };
+  return { ...described, mode: userMode ?? described.mode };
+};

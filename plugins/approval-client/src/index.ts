@@ -3,6 +3,7 @@ import {
   configObject,
   definePlugin,
   type ApprovalInbox,
+  type ApprovalPolicyConfig,
   type ApprovalRequest,
   type ApprovalResponse,
   type Approver,
@@ -15,13 +16,7 @@ import {
 export type ApprovalMode = 'ask' | 'read-only' | 'allow-all';
 export const APPROVAL_MODES: readonly ApprovalMode[] = ['ask', 'read-only', 'allow-all'];
 
-export interface ApprovalClientConfig {
-  mode: ApprovalMode;
-  /** Tool names that run without asking, whatever the mode. */
-  allowTools: string[];
-  /** Tool names that are always denied; wins over `mode` and `allowTools`. */
-  denyTools: string[];
-}
+export type ApprovalClientConfig = ApprovalPolicyConfig;
 
 interface Waiting {
   request: ApprovalRequest;
@@ -50,10 +45,21 @@ export const policyDecision = (config: ApprovalClientConfig, request: ApprovalRe
   return null;
 };
 
-/** Approver whose decisions come from the policy or from clients through the ApprovalInbox. */
-export const createClientApprovals = (config: ApprovalClientConfig): { approver: Approver; inbox: ApprovalInbox } => {
+/**
+ * Shared interactive registry. Every approver produced by {@link approverFor}
+ * registers unresolved requests in the same waiting map, so the root
+ * `approvalInbox` (and daemon `approval.respond`) resolves session-scoped
+ * approvers too.
+ */
+export interface ApprovalHub {
+  inbox: ApprovalInbox;
+  approverFor(config: ApprovalClientConfig): Approver;
+}
+
+/** Creates the shared inbox and a factory for config-bound approvers. */
+export const createApprovalHub = (): ApprovalHub => {
   const waiting = new Map<string, Waiting>();
-  const approver: Approver = {
+  const approverFor = (config: ApprovalClientConfig): Approver => ({
     describe: () => ({ mode: config.mode, allowTools: [...config.allowTools], denyTools: [...config.denyTools] }),
     request(request, signal) {
       const decided = policyDecision(config, request);
@@ -66,7 +72,7 @@ export const createClientApprovals = (config: ApprovalClientConfig): { approver:
         }, { once: true });
       });
     },
-  };
+  });
   const inbox: ApprovalInbox = {
     pending: (sessionId) => [...waiting.values()].filter((entry) => entry.request.sessionId === sessionId).map((entry) => entry.request),
     respond(sessionId, requestId, response) {
@@ -77,7 +83,13 @@ export const createClientApprovals = (config: ApprovalClientConfig): { approver:
       return true;
     },
   };
-  return { approver, inbox };
+  return { inbox, approverFor };
+};
+
+/** Approver whose decisions come from the policy or from clients through the ApprovalInbox. */
+export const createClientApprovals = (config: ApprovalClientConfig): { approver: Approver; inbox: ApprovalInbox } => {
+  const hub = createApprovalHub();
+  return { approver: hub.approverFor(config), inbox: hub.inbox };
 };
 
 const readToolList = (config: Record<string, unknown>, key: string): string[] => {
@@ -105,11 +117,12 @@ export const resolveApprovalConfig = (raw: unknown): ApprovalClientConfig => {
 
 export const approvalClient = definePlugin<ApprovalClientConfig>({
   name: PLUGIN,
-  provides: ['approver', 'approvalInbox'],
+  provides: ['approver', 'approvalInbox', 'approvalHub'],
   resolveConfig: resolveApprovalConfig,
   apply(ctx, config) {
-    const { approver, inbox } = createClientApprovals(config);
-    ctx.provide('approver', approver);
-    ctx.provide('approvalInbox', inbox);
+    const hub = createApprovalHub();
+    ctx.provide('approvalHub', hub);
+    ctx.provide('approver', hub.approverFor(config));
+    ctx.provide('approvalInbox', hub.inbox);
   },
 });

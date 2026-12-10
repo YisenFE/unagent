@@ -36,6 +36,13 @@ export interface KernelOptions {
   initialEffort?: string;
   /** Told after a session's model/effort switches; the daemon writes it back to settings.toml. */
   onModelChange?: (choice: ModelChoice, effort: string | null | undefined) => void;
+  /**
+   * Runs after a session scope forks and its composition plugins load, before
+   * the session serves turns. Used to shadow process-level services (for
+   * example an approver built from that session's fresh settings) without the
+   * kernel knowing about any plugin.
+   */
+  provideSessionServices?: (scope: Scope, config: SessionConfig) => void | Promise<void>;
   now?: () => number;
 }
 
@@ -129,7 +136,7 @@ export const createKernel = async (options: KernelOptions): Promise<Kernel> => {
     // The selected model's advertised window remains the startup default; /model changes it per session.
     ...(started === undefined ? {} : { maxContextTokens: started.contextWindow }),
   });
-  const sessions = new SessionManager(profile, resolveConfig, events, teamTools, catalog, { registry: mounts, tools: mountTools }, models, options.selectedModel, options.now, options.onModelChange, options.initialEffort);
+  const sessions = new SessionManager(profile, resolveConfig, events, teamTools, catalog, { registry: mounts, tools: mountTools }, models, options.selectedModel, options.now, options.onModelChange, options.initialEffort, options.provideSessionServices);
   return {
     root,
     profile,

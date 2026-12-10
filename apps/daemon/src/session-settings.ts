@@ -12,7 +12,11 @@ import type { Settings } from './settings.ts';
  */
 export const sessionConfigFromSettings = (settings: Settings): Partial<SessionConfig> => ({
   ...(settings.maxSteps === undefined ? {} : { maxSteps: settings.maxSteps }),
-  // approval.mode always has a validated default (read-only); the kernel seeds
-  // it as the session mode while the approver's allow/deny lists stay baseline.
-  approvalMode: settings.approval.mode,
+  // The full approval baseline (mode + allow/deny lists) is re-resolved per
+  // session and shadows the process-level approver via the approval hub.
+  approvalBaseline: {
+    mode: settings.approval.mode,
+    allowTools: [...settings.approval.allowTools],
+    denyTools: [...settings.approval.denyTools],
+  },
 });

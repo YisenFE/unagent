@@ -10,6 +10,7 @@ api_key = "sk-test"
 [approval]
 mode = "read-only"
 allow_tools = ["read_file"]
+deny_tools = ["shell"]
 
 [agent]
 max_steps = 12
@@ -26,6 +27,7 @@ max_steps = 12
 [approval]
 mode = "read-only"
 allow_tools = ["read_file"]
+deny_tools = ["shell"]
 
 [model]
 api_key = "sk-test"
@@ -40,13 +42,16 @@ base_url = "https://example.test"
     expect(restartRequiredSettingsText(changed)).toBe(restartRequiredSettingsText(base));
   });
 
-  it('ignores approval.mode changes because it is seeded per session', () => {
-    const changed = base.replace('mode = "read-only"', 'mode = "allow-all"');
+  it('ignores every approval change (mode and lists) because the baseline is per session', () => {
+    const changed = base
+      .replace('mode = "read-only"', 'mode = "allow-all"')
+      .replace('allow_tools = ["read_file"]', 'allow_tools = ["read_file", "grep"]')
+      .replace('deny_tools = ["shell"]', 'deny_tools = ["shell", "rm"]');
     expect(restartRequiredSettingsText(changed)).toBe(restartRequiredSettingsText(base));
   });
 
-  it('keeps approval allow/deny list changes restart-required', () => {
-    const changed = base.replace('allow_tools = ["read_file"]', 'allow_tools = ["read_file", "grep"]');
+  it('keeps process-level settings such as the model endpoint restart-required', () => {
+    const changed = base.replace('base_url = "https://example.test"', 'base_url = "https://other.test"');
     expect(restartRequiredSettingsText(changed)).not.toBe(restartRequiredSettingsText(base));
   });
 });

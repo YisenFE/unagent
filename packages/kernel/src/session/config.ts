@@ -1,4 +1,4 @@
-import type { SessionApprovalMode } from '@unagent/contracts';
+import type { ApprovalPolicyConfig } from '@unagent/contracts';
 
 /**
  * Runtime limits resolved when a session is created and captured in its
@@ -22,11 +22,12 @@ export interface SessionConfig {
    */
   maxSteps?: number | null;
   /**
-   * Approval mode seeded from fresh operator settings for a new session; null
-   * when the profile supplies no session default. A user policy in the log
+   * Full approval baseline (mode and tool lists) resolved from fresh operator
+   * settings for a new session. Null when the profile supplies no session
+   * default; the process-level approver then applies. A logged user policy
    * always wins on resume.
    */
-  approvalMode: SessionApprovalMode | null;
+  approvalBaseline: ApprovalPolicyConfig | null;
 }
 
 export const DEFAULT_SESSION_CONFIG: SessionConfig = {
@@ -35,5 +36,5 @@ export const DEFAULT_SESSION_CONFIG: SessionConfig = {
   maxContextTokens: 1_000_000,
   maxScriptCalls: null,
   scriptHintEvery: 8,
-  approvalMode: null,
+  approvalBaseline: null,
 };

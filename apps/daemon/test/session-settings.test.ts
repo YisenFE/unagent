@@ -9,21 +9,25 @@ describe('sessionConfigFromSettings', () => {
   it('maps [agent] max_steps to maxSteps and omits the key when unset', () => {
     const configured = sessionConfigFromSettings(parse(`${MODEL}\n[agent]\nmax_steps = 200\n`));
     expect(configured.maxSteps).toBe(200);
-    expect(Object.keys(configured).sort()).toEqual(['approvalMode', 'maxSteps']);
+    expect(Object.keys(configured).sort()).toEqual(['approvalBaseline', 'maxSteps']);
 
     const absent = sessionConfigFromSettings(parse(MODEL));
     expect(absent.maxSteps).toBeUndefined();
     expect(Object.prototype.hasOwnProperty.call(absent, 'maxSteps')).toBe(false);
-    expect(Object.keys(absent)).toEqual(['approvalMode']);
-    expect(absent).toEqual({ approvalMode: 'read-only' });
+    expect(Object.keys(absent)).toEqual(['approvalBaseline']);
   });
 
-  it.each(['ask', 'read-only', 'allow-all'])('maps approval.mode "%s" to approvalMode', (mode) => {
-    const result = sessionConfigFromSettings(parse(`${MODEL}\n[approval]\nmode = "${mode}"\n`));
-    expect(result.approvalMode).toBe(mode);
+  it.each(['ask', 'read-only', 'allow-all'])('maps approval mode "%s" plus lists into approvalBaseline', (mode) => {
+    const result = sessionConfigFromSettings(parse(`${MODEL}
+[approval]
+mode = "${mode}"
+allow_tools = ["read_file", "grep"]
+deny_tools = ["shell"]
+`));
+    expect(result.approvalBaseline).toEqual({ mode, allowTools: ['read_file', 'grep'], denyTools: ['shell'] });
   });
 
-  it('returns a fresh partial that carries only maxSteps and approvalMode', () => {
+  it('returns a fresh partial carrying only maxSteps and the full approval baseline', () => {
     const settings = parse(`${MODEL}
 [agent]
 max_steps = 200
@@ -46,8 +50,9 @@ args = ["-y", "server-github"]
     const first = sessionConfigFromSettings(settings);
     const second = sessionConfigFromSettings(settings);
     expect(first).not.toBe(second);
-    expect(first).toEqual({ maxSteps: 200, approvalMode: 'ask' });
-    expect(Object.keys(first).sort()).toEqual(['approvalMode', 'maxSteps']);
+    expect(first.maxSteps).toBe(200);
+    expect(first.approvalBaseline).toEqual({ mode: 'ask', allowTools: ['read_file'], denyTools: ['shell'] });
+    expect(Object.keys(first).sort()).toEqual(['approvalBaseline', 'maxSteps']);
 
     // Process-level and plugin-only operator settings must not leak into the session partial.
     for (const key of [
@@ -64,9 +69,9 @@ args = ["-y", "server-github"]
       expect(first).not.toHaveProperty(key);
     }
 
-    // Each call builds an independent partial; mutating one cannot affect the source or another call.
-    first.maxSteps = null;
-    expect(second.maxSteps).toBe(200);
-    expect(sessionConfigFromSettings(settings).maxSteps).toBe(200);
+    // Each call builds fresh arrays; mutating one cannot affect the source or another call.
+    first.approvalBaseline?.allowTools.push('mutated');
+    expect(second.approvalBaseline?.allowTools).toEqual(['read_file']);
+    expect(sessionConfigFromSettings(settings).approvalBaseline?.allowTools).toEqual(['read_file']);
   });
 });

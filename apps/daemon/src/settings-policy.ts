@@ -3,17 +3,17 @@ import { parse } from 'smol-toml';
 import { hashText } from '@unagent/protocol';
 
 /**
- * Settings keys that are re-read when a new session is created and captured in
- * its session/created event. Changing them must not restart a shared daemon.
- * `approval.mode` is seeded as the session mode; the allow/deny lists are still
- * consumed by the process-level approver and stay restart-required.
+ * Settings keys re-read when a new session is created and captured in its
+ * session/created event. Changing them must not restart a shared daemon.
  */
 export const SESSION_RELOADABLE_SETTING_PATHS = [
   ['agent', 'max_script_calls'],
   ['agent', 'script_hint_after'],
   ['agent', 'max_steps'],
-  ['approval', 'mode'],
 ] as const;
+
+/** Whole tables whose every key is resolved per session. */
+export const SESSION_RELOADABLE_SECTIONS = ['approval'] as const;
 
 const stableStringify = (value: unknown): string => {
   if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
@@ -27,6 +27,7 @@ const stableStringify = (value: unknown): string => {
 /** Parses settings and removes keys whose new value only has to apply to future sessions. */
 export const restartRequiredSettingsText = (text: string): string => {
   const parsed = parse(text) as Record<string, unknown>;
+  for (const section of SESSION_RELOADABLE_SECTIONS) delete parsed[section];
   for (const [section, key] of SESSION_RELOADABLE_SETTING_PATHS) {
     const table = parsed[section];
     if (table !== null && typeof table === 'object' && !Array.isArray(table)) {

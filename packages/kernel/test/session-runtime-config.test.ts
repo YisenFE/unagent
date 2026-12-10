@@ -1,7 +1,7 @@
-import { definePlugin, type AgentLoop, type PluginEntry, type TurnHandle } from '@unagent/contracts';
+import { definePlugin, type AgentLoop, type Approver, type PluginEntry, type TurnHandle } from '@unagent/contracts';
 import { FakeModel, MemorySessionStore, say, testProfile } from '@unagent/testkit';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createKernel, type Kernel } from '../src/index.ts';
+import { createKernel, type Kernel, type KernelOptions } from '../src/index.ts';
 
 const kernels: Kernel[] = [];
 afterEach(async () => {
@@ -26,10 +26,25 @@ const recordingLoop = (seen: Array<number | null | undefined>): PluginEntry => (
   }),
 });
 
+/**
+ * Mirrors the daemon's provideApprovalSession: a fresh approvalBaseline shadows
+ * the root approver in the session scope.
+ */
+const shadowApprover: KernelOptions['provideSessionServices'] = (scope, config) => {
+  const baseline = config.approvalBaseline;
+  if (baseline === null) return;
+  const approver: Approver = {
+    describe: () => ({ mode: baseline.mode, allowTools: [...baseline.allowTools], denyTools: [...baseline.denyTools] }),
+    request: async () => ({ decision: 'allow', scope: 'once', by: 'test-shadow' }),
+  };
+  scope.provide('approver', approver);
+};
+
 const boot = async (options: {
-  session?: Parameters<typeof createKernel>[0]['session'];
+  session?: KernelOptions['session'];
   loop?: PluginEntry;
   store?: MemorySessionStore;
+  provideSessionServices?: KernelOptions['provideSessionServices'];
 } = {}) => {
   const { plugins, store } = testProfile({
     model: new FakeModel([say('done')]),
@@ -39,6 +54,7 @@ const boot = async (options: {
   const kernel = await createKernel({
     plugins,
     ...(options.session === undefined ? {} : { session: options.session }),
+    ...(options.provideSessionServices === undefined ? {} : { provideSessionServices: options.provideSessionServices }),
   });
   kernels.push(kernel);
   return { kernel, store: store as MemorySessionStore };
@@ -70,16 +86,22 @@ describe('per-session runtime config (Codex-style fresh settings)', () => {
     expect(session.runtimeConfig.maxSteps).toBeUndefined();
   });
 
-  it('seeds approval mode for info() without presenting it as a user override', async () => {
-    const { kernel } = await boot({ session: () => ({ approvalMode: 'allow-all' }) });
+  it('shadows the approver with the fresh approval baseline without marking a user override', async () => {
+    const { kernel } = await boot({
+      session: () => ({ approvalBaseline: { mode: 'allow-all', allowTools: [], denyTools: ['shell'] } }),
+      provideSessionServices: shadowApprover,
+    });
     const session = await kernel.sessions.create({ cwd: '/w' });
 
-    expect(session.info().approval?.mode).toBe('allow-all');
+    expect(session.info().approval).toMatchObject({ mode: 'allow-all', denyTools: ['shell'] });
     expect(session.info().sessionApproval).toBeNull();
   });
 
-  it('lets a logged user approval policy win over the settings seed', async () => {
-    const { kernel } = await boot({ session: () => ({ approvalMode: 'allow-all' }) });
+  it('lets a logged user approval policy override the displayed baseline mode', async () => {
+    const { kernel } = await boot({
+      session: () => ({ approvalBaseline: { mode: 'allow-all', allowTools: [], denyTools: [] } }),
+      provideSessionServices: shadowApprover,
+    });
     const session = await kernel.sessions.create({ cwd: '/w' });
 
     await session.setApprovalPolicy({ mode: 'ask', allowTools: [], denyTools: [] }, 'test');
@@ -88,9 +110,9 @@ describe('per-session runtime config (Codex-style fresh settings)', () => {
     expect(session.info().approval?.mode).toBe('ask');
   });
 
-  it('isolates sessions resolved with different values', async () => {
+  it('isolates sessions resolved with different maxSteps', async () => {
     let current = 3;
-    const { kernel } = await boot({ session: () => ({ maxSteps: current, approvalMode: 'ask' }) });
+    const { kernel } = await boot({ session: () => ({ maxSteps: current }) });
     const first = await kernel.sessions.create({ cwd: '/w' });
     current = 9;
     const second = await kernel.sessions.create({ cwd: '/w' });
@@ -102,11 +124,20 @@ describe('per-session runtime config (Codex-style fresh settings)', () => {
 
   it('pins the snapshot on resume even when a later resolver returns different settings', async () => {
     const store = new MemorySessionStore();
-    const first = await boot({ store, session: () => ({ maxSteps: 3, approvalMode: 'allow-all' }) });
+    const baseline = { mode: 'allow-all' as const, allowTools: [], denyTools: [] };
+    const first = await boot({
+      store,
+      session: () => ({ maxSteps: 3, approvalBaseline: baseline }),
+      provideSessionServices: shadowApprover,
+    });
     const session = await first.kernel.sessions.create({ cwd: '/w' });
     const id = session.id;
 
-    const second = await boot({ store, session: () => ({ maxSteps: 99, approvalMode: 'ask' }) });
+    const second = await boot({
+      store,
+      session: () => ({ maxSteps: 99, approvalBaseline: { mode: 'ask', allowTools: [], denyTools: [] } }),
+      provideSessionServices: shadowApprover,
+    });
     const { session: resumed } = await second.kernel.sessions.resume(id);
 
     expect(resumed.runtimeConfig.maxSteps).toBe(3);
