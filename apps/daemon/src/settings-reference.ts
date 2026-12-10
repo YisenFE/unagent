@@ -1,0 +1,270 @@
+// Comprehensive, fully-commented reference configuration written on first run.
+// Every key is commented out: unAgent runs on built-in defaults until you
+// uncomment and set what you need. At minimum configure a model (section 1).
+// renderSettings (in settings-template.ts) is still used when converting an old settings.json.
+export const SETTINGS_REFERENCE_TEMPLATE = `# =============================================================================
+# unAgent settings reference
+# -----------------------------------------------------------------------------
+# This file is generated on first run. EVERY option below is commented out;
+# unAgent uses safe built-in defaults until you uncomment a value.
+#
+# How to use:
+#   1. Configure at least one model (section 1) - the agent cannot run without it.
+#   2. Uncomment the sections you want and fill in values.
+#   3. Save; the daemon reloads/restarts when the file changes.
+#
+# Comments start with '#'. TOML tables are [section] or [section.subsection].
+# Strings use double quotes. Lists use square brackets, e.g. ["a", "b"].
+# Environment references such as \${VAR_NAME} are expanded from the environment
+# (useful for secrets; never write a token you can avoid into this file).
+#
+# The config directory defaults to ~/.unAgent (override with UNAGENT_HOME).
+# =============================================================================
+
+
+# =============================================================================
+# 1) MODEL CONFIGURATION (required)
+# -----------------------------------------------------------------------------
+# Three supported styles. Pick ONE. The recommended style is A or B because it
+# lets you define several models and switch with /model.
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Style A (recommended): named models + a selection.
+# Each [models.<name>] is a model the main agent and /model can use.
+# The name must match ^[a-z][a-z0-9-]{0,31}$ (lowercase letters/digits/dash).
+# -----------------------------------------------------------------------------
+# [models.deepseek]
+# # Built-in model plugin:
+# #   "model-openai-compat" (default) - any OpenAI-compatible /chat/completions API
+# #   "model-anthropic"              - the Anthropic Messages API
+# plugin = "model-openai-compat"
+#
+# # Chat endpoint base URL (do not include /chat/completions).
+# base_url = "https://api.deepseek.com"
+#
+# # Model id sent to the endpoint.
+# model = "deepseek-chat"
+#
+# # Credentials: prefer an environment variable. Set api_key_env to the NAME
+# # of the variable that holds the key (the variable itself is read, not its value).
+# api_key_env = "DEEPSEEK_API_KEY"
+# # Alternatively put the key directly here (file is stored 0600):
+# # api_key = "sk-..."
+#
+# # Optional request headers, e.g. for a gateway that needs a team header.
+# # [models.deepseek.headers]
+# # "X-Team" = "my-team"
+#
+# # Max prompt tokens before a request is refused instead of sent.
+# # Integer >= 1000; omit for the built-in default of 1,000,000.
+# context_window = 1000000
+#
+# # Thinking/reasoning effort for this model. Accepted levels depend on the
+# # provider; common values are "low", "medium", "high", "max" (DeepSeek uses
+# # "low"/"high"/"max"). Invalid levels are reported when you switch live.
+# reasoning_effort = "high"
+#
+# # Whether extended thinking is on: "enabled" or "disabled".
+# # Omit to use the provider default.
+# thinking = "enabled"
+#
+# # Human description shown to the main agent when it picks a model for a
+# # collaborating subagent.
+# description = "Fast general-purpose model"
+#
+# # Levels advertised for /model when the endpoint does not expose /models.
+# effort_levels = ["low", "high", "max"]
+
+# Which [models.<name>] the main agent starts on.
+# [selected_model]
+# name = "deepseek"
+# # Optional default effort for fresh top-level sessions.
+# reasoning_effort = "high"
+
+# -----------------------------------------------------------------------------
+# Style B: a provider endpoint with automatic model discovery.
+# [providers.<name>] defines one endpoint + shared credentials; [selected_model]
+# names a provider and a model id (or use "discover = true" to fetch GET /models).
+# -----------------------------------------------------------------------------
+# [providers.deepseek]
+# plugin = "model-openai-compat"
+# base_url = "https://api.deepseek.com"
+# api_key_env = "DEEPSEEK_API_KEY"
+# # Fetch the model list from GET /models at startup and on /model refresh.
+# discover = true
+# # Only model ids matching these globs are offered (omit to offer all).
+# allow = ["deepseek-chat", "deepseek-reasoner"]
+# context_window = 1000000
+# effort_levels = ["low", "high", "max"]
+# # Per-model effort overrides keyed by the endpoint's own model id:
+# # [providers.deepseek.effort_levels_by_model]
+# # "deepseek-reasoner" = ["high", "max"]
+#
+# [selected_model]
+# provider = "deepseek"
+# model = "deepseek-chat"
+
+# -----------------------------------------------------------------------------
+# Style C: legacy single [model] table (still supported; becomes model "default").
+# -----------------------------------------------------------------------------
+# [model]
+# base_url = "https://api.deepseek.com"
+# model = "deepseek-chat"
+# api_key_env = "DEEPSEEK_API_KEY"
+# context_window = 1000000
+# reasoning_effort = "high"
+# thinking = "enabled"
+# [model.headers]
+# "X-Team" = "my-team"
+
+# One-off overrides without editing this file (override the SELECTED model):
+#   UNAGENT_MODEL_BASE_URL  - override base_url
+#   UNAGENT_MODEL           - override model id
+#   UNAGENT_API_KEY_ENV     - name of env var holding the key (replaces api_key)
+# Example:
+#   UNAGENT_MODEL=gpt-4o UNAGENT_API_KEY_ENV=OPENAI_API_KEY unagent
+
+
+# =============================================================================
+# 2) APPROVAL / PERMISSIONS
+# -----------------------------------------------------------------------------
+# Controls when tool calls ask for confirmation. The shell tool is destructive;
+# file reads and searches are read-only.
+# =============================================================================
+# [approval]
+# # mode chooses the default policy:
+# #   "ask"        - confirm EVERY tool call (safest).
+# #   "read-only"  - read-only tools (read/search/list/fetch) run without asking;
+# #                  write/exec tools still ask. This is the built-in default.
+# #   "allow-all"  - never ask; full access. This also lifts the OS sandbox for
+# #                  shell commands. Use only in trusted environments.
+# mode = "read-only"
+#
+# # Tool names that always run without asking, e.g. ["read_file", "grep", "glob"].
+# allow_tools = []
+#
+# # Tool names that are always denied. Deny wins over allow and over the mode.
+# # Example: deny shell entirely: ["shell", "shell_output", "shell_kill"]
+# deny_tools = []
+
+
+# =============================================================================
+# 3) AGENT LIMITS
+# -----------------------------------------------------------------------------
+# Bounds on a single turn / script run. All optional; unset means no limit.
+# =============================================================================
+# [agent]
+# # Maximum model requests (steps) per turn for every agent. Positive integer.
+# # Stops runaway loops; e.g. 200.
+# max_steps = 200
+# # Maximum run_script calls one code-mode script may make in a turn. Positive
+# # integer; e.g. 50.
+# max_script_calls = 50
+# # After this many direct read-only tool calls in a turn, suggest using
+# # run_script for batching. Non-negative integer; 0 turns the hint off.
+# script_hint_after = 3
+
+
+# =============================================================================
+# 4) CROSS-SESSION MEMORY
+# -----------------------------------------------------------------------------
+# Memory stores facts across sessions under ~/.unAgent/memory.
+# =============================================================================
+# [memory]
+# # Memory operating mode:
+# #   "off"      - memory disabled entirely.
+# #   "manual"   - memories are injected/usable and memory tools work, but
+# #                candidate records are only created/consolidated on demand
+# #                (default).
+# #   "assist"   - background idle sessions propose candidate memories for
+# #                review; nothing is auto-consolidated.
+# #   "auto"     - candidates are created and consolidated automatically.
+# mode = "manual"
+#
+# # Inject recalled memories into the system prompt.
+# use_memories = true
+# # Register the memory tools (memory_search / memory_save / ...).
+# register_tools = true
+# # Max characters of the injected memory section. Integer 1000..100000.
+# max_section_chars = 12000
+#
+# # Automatic extraction of candidate memories from idle past sessions.
+# [memory.extraction]
+# enabled = false
+# # Consider sessions up to this many days old. Integer 1..365.
+# max_session_age_days = 30
+# # Only sessions idle for at least this many hours. Number 0..168 (fractions ok).
+# min_session_idle_hours = 6
+# # Candidate records produced per scheduler tick. Integer 1..20.
+# max_sessions_per_tick = 2
+# # Redact secrets (keys/tokens) before storing candidates.
+# redact_secrets = true
+#
+# # Merging/compacting stored memory records on a cooldown.
+# [memory.consolidation]
+# enabled = false
+# # Merge once this many records accumulate. Integer 1..1000.
+# max_records = 128
+# # Minimum minutes between consolidation runs. Integer 1..10080 (7 days).
+# cooldown_minutes = 60
+# # Max characters of a consolidated summary. Integer 1000..100000.
+# summary_max_chars = 10000
+
+
+# =============================================================================
+# 5) MCP SERVERS
+# -----------------------------------------------------------------------------
+# Each [mcp.servers.<name>] is one server. Tools appear as <name>.<tool> and
+# /mcp lists them. <name> may contain letters, digits, "-" and "_".
+# Values support \${VAR} expansion from the environment.
+# =============================================================================
+#
+# Local stdio server (spawned as a subprocess; runs inside the OS sandbox):
+# [mcp.servers.notes]
+# type = "stdio"                 # optional; inferred from "command"
+# command = "npx"
+# args = ["-y", "notes-mcp-server"]
+# cwd = "/path/to/server"        # optional working directory
+# data_dir = "/path/to/data"     # optional data directory passed to the server
+# [mcp.servers.notes.env]
+# NOTES_TOKEN = "\${NOTES_TOKEN}"   # expanded from the environment
+#
+# Remote HTTP server:
+# [mcp.servers.remote]
+# type = "http"                  # or omit "type" when "url" is set
+# url = "https://mcp.example.com/mcp"
+# [mcp.servers.remote.headers]
+# Authorization = "Bearer \${MCP_TOKEN}"
+
+
+# =============================================================================
+# 6) COLLABORATING AGENTS (advanced)
+# -----------------------------------------------------------------------------
+# Capabilities bundle tools into a named capability; presets define reusable
+# subagent profiles. Names are arbitrary. These are offered to the main agent
+# when it spawns collaborating agents.
+# =============================================================================
+#
+# [capabilities.shell]
+# description = "Run shell commands."
+# plugins = ["tools-shell"]       # built-in plugin names
+#
+# [presets.reviewer]
+# description = "Reviews a change and reports problems; does not edit files."
+# model = "deepseek"              # name of a [models.<name>] entry
+# prompt = "You review code. Report problems concisely; do not edit files."
+# add = ["tools-fs"]              # extra plugins/capabilities for this preset
+# trusted = true                  # skip some confirmation for this preset
+
+
+# =============================================================================
+# 7) PROJECT SKILLS (no configuration needed)
+# -----------------------------------------------------------------------------
+# Skills shipped in a project are auto-discovered from <project>/skills,
+# <project>/.agents/skills and <project>/.claude/skills (and the Git root).
+# They appear as project:<name> slash commands in that session and in the skill
+# tool / Skills prompt section. No setting is required here.
+# =============================================================================
+`;
+

@@ -100,4 +100,7 @@ export const renderSettings = (values: TemplateValues = DEFAULT_VALUES): string 
   ].join('\n');
 };
 
-export const SETTINGS_TEMPLATE = renderSettings();
+import { SETTINGS_REFERENCE_TEMPLATE } from './settings-reference.ts';
+
+/** First-run reference template; see settings-reference.ts for the full documented configuration. */
+export const SETTINGS_TEMPLATE = SETTINGS_REFERENCE_TEMPLATE;

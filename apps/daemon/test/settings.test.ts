@@ -10,14 +10,15 @@ const MODEL = '[model]\nbase_url = "https://api.deepseek.com"\nmodel = "deepseek
 const parse = (text: string) => parseSettings('s.toml', text);
 
 describe('settings.toml', () => {
-  it('creates a commented 0600 template on first run and refuses the placeholder key', async () => {
+  it('creates a commented 0600 reference template on first run and asks for a model', async () => {
     const file = join(await tempDir(), 'settings.toml');
     expect(await loadSettings(file)).toEqual({ status: 'created', file });
     expect((await stat(file)).mode & 0o777).toBe(0o600);
     expect(await readFile(file, 'utf8')).toBe(SETTINGS_TEMPLATE);
     expect(SETTINGS_TEMPLATE).toContain('# context_window = 1000000');
     expect(SETTINGS_TEMPLATE).not.toMatch(/^context_window = /m);
-    await expect(loadSettings(file)).rejects.toThrow(/set model.api_key to your API key/);
+    // The reference template ships no active model, so a second load fails with the clear no-model error.
+    await expect(loadSettings(file)).rejects.toThrow(/no model is configured/);
   });
 
   it('reads provider effort ladders, including per-model overrides', () => {
@@ -228,12 +229,22 @@ summary_max_chars = 100000
     expect(() => parse(`${MODEL}[memory]\nfuture_flag = true\n[memory.extraction]\nunknown = 1\n`)).not.toThrow();
   });
 
-  it('documents the defaults in SETTINGS_TEMPLATE', () => {
-    expect(SETTINGS_TEMPLATE).toContain('[memory]');
-    expect(SETTINGS_TEMPLATE).toContain('mode = "manual"');
-    expect(SETTINGS_TEMPLATE).toContain('max_section_chars = 12000');
-    expect(SETTINGS_TEMPLATE).toContain('[memory.extraction]');
-    expect(SETTINGS_TEMPLATE).toContain('[memory.consolidation]');
+  it('documents every default as commented reference in SETTINGS_TEMPLATE', () => {
+    // All sections are present as documentation, but nothing is active by default.
+    expect(SETTINGS_TEMPLATE).toContain('# [approval]');
+    expect(SETTINGS_TEMPLATE).toContain('# mode = "read-only"');
+    expect(SETTINGS_TEMPLATE).toContain('# [memory]');
+    expect(SETTINGS_TEMPLATE).toContain('# mode = "manual"');
+    expect(SETTINGS_TEMPLATE).toContain('# max_section_chars = 12000');
+    expect(SETTINGS_TEMPLATE).toContain('# [memory.extraction]');
+    expect(SETTINGS_TEMPLATE).toContain('# [memory.consolidation]');
+    expect(SETTINGS_TEMPLATE).toContain('# [agent]');
+    expect(SETTINGS_TEMPLATE).toContain('# [mcp.servers.');
+    expect(SETTINGS_TEMPLATE).toContain('# [capabilities.');
+    // No active (uncommented) configuration tables/values: a fresh template is a valid empty file.
+    expect(SETTINGS_TEMPLATE).not.toMatch(/^mode = /m);
+    expect(SETTINGS_TEMPLATE).not.toMatch(/^\[model\]/m);
+    expect(SETTINGS_TEMPLATE).not.toContain('replace-with-your-key');
   });
 
   it('rejects invalid mode, table and boolean/number types with file and [memory] path', () => {

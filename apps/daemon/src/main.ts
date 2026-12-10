@@ -87,7 +87,7 @@ const buildPlugins = async () => {
   const file = settingsFile;
   const loaded = await loadSettings(file);
   if (loaded.status === 'created') {
-    return exitWith(`created ${loaded.file}; open it, set the model's api_key (or api_key_env), then run \`pnpm tui\` again`);
+    return exitWith(`created ${loaded.file} as a fully commented reference. Open it, configure at least one model in section 1 (api_key or api_key_env), then run unagent again`);
   }
   for (const warning of loaded.warnings) console.warn(`unagent-daemon: warning: ${warning}`);
   loadedSettings = {
