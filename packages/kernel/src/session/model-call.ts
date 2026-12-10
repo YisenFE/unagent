@@ -53,6 +53,8 @@ export interface ModelCallEnv {
   presentation?: () => 'native' | 'code' | 'auto';
   /** Workflow mode: adds the run_script guidance to the system prompt. */
   workflowMode?: () => boolean;
+  /** Session-scoped plugin settings slices passed to prompt section builders. */
+  pluginSettings?: () => Readonly<Record<string, unknown>>;
 }
 
 export type StepOutcome =
@@ -119,7 +121,8 @@ const withNote = (system: string, serverTools: readonly string[], toolNames: rea
 /** Sections plugins add (ctx.section), in registration order; a failing section is left out rather than failing the request. */
 const withSections = async (env: ModelCallEnv, system: string): Promise<string> => {
   const builders = env.scope.hooks('prompt:section') as PromptSection[];
-  const parts = await Promise.all(builders.map((build) => build({ cwd: env.cwd }).catch(() => null)));
+  const session = env.pluginSettings === undefined ? undefined : { settings: env.pluginSettings() };
+  const parts = await Promise.all(builders.map((build) => build({ cwd: env.cwd, ...(session === undefined ? {} : { session }) }).catch(() => null)));
   return [system, ...parts.filter((part): part is string => typeof part === 'string' && part !== '')].filter((part) => part !== '').join('\n\n');
 };
 

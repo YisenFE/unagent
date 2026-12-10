@@ -12,6 +12,7 @@ import { Session, type SessionConfig } from './session.ts';
 import { filteredToolRegistry, layeredToolRegistry } from '../tools/registry.ts';
 import { layeredCommandRegistry } from '../commands/registry.ts';
 import { runWaterfall } from '../host/hooks.ts';
+import type { SessionModelResolution } from './directory.ts';
 import type { Composition, PreparedCatalog } from './catalog.ts';
 import { AgentTree, type ChildPlan } from './agent-tree.ts';
 import type { MountRegistry } from '../mounts/registry.ts';
@@ -62,6 +63,8 @@ export class SessionManager {
   private readonly initialEffort: string | undefined;
   /** Shadows process-level services per session from its resolved config. */
   private readonly provideSessionServices: ((scope: Scope, config: SessionConfig) => void | Promise<void>) | undefined;
+  /** Builds a fresh per-session model directory from the resolved config. */
+  private readonly resolveSessionModels: ((args: { scope: Scope; config: SessionConfig; isNew: boolean }) => SessionModelResolution | undefined | Promise<SessionModelResolution | undefined>) | undefined;
   /** Open subagents of live sessions. */
   readonly tree: AgentTree;
   protected readonly live = new Map<SessionId, Session>();
@@ -74,6 +77,7 @@ export class SessionManager {
     onModelChange?: (choice: ModelChoice, effort: string | null | undefined) => void,
     initialEffort?: string,
     provideSessionServices?: (scope: Scope, config: SessionConfig) => void | Promise<void>,
+    resolveSessionModels?: (args: { scope: Scope; config: SessionConfig; isNew: boolean }) => SessionModelResolution | undefined | Promise<SessionModelResolution | undefined>,
   ) {
     this.mounts = mounts;
     this.models = models;
@@ -81,6 +85,7 @@ export class SessionManager {
     this.onModelChange = onModelChange;
     this.initialEffort = initialEffort;
     this.provideSessionServices = provideSessionServices;
+    this.resolveSessionModels = resolveSessionModels;
     this.profile = profile;
     this.config = config;
     this.events = events;
@@ -230,6 +235,27 @@ export class SessionManager {
     if (composition?.prompt != null) scope.provide('prompt', withRole(scope.tryGet('prompt'), composition.prompt));
   }
 
+  /** Resolves the model directory/default for one session, preferring a fresh per-session factory. */
+  private async resolveModelInit(
+    scope: Scope,
+    config: SessionConfig,
+    log: EventLog,
+  ): Promise<{ models?: ModelDirectory; defaultModel?: string }> {
+    if (this.resolveSessionModels === undefined) {
+      return {
+        ...(this.models === undefined ? {} : { models: this.models }),
+        ...(this.defaultModel === undefined ? {} : { defaultModel: this.defaultModel }),
+      };
+    }
+    const resolution = await this.resolveSessionModels({ scope, config, isNew: log.events.length === 0 });
+    const models = resolution?.directory ?? this.models;
+    const defaultModel = resolution?.defaultModel ?? this.defaultModel;
+    return {
+      ...(models === undefined ? {} : { models }),
+      ...(defaultModel === undefined ? {} : { defaultModel }),
+    };
+  }
+
   protected async start(id: SessionId, log: EventLog, cwd: string, lineage: Lineage, config: SessionConfig): Promise<Session> {
     const scope = this.profile.fork(id);
     // Session-local commands layered over the shared profile/root registry, so
@@ -244,6 +270,7 @@ export class SessionManager {
     // Let the composition root shadow process-level services with this
     // session's resolved config (for example a fresh-settings approver).
     await this.provideSessionServices?.(scope, config);
+    const modelInit = await this.resolveModelInit(scope, config, log);
     const provider = requireContract('workspace', scope.tryGet('workspace'), WORKSPACE_CONTRACTS, ['open'], 'add workspace-local to the profile');
     const workspace = await provider.open(cwd);
     // Let profile plugins contribute session-scoped commands before the session
@@ -268,10 +295,8 @@ export class SessionManager {
       spawnHandle: (callId, signal, args) => this.tree.handle(session, callId, signal, args),
       mountable: this.mounts.registry,
       mountTools: this.mounts.tools,
-      ...(this.models === undefined ? {} : { models: this.models }),
-      ...(this.defaultModel === undefined ? {} : { defaultModel: this.defaultModel }),
-      // Only top-level sessions inherit the persisted selection effort; children run their composition's model.
-      ...(lineage.depth !== 0 || this.initialEffort === undefined ? {} : { initialEffort: this.initialEffort }),
+      ...modelInit,
+      ...(lineage.depth !== 0 ? {} : { initialEffort: config.initialEffort ?? this.initialEffort }),
       ...(this.onModelChange === undefined ? {} : { onModelChange: this.onModelChange }),
       pluginEvents: this.events,
       maxScriptCalls: config.maxScriptCalls,

@@ -155,7 +155,17 @@ export interface PluginContext {
 }
 
 /** One system prompt section; `cwd` is the session's workspace. */
-export type PromptSection = (input: { cwd: string }) => Promise<string | null>;
+/** Input handed to every prompt section builder per model request. */
+export interface PromptSectionInput {
+  cwd: string;
+  /**
+   * Session-scoped operator settings slices keyed by plugin/service name,
+   * resolved when the session was created. Section plugins read their own
+   * slice and validate it; absent for profiles that do not provide one.
+   */
+  session?: { settings?: Readonly<Record<string, unknown>> };
+}
+export type PromptSection = (input: PromptSectionInput) => Promise<string | null>;
 
 export interface PluginDefinition<C = unknown> {
   name: string;

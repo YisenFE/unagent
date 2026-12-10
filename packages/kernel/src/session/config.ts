@@ -28,6 +28,10 @@ export interface SessionConfig {
    * always wins on resume.
    */
   approvalBaseline: ApprovalPolicyConfig | null;
+  /** Default reasoning effort for a fresh top-level session; optional. */
+  initialEffort?: string;
+  /** Session-scoped plugin settings slices keyed by plugin name. */
+  pluginSettings?: Record<string, unknown>;
 }
 
 export const DEFAULT_SESSION_CONFIG: SessionConfig = {

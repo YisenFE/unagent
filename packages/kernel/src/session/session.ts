@@ -365,6 +365,7 @@ export class Session {
         reasoningEffort: () => this.modelSwitch.effort(),
         workflowMode: () => this.workflowTurn,
         presentation: () => this.presentationValue,
+        pluginSettings: () => this.init.config.pluginSettings ?? {},
         scriptHintEvery: this.init.config.scriptHintEvery,
         ...(this.init.config.maxSteps === undefined ? {} : { maxSteps: this.init.config.maxSteps }),
         ...(this.init.pluginEvents === undefined ? {} : { pluginEvents: this.init.pluginEvents }),

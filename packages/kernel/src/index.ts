@@ -5,7 +5,7 @@ export { Scope } from './host/scope.ts';
 export { EventLog, type EventListener } from './log/event-log.ts';
 export { upgradeLog, type Migration } from './log/format.ts';
 export { newCallId, newInputId, newRequestId, newUserInputRequestId, newSessionId, newTurnId } from './ids.ts';
-export { createKernel, type CatalogCapability, type CatalogModel, type CatalogPreset, type Kernel, type KernelOptions, type AgentCatalog } from './kernel.ts';
+export { createKernel, type CatalogCapability, type CatalogModel, type CatalogPreset, type Kernel, type KernelOptions, type AgentCatalog, type SessionModelResolution } from './kernel.ts';
 export { SessionManager, type CreateSessionOptions } from './session/manager.ts';
 export { createModelDirectory, latestModel, mergeModelEntries, type ModelEntrySpec } from './session/directory.ts';
 export { findOpenCalls, type OpenCall } from './session/open-calls.ts';

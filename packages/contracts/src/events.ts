@@ -41,6 +41,14 @@ export interface SessionRuntimeConfig {
    * separately as approval/policy-changed and take precedence on replay.
    */
   approvalBaseline?: ApprovalPolicyConfig | null;
+  /** Default reasoning effort for fresh top-level sessions, fixed at creation. */
+  initialEffort?: string;
+  /**
+   * Session-scoped settings slices for prompt/section plugins keyed by plugin
+   * name (for example `memory-local`). Generic and JSON-safe; plugins validate
+   * their own slice.
+   */
+  pluginSettings?: Record<string, unknown>;
 }
 
 export interface SessionEventMap {

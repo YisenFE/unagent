@@ -38,6 +38,8 @@ export interface TurnControllerEnv {
   workflowMode?: () => boolean;
   /** Tool presentation for this turn. */
   presentation?: () => 'native' | 'code' | 'auto';
+  /** Session-scoped plugin settings for prompt sections. */
+  pluginSettings?: () => Readonly<Record<string, unknown>>;
   /** Direct read-only calls after which a result suggests run_script; 0 turns it off. Absent: no hints. */
   scriptHintEvery?: number;
   /** Per-session model-request cap forwarded to the loop handle; undefined keeps the loop default. */
@@ -193,7 +195,7 @@ export class TurnController {
   }
 
   private modelEnv(): ModelCallEnv {
-    const { scope, cwd, maxContextTokens, turnId, log, onDelta, onReasoning, sessionPolicy, reasoningEffort, workflowMode, presentation, pluginEvents, onCompactProgress } = this.env;
+    const { scope, cwd, maxContextTokens, turnId, log, onDelta, onReasoning, sessionPolicy, reasoningEffort, workflowMode, presentation, pluginSettings, pluginEvents, onCompactProgress } = this.env;
     return {
       scope, cwd, maxContextTokens, turnId, log, onDelta, onReasoning,
       events: () => log.events, append: (draft) => this.append(draft),
@@ -204,6 +206,7 @@ export class TurnController {
       ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
       ...(workflowMode === undefined ? {} : { workflowMode }),
       ...(presentation === undefined ? {} : { presentation }),
+      ...(pluginSettings === undefined ? {} : { pluginSettings }),
     };
   }
 

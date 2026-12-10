@@ -26,6 +26,8 @@ export interface TurnEnv {
   workflowMode?: () => boolean;
   /** Sticky tool presentation; `code` restricts direct data tools and injects SDK guidance. */
   presentation?: () => 'native' | 'code' | 'auto';
+  /** Session-scoped plugin settings for prompt sections. */
+  pluginSettings?: () => Readonly<Record<string, unknown>>;
   scriptHintEvery?: number;
   /** Per-session model-request cap; undefined lets the loop use its own config. */
   maxSteps?: number | null;

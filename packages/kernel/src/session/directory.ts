@@ -3,8 +3,7 @@ import { loadPlugins } from '../host/plugin-host.ts';
 import type { Scope } from '../host/scope.ts';
 
 /** One model the daemon may run: what the settings file said, plus the plugin that serves it. */
-export interface ModelEntrySpec {
-  name: string;
+export interface ModelEntrySpec {  name: string;
   /** The endpoint it belongs to; every model of one endpoint shares it, and its key. */
   provider: string;
   description: string;
@@ -100,6 +99,12 @@ const indexEntries = (entries: readonly ModelEntrySpec[]): { byName: Map<string,
   }
   return { byName, choices: entries.map(choiceOf) };
 };
+
+/** A per-session model directory plus the name of the model a fresh session runs. */
+export interface SessionModelResolution {
+  directory: ModelDirectory;
+  defaultModel?: string;
+}
 
 export const createModelDirectory = (
   scope: Scope,

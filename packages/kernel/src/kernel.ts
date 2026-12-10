@@ -6,7 +6,7 @@ import { loadPlugins } from './host/plugin-host.ts';
 import { checkProfile, type PluginEventRegistry } from './host/profile-check.ts';
 import { Scope } from './host/scope.ts';
 import { prepareCatalog, type AgentCatalog } from './session/catalog.ts';
-import { createModelDirectory, mergeModelEntries, type ModelEntrySpec } from './session/directory.ts';
+import { createModelDirectory, mergeModelEntries, type ModelEntrySpec, type SessionModelResolution } from './session/directory.ts';
 import { SessionManager } from './session/manager.ts';
 import { DEFAULT_SESSION_CONFIG, type SessionConfig } from './session/session.ts';
 import { createToolRegistry } from './tools/registry.ts';
@@ -43,8 +43,18 @@ export interface KernelOptions {
    * kernel knowing about any plugin.
    */
   provideSessionServices?: (scope: Scope, config: SessionConfig) => void | Promise<void>;
+  /**
+   * Builds the model directory (and may shadow `model` in the session scope)
+   * from that session's fresh settings. When absent the kernel-wide startup
+   * directory is shared. The returned directory is bound by the caller to the
+   * session scope so its providers dispose with the session. `isNew` is true
+   * for a freshly created session (empty log), false for resume/children.
+   */
+  resolveSessionModels?: (args: { scope: Scope; config: SessionConfig; isNew: boolean }) => SessionModelResolution | undefined | Promise<SessionModelResolution | undefined>;
   now?: () => number;
 }
+
+export type { SessionModelResolution } from './session/directory.ts';
 
 export interface Kernel {
   root: Scope;
@@ -136,7 +146,7 @@ export const createKernel = async (options: KernelOptions): Promise<Kernel> => {
     // The selected model's advertised window remains the startup default; /model changes it per session.
     ...(started === undefined ? {} : { maxContextTokens: started.contextWindow }),
   });
-  const sessions = new SessionManager(profile, resolveConfig, events, teamTools, catalog, { registry: mounts, tools: mountTools }, models, options.selectedModel, options.now, options.onModelChange, options.initialEffort, options.provideSessionServices);
+  const sessions = new SessionManager(profile, resolveConfig, events, teamTools, catalog, { registry: mounts, tools: mountTools }, models, options.selectedModel, options.now, options.onModelChange, options.initialEffort, options.provideSessionServices, options.resolveSessionModels);
   return {
     root,
     profile,

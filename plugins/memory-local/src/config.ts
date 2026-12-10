@@ -69,6 +69,33 @@ const numberField = (obj: Record<string, unknown>, key: string, fallback: number
   return value;
 };
 
+/**
+ * Applies session-scoped section overrides (from `pluginSettings['memory-local']`)
+ * to the process config. Only the values that govern prompt injection are
+ * per-session; the store, scheduler and tool registration stay process-level.
+ * Invalid overrides are ignored rather than failing the turn (the section is
+ * best-effort), but valid values are clamped/derived exactly like file config.
+ */
+export const applySectionOverrides = (config: MemoryLocalConfig, raw: unknown): MemoryLocalConfig => {
+  if (raw === undefined || raw === null || typeof raw !== 'object' || Array.isArray(raw)) return config;
+  const override = raw as Record<string, unknown>;
+  let mode = config.mode;
+  if (override.mode !== undefined) {
+    if (typeof override.mode === 'string' && (MEMORY_MODES as readonly string[]).includes(override.mode)) {
+      mode = override.mode as MemoryMode;
+    }
+  }
+  let useMemories = config.useMemories;
+  if (typeof override.useMemories === 'boolean') useMemories = override.useMemories;
+  let maxSectionChars = config.maxSectionChars;
+  if (typeof override.maxSectionChars === 'number' && Number.isFinite(override.maxSectionChars)) {
+    maxSectionChars = Math.min(100_000, Math.max(200, Math.round(override.maxSectionChars)));
+  }
+  const userMaxChars = Math.max(100, Math.floor(maxSectionChars / 3));
+  const projectMaxChars = Math.max(100, maxSectionChars - userMaxChars - 1000);
+  return { ...config, mode, useMemories, maxSectionChars, userMaxChars, projectMaxChars };
+};
+
 export const resolveMemoryLocalConfig = (raw: unknown): MemoryLocalConfig => {
   const root = configObject(MEMORY_LOCAL_PLUGIN, raw);
   allowedKeys(root, ['dir','mode','useMemories','registerTools','maxSectionChars','summaryMaxChars','userMaxChars','projectMaxChars','extraction','consolidation','scheduler','redactSecrets','maxSessionAgeDays','minSessionIdleHours','maxSessionsPerTick','leaseMs','retryDelayMs','maxRetries','maxRecords','cooldownMs','maxUnusedDays','searchMaxResults'], '');

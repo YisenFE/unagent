@@ -1,6 +1,6 @@
 import { definePlugin } from '@unagent/contracts';
 import { createMemoryCommand } from './command.ts';
-import { resolveMemoryLocalConfig, type MemoryLocalConfig } from './config.ts';
+import { applySectionOverrides, resolveMemoryLocalConfig, MEMORY_LOCAL_PLUGIN, type MemoryLocalConfig } from './config.ts';
 import { MemoryLocalStore } from './memory-local-store.ts';
 import { safeMemorySection } from './section.ts';
 import { startMemoryScheduler } from './scheduler.ts';
@@ -60,7 +60,10 @@ export const memoryLocal = definePlugin<MemoryLocalConfig>({
       getModel,
     })));
 
-    ctx.section(({ cwd }) => safeMemorySection({ fs: store.fs, entries: store.entries, config }, cwd));
+    ctx.section((input) => {
+      const sectionConfig = applySectionOverrides(config, input.session?.settings?.[MEMORY_LOCAL_PLUGIN]);
+      return safeMemorySection({ fs: store.fs, entries: store.entries, config: sectionConfig }, input.cwd);
+    });
 
     ctx.effect(() => startMemoryScheduler({
       store,
