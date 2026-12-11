@@ -9,12 +9,13 @@ describe('sessionConfigFromSettings', () => {
   it('maps [agent] max_steps to maxSteps and omits the key when unset', () => {
     const configured = sessionConfigFromSettings(parse(`${MODEL}\n[agent]\nmax_steps = 200\n`));
     expect(configured.maxSteps).toBe(200);
-    expect(Object.keys(configured).sort()).toEqual(['approvalBaseline', 'maxSteps', 'pluginSettings']);
+    expect(configured.maxContextTokens).toBe(1_000_000);
+    expect(Object.keys(configured).sort()).toEqual(['approvalBaseline', 'maxContextTokens', 'maxSteps', 'pluginSettings']);
 
     const absent = sessionConfigFromSettings(parse(MODEL));
     expect(absent.maxSteps).toBeUndefined();
     expect(Object.prototype.hasOwnProperty.call(absent, 'maxSteps')).toBe(false);
-    expect(Object.keys(absent).sort()).toEqual(['approvalBaseline', 'pluginSettings']);
+    expect(Object.keys(absent).sort()).toEqual(['approvalBaseline', 'maxContextTokens', 'pluginSettings']);
   });
 
   it.each(['ask', 'read-only', 'allow-all'])('maps approval mode "%s" plus lists into approvalBaseline', (mode) => {
@@ -51,8 +52,9 @@ args = ["-y", "server-github"]
     const second = sessionConfigFromSettings(settings);
     expect(first).not.toBe(second);
     expect(first.maxSteps).toBe(200);
+    expect(first.maxContextTokens).toBe(1_000_000);
     expect(first.approvalBaseline).toEqual({ mode: 'ask', allowTools: ['read_file'], denyTools: ['shell'] });
-    expect(Object.keys(first).sort()).toEqual(['approvalBaseline', 'maxSteps', 'pluginSettings']);
+    expect(Object.keys(first).sort()).toEqual(['approvalBaseline', 'maxContextTokens', 'maxSteps', 'pluginSettings']);
     expect(first.pluginSettings).toEqual({
       'memory-local': { mode: 'manual', useMemories: true, maxSectionChars: 12000 },
     });

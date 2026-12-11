@@ -1,5 +1,6 @@
 import type { SessionConfig } from '@unagent/kernel';
 import type { Settings } from './settings.ts';
+import { selectedModel } from './model-settings.ts';
 
 /**
  * Operator settings that are re-read for every new session and captured in
@@ -12,6 +13,8 @@ import type { Settings } from './settings.ts';
  */
 export const sessionConfigFromSettings = (settings: Settings): Partial<SessionConfig> => ({
   ...(settings.maxSteps === undefined ? {} : { maxSteps: settings.maxSteps }),
+  // Fresh selected model window so a changed context_window reaches new sessions.
+  maxContextTokens: selectedModel(settings).contextWindow,
   // The full approval baseline (mode + allow/deny lists) is re-resolved per
   // session and shadows the process-level approver via the approval hub.
   approvalBaseline: {

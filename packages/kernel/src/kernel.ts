@@ -140,12 +140,17 @@ export const createKernel = async (options: KernelOptions): Promise<Kernel> => {
   // The window the session starts on is the one its own model reports: a `[models.x]`
   // cap the operator wrote, or what the endpoint says about the model it wrote back.
   const started = entries.find((entry) => entry.name === options.selectedModel);
-  const resolveConfig = async (): Promise<SessionConfig> => ({
-    ...DEFAULT_SESSION_CONFIG,
-    ...(typeof options.session === 'function' ? await options.session() : options.session),
-    // The selected model's advertised window remains the startup default; /model changes it per session.
-    ...(started === undefined ? {} : { maxContextTokens: started.contextWindow }),
-  });
+  const resolveSessionConfig = async (): Promise<Partial<SessionConfig> | undefined> =>
+    typeof options.session === 'function' ? await options.session() : options.session;
+  const resolveConfig = async (): Promise<SessionConfig> => {
+    const sessionConfig = await resolveSessionConfig();
+    const maxContextTokens = sessionConfig?.maxContextTokens ?? started?.contextWindow;
+    return {
+      ...DEFAULT_SESSION_CONFIG,
+      ...sessionConfig,
+      ...(maxContextTokens === undefined ? {} : { maxContextTokens }),
+    };
+  };
   const sessions = new SessionManager(profile, resolveConfig, events, teamTools, catalog, { registry: mounts, tools: mountTools }, models, options.selectedModel, options.now, options.onModelChange, options.initialEffort, options.provideSessionServices, options.resolveSessionModels);
   return {
     root,
