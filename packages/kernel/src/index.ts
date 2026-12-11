@@ -8,6 +8,8 @@ export { newCallId, newInputId, newRequestId, newUserInputRequestId, newSessionI
 export { createKernel, type CatalogCapability, type CatalogModel, type CatalogPreset, type Kernel, type KernelOptions, type AgentCatalog, type SessionModelResolution } from './kernel.ts';
 export { SessionManager, type CreateSessionOptions } from './session/manager.ts';
 export { createModelDirectory, latestModel, mergeModelEntries, type ModelEntrySpec } from './session/directory.ts';
+export { prepareCatalog, PreparedCatalog } from './session/catalog.ts';
+export type { Composition } from './session/catalog.ts';
 export { findOpenCalls, type OpenCall } from './session/open-calls.ts';
 export { DEFAULT_SESSION_CONFIG, Session, type SessionConfig, type SessionState, type SessionUpdate } from './session/session.ts';
 export { ToolPipeline, type PipelineOptions } from './tools/pipeline.ts';

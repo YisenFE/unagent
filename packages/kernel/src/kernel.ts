@@ -1,11 +1,11 @@
-import { MULTIAGENT_CONTRACTS, type ModelChoice, type MountablePlugin, type PluginEntry, type ToolDefinition } from '@unagent/contracts';
+import { MULTIAGENT_CONTRACTS, type AgentCatalogView, type ModelChoice, type MountablePlugin, type PluginEntry, type ToolDefinition } from '@unagent/contracts';
 import { requireContract } from './host/contracts.ts';
 import { CommandBus } from './bus/command-bus.ts';
 import { createCommandRegistry } from './commands/registry.ts';
 import { loadPlugins } from './host/plugin-host.ts';
 import { checkProfile, type PluginEventRegistry } from './host/profile-check.ts';
 import { Scope } from './host/scope.ts';
-import { prepareCatalog, type AgentCatalog } from './session/catalog.ts';
+import { prepareCatalog, type AgentCatalog, type PreparedCatalog } from './session/catalog.ts';
 import { createModelDirectory, mergeModelEntries, type ModelEntrySpec, type SessionModelResolution } from './session/directory.ts';
 import { SessionManager } from './session/manager.ts';
 import { DEFAULT_SESSION_CONFIG, type SessionConfig } from './session/session.ts';
@@ -51,6 +51,13 @@ export interface KernelOptions {
    * for a freshly created session (empty log), false for resume/children.
    */
   resolveSessionModels?: (args: { scope: Scope; config: SessionConfig; isNew: boolean }) => SessionModelResolution | undefined | Promise<SessionModelResolution | undefined>;
+  /**
+   * Resolves a fresh subagent catalog for a session from current operator
+   * config. When supplied and the multiagent provider exposes the catalog/team
+   * split, catalog-dependent tools are registered per session from this view
+   * instead of once at profile scope.
+   */
+  resolveSessionCatalog?: (args: { scope: Scope; config: SessionConfig }) => PreparedCatalog | undefined | Promise<PreparedCatalog | undefined>;
   now?: () => number;
 }
 
@@ -70,6 +77,35 @@ export interface Kernel {
  * registry or a store plus runner, store tools with a store, and run_script
  * with a runner that can run scripts.
  */
+/**
+ * Registers multiagent tools. When per-session catalog resolution is enabled
+ * and the provider supports the catalog/team split, only the catalog-independent
+ * team tools go to profile scope and a per-view catalog-tool builder is
+ * returned; otherwise the full tool set is registered once (embedder default).
+ * The spawn-risk name set always includes every multiagent tool name.
+ */
+const registerMultiagentTools = (
+  profile: Scope,
+  catalog: PreparedCatalog,
+  teamTools: Set<string>,
+  perSessionCatalog: boolean,
+): ((view: AgentCatalogView) => ToolDefinition[]) | undefined => {
+  const subagent = profile.tryGet('multiagent');
+  if (subagent === undefined) return undefined;
+  const provider = requireContract('multiagent', subagent, MULTIAGENT_CONTRACTS, ['tools'], '');
+  const allTools = provider.tools(catalog.view);
+  for (const tool of allTools) teamTools.add(tool.name);
+  const split = perSessionCatalog
+    && typeof provider.catalogTools === 'function'
+    && typeof provider.teamTools === 'function';
+  if (split) {
+    for (const tool of provider.teamTools!()) profile.defer(profile.get('tools').register(tool));
+    return (view) => provider.catalogTools!(view);
+  }
+  for (const tool of allTools) profile.defer(profile.get('tools').register(tool));
+  return undefined;
+};
+
 const kernelToolsFor = (profile: Scope, hasMountable: boolean): ToolDefinition[] => {
   const store = profile.tryGet('pluginStore');
   if (store !== undefined) requireContract('pluginStore', store, PLUGIN_STORE_CONTRACTS, ['list', 'get', 'save', 'read'], '');
@@ -95,6 +131,7 @@ export const createKernel = async (options: KernelOptions): Promise<Kernel> => {
   profile.defer(profile.provide('tools', createToolRegistry()));
   let events: PluginEventRegistry;
   let catalog: Awaited<ReturnType<typeof prepareCatalog>>;
+  let catalogToolsForView: ((view: AgentCatalogView) => ToolDefinition[]) | undefined;
   const teamTools = new Set<string>();
   const mountTools = new Set<string>();
   let mounts: MountRegistry = EMPTY_MOUNTS;
@@ -102,14 +139,7 @@ export const createKernel = async (options: KernelOptions): Promise<Kernel> => {
     await loadPlugins(profile, options.plugins);
     events = checkProfile(profile, options.plugins);
     catalog = await prepareCatalog(profile, options.subagents);
-    const subagent = profile.tryGet('multiagent');
-    if (subagent !== undefined) {
-      // The kernel registers delegation tools itself and only these receive a SpawnHandle.
-      for (const tool of requireContract('multiagent', subagent, MULTIAGENT_CONTRACTS, ['tools'], '').tools(catalog.view)) {
-        profile.defer(profile.get('tools').register(tool));
-        teamTools.add(tool.name);
-      }
-    }
+    catalogToolsForView = registerMultiagentTools(profile, catalog, teamTools, options.resolveSessionCatalog !== undefined);
     if ((options.mountable ?? []).length > 0) {
       const modelVisible = options.plugins.flatMap(({ plugin }) => (plugin.events ?? []).filter((spec) => spec.modelVisible).map((spec) => spec.name));
       mounts = await prepareMounts(profile, options.mountable ?? [], modelVisible);
@@ -151,7 +181,7 @@ export const createKernel = async (options: KernelOptions): Promise<Kernel> => {
       ...(maxContextTokens === undefined ? {} : { maxContextTokens }),
     };
   };
-  const sessions = new SessionManager(profile, resolveConfig, events, teamTools, catalog, { registry: mounts, tools: mountTools }, models, options.selectedModel, options.now, options.onModelChange, options.initialEffort, options.provideSessionServices, options.resolveSessionModels);
+  const sessions = new SessionManager(profile, resolveConfig, events, teamTools, catalog, { registry: mounts, tools: mountTools }, models, options.selectedModel, options.now, options.onModelChange, options.initialEffort, options.provideSessionServices, options.resolveSessionModels, options.resolveSessionCatalog, catalogToolsForView);
   return {
     root,
     profile,

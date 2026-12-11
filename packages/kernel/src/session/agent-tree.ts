@@ -180,7 +180,7 @@ export class AgentTree {
       start: (spec) => this.start(parent, callId, spec, signal, args),
       list: () => this.list(parent.id),
       get: (nameOrId) => this.child(parent.id, nameOrId, signal),
-      catalog: () => this.deps.catalog.view,
+      catalog: () => parent.catalog.view,
       team: undefined as never,
     };
     // Built on first use: most calls never touch the board.
@@ -303,7 +303,7 @@ export class AgentTree {
   private async start(parent: Session, callId: CallId, spec: AgentSpec, signal: AbortSignal, args: JsonValue): Promise<ChildSession> {
     const approved = (args as { profile?: unknown } | null)?.profile;
     if (spec.profile === undefined || !same(spec.profile, approved)) throw violation('start_agent must run the profile its call was approved for');
-    const { catalog } = this.deps;
+    const catalog = parent.catalog;
     const composition = catalog.resolve(spec.profile);
     const slot = this.reserveSlot(parent);
     try {

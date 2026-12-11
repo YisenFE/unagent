@@ -1,4 +1,4 @@
-import { HarnessError, PROMPT_CONTRACTS, SESSION_FORMAT_VERSION, WORKSPACE_CONTRACTS, type AgentKind, type AgentProfileSpec, type CallId, type ModelChoice, type ModelDirectory, type PromptBuilder, type SessionId, type SessionRuntimeConfig, type ToolRegistry } from '@unagent/contracts';
+import { HarnessError, PROMPT_CONTRACTS, SESSION_FORMAT_VERSION, WORKSPACE_CONTRACTS, type AgentCatalogView, type AgentKind, type AgentProfileSpec, type CallId, type ModelChoice, type ModelDirectory, type PromptBuilder, type SessionId, type SessionRuntimeConfig, type ToolDefinition, type ToolRegistry } from '@unagent/contracts';
 import { requireContract } from '../host/contracts.ts';
 import { loadPlugins } from '../host/plugin-host.ts';
 import { checkLoggedPluginEvents, runPluginRecovery } from '../host/plugin-events.ts';
@@ -65,6 +65,10 @@ export class SessionManager {
   private readonly provideSessionServices: ((scope: Scope, config: SessionConfig) => void | Promise<void>) | undefined;
   /** Builds a fresh per-session model directory from the resolved config. */
   private readonly resolveSessionModels: ((args: { scope: Scope; config: SessionConfig; isNew: boolean }) => SessionModelResolution | undefined | Promise<SessionModelResolution | undefined>) | undefined;
+  /** Resolves a fresh subagent catalog for a session. */
+  private readonly resolveSessionCatalog: ((args: { scope: Scope; config: SessionConfig }) => PreparedCatalog | undefined | Promise<PreparedCatalog | undefined>) | undefined;
+  /** Builds catalog-dependent tool definitions for a session view (plugin split). */
+  private readonly catalogToolsForView: ((view: AgentCatalogView) => ToolDefinition[]) | undefined;
   /** Open subagents of live sessions. */
   readonly tree: AgentTree;
   protected readonly live = new Map<SessionId, Session>();
@@ -78,6 +82,8 @@ export class SessionManager {
     initialEffort?: string,
     provideSessionServices?: (scope: Scope, config: SessionConfig) => void | Promise<void>,
     resolveSessionModels?: (args: { scope: Scope; config: SessionConfig; isNew: boolean }) => SessionModelResolution | undefined | Promise<SessionModelResolution | undefined>,
+    resolveSessionCatalog?: (args: { scope: Scope; config: SessionConfig }) => PreparedCatalog | undefined | Promise<PreparedCatalog | undefined>,
+    catalogToolsForView?: (view: AgentCatalogView) => ToolDefinition[],
   ) {
     this.mounts = mounts;
     this.models = models;
@@ -86,6 +92,8 @@ export class SessionManager {
     this.initialEffort = initialEffort;
     this.provideSessionServices = provideSessionServices;
     this.resolveSessionModels = resolveSessionModels;
+    this.resolveSessionCatalog = resolveSessionCatalog;
+    this.catalogToolsForView = catalogToolsForView;
     this.profile = profile;
     this.config = config;
     this.events = events;
@@ -288,7 +296,25 @@ export class SessionManager {
     // Let the composition root shadow process-level services with this
     // session's resolved config (for example a fresh-settings approver).
     await this.provideSessionServices?.(scope, config);
-    const modelInit = await this.resolveModelInit(scope, config, log);
+    let modelInit: { models?: ModelDirectory; defaultModel?: string };
+    let sessionCatalog: PreparedCatalog;
+    try {
+      modelInit = await this.resolveModelInit(scope, config, log);
+      // Fresh per-session subagent catalog (new presets/capabilities) when the
+      // composition root supplies one. The catalog tools are rebuilt from this
+      // view into the session layer so their schemas enumerate the fresh entries.
+      sessionCatalog = (await this.resolveSessionCatalog?.({ scope, config })) ?? this.catalog;
+    } catch (error) {
+      await scope.dispose();
+      throw error;
+    }
+    if (this.catalogToolsForView !== undefined) {
+      const catalogTools = this.catalogToolsForView(sessionCatalog.view);
+      const disposers = catalogTools.map((tool) => scope.get('tools').register(tool));
+      scope.defer(() => {
+        for (const dispose of disposers) dispose();
+      });
+    }
     const provider = requireContract('workspace', scope.tryGet('workspace'), WORKSPACE_CONTRACTS, ['open'], 'add workspace-local to the profile');
     const workspace = await provider.open(cwd);
     // Let profile plugins contribute session-scoped commands before the session
@@ -309,7 +335,8 @@ export class SessionManager {
       depth: lineage.depth, ...(lineage.tools === undefined ? {} : { tools: lineage.tools }),
       ...(lineage.name === undefined ? {} : { name: lineage.name }),
       teamTools: this.teamTools,
-      spawnRisk: (args) => this.catalog.spawnRisk(args),
+      catalog: sessionCatalog,
+      spawnRisk: (args) => sessionCatalog.spawnRisk(args),
       spawnHandle: (callId, signal, args) => this.tree.handle(session, callId, signal, args),
       mountable: this.mounts.registry,
       mountTools: this.mounts.tools,

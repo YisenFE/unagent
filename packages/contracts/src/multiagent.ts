@@ -224,4 +224,14 @@ export interface SpawnHandle {
 export interface MultiagentProvider {
   readonly contract: (typeof MULTIAGENT_CONTRACTS)[number];
   tools(catalog: AgentCatalogView): ToolDefinition[];
+  /**
+   * Catalog-dependent tools (`start_agent`, `agent_catalog`) built for one
+   * concrete view. When present the kernel can register these per session so a
+   * freshly resolved catalog changes the tool schema for new sessions without
+   * a restart. Absent: the kernel falls back to registering `tools(view)` at
+   * profile scope.
+   */
+  catalogTools?(catalog: AgentCatalogView): ToolDefinition[];
+  /** Catalog-independent team/task/channel tools registered once at profile scope. */
+  teamTools?(): ToolDefinition[];
 }

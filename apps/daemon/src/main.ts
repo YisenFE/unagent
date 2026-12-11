@@ -14,6 +14,7 @@ import { restartRequiredSettingsHash } from './settings-policy.ts';
 import { sessionConfigFromSettings } from './session-settings.ts';
 import { provideApprovalSession } from './session-services.ts';
 import { createSessionMcpHook } from './session-mcp.ts';
+import { createSessionCatalogResolver } from './session-catalog.ts';
 import { createSessionModelResolver } from './session-models.ts';
 import { selectedModelTarget, writeSelectedModel } from './settings-write.ts';
 
@@ -119,11 +120,12 @@ const buildPlugins = async () => {
 const plugins = await buildPlugins().catch((error: unknown) => exitWith(error instanceof Error ? error.message : String(error)));
 const resolveSessionModels = values.profile !== undefined ? undefined : createSessionModelResolver(settingsFile);
 const provideSessionMcp = values.profile !== undefined ? undefined : createSessionMcpHook(settingsFile);
+const resolveSessionCatalog = values.profile !== undefined ? undefined : createSessionCatalogResolver(settingsFile);
 const provideSessionServices = async (scope: Parameters<typeof provideApprovalSession>[0], config: Parameters<typeof provideApprovalSession>[1]): Promise<void> => {
   await provideApprovalSession(scope, config);
   await provideSessionMcp?.(scope);
 };
-const kernel = await createKernel({ plugins, session: resolveSessionConfig, provideSessionServices, ...(resolveSessionModels === undefined ? {} : { resolveSessionModels }), ...(subagents === undefined ? {} : { subagents }), ...(models === undefined ? {} : { models }), ...(selected === undefined ? {} : { selectedModel: selected }), ...(initialEffort === undefined ? {} : { initialEffort }), onModelChange: (choice, effort) => void onModelChange?.(choice, effort) }).catch((error: unknown) => exitWith(error instanceof Error ? error.message : String(error)));
+const kernel = await createKernel({ plugins, session: resolveSessionConfig, provideSessionServices, ...(resolveSessionModels === undefined ? {} : { resolveSessionModels }), ...(resolveSessionCatalog === undefined ? {} : { resolveSessionCatalog }), ...(subagents === undefined ? {} : { subagents }), ...(models === undefined ? {} : { models }), ...(selected === undefined ? {} : { selectedModel: selected }), ...(initialEffort === undefined ? {} : { initialEffort }), onModelChange: (choice, effort) => void onModelChange?.(choice, effort) }).catch((error: unknown) => exitWith(error instanceof Error ? error.message : String(error)));
 const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
 const build = await computeBuildId(repoRoot);
 const control = {

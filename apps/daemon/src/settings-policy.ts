@@ -13,7 +13,7 @@ export const SESSION_RELOADABLE_SETTING_PATHS = [
 ] as const;
 
 /** Whole tables whose every key is resolved per session. */
-export const SESSION_RELOADABLE_SECTIONS = ['approval', 'mcp'] as const;
+export const SESSION_RELOADABLE_SECTIONS = ['approval', 'mcp', 'presets', 'capabilities'] as const;
 
 const stableStringify = (value: unknown): string => {
   if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';

@@ -69,4 +69,27 @@ url = "https://mcp.example.test"
 `;
     expect(restartRequiredSettingsText(changed)).toBe(restartRequiredSettingsText(withMcp));
   });
+
+  it('ignores presets/capabilities because the catalog is resolved per session', () => {
+    const withCatalog = `${base}
+[presets.reviewer]
+description = "Review"
+
+[capabilities.shell]
+description = "Shell"
+plugins = ["tools-shell"]
+`;
+    const changed = `${base}
+[presets.reviewer]
+description = "Review again"
+
+[presets.writer]
+description = "Write"
+
+[capabilities.shell]
+description = "Shell"
+plugins = ["tools-shell"]
+`;
+    expect(restartRequiredSettingsText(changed)).toBe(restartRequiredSettingsText(withCatalog));
+  });
 });

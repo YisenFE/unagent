@@ -13,6 +13,7 @@ import { isWorkflowTurn } from '../scripts/workflow.ts';
 import { runTurn } from './turn.ts';
 import { ModelSwitcher } from './model-switch.ts';
 import { latestPresentation } from './directory.ts';
+import type { PreparedCatalog } from './catalog.ts';
 import { DEFAULT_SESSION_CONFIG, type SessionConfig } from './config.ts';
 
 export { DEFAULT_SESSION_CONFIG };
@@ -53,6 +54,8 @@ export interface SessionInit {
   maxScriptCalls?: number | null;
   /** The models this session may switch to; absent means it runs the profile's model only. */
   models?: ModelDirectory;
+  /** The subagent catalog this session's delegation tools resolve against. */
+  catalog: PreparedCatalog;
   /** Name of the profile's model, for `/model` to mark: what the session runs until it switches. */
   defaultModel?: string;
   /** Persisted `[selected_model].reasoning_effort`, adopted only before the session's own switch. */
@@ -76,6 +79,8 @@ export class Session {
   readonly cwd: string;
   readonly log: EventLog;
   readonly depth: number;
+  /** Subagent catalog resolved for this session (fresh config for new sessions). */
+  readonly catalog: PreparedCatalog;
   /** Tools this session may use, or null for every registered tool. */
   readonly allowedTools: readonly string[] | null;
   private readonly init: SessionInit;
@@ -101,6 +106,7 @@ export class Session {
     this.cwd = init.cwd;
     this.log = init.log;
     this.depth = init.depth ?? 0;
+    this.catalog = init.catalog;
     this.allowedTools = init.tools ?? null;
     // Only a logged user policy is a real override (replayed on resume). The
     // settings-derived mode seed stays separate so info().sessionApproval does
