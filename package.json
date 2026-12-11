@@ -21,7 +21,8 @@
     "start": "cargo run --manifest-path apps/tui-rs/Cargo.toml",
     "cli:build": "node packages/cli/scripts/build.ts",
     "cli:pack": "node scripts/cli-pack.ts",
-    "cli:sim": "node scripts/cli-sim.ts"
+    "cli:sim": "node scripts/cli-sim.ts",
+    "cli:reinstall": "bash scripts/reinstall-cli.sh"
   },
   "devDependencies": {
     "@rslint/core": "0.10.0",
