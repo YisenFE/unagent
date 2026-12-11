@@ -23,13 +23,14 @@ export const sessionConfigFromSettings = (settings: Settings): Partial<SessionCo
     denyTools: [...settings.approval.denyTools],
   },
   ...(settings.selectedEffort === undefined ? {} : { initialEffort: settings.selectedEffort }),
-  // Session-scoped slice consumed by the memory-local prompt section. The
-  // store, scheduler and tool registration stay process-level.
+  // Session-scoped slice consumed by the memory-local prompt section and the
+  // per-session tool hook. The store and scheduler stay process-level.
   pluginSettings: {
     'memory-local': {
       mode: settings.memory.mode,
       useMemories: settings.memory.useMemories,
       maxSectionChars: settings.memory.maxSectionChars,
+      registerTools: settings.memory.registerTools,
     },
   },
 });

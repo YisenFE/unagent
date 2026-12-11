@@ -69,6 +69,8 @@ export class SessionManager {
   private readonly resolveSessionCatalog: ((args: { scope: Scope; config: SessionConfig }) => PreparedCatalog | undefined | Promise<PreparedCatalog | undefined>) | undefined;
   /** Builds catalog-dependent tool definitions for a session view (plugin split). */
   private readonly catalogToolsForView: ((view: AgentCatalogView) => ToolDefinition[]) | undefined;
+  /** Extra tool names from composition-root session contributions (e.g. per-session memory tools). */
+  private readonly extraBaseToolNames: (() => readonly string[]) | undefined;
   /** Open subagents of live sessions. */
   readonly tree: AgentTree;
   protected readonly live = new Map<SessionId, Session>();
@@ -84,6 +86,7 @@ export class SessionManager {
     resolveSessionModels?: (args: { scope: Scope; config: SessionConfig; isNew: boolean }) => SessionModelResolution | undefined | Promise<SessionModelResolution | undefined>,
     resolveSessionCatalog?: (args: { scope: Scope; config: SessionConfig }) => PreparedCatalog | undefined | Promise<PreparedCatalog | undefined>,
     catalogToolsForView?: (view: AgentCatalogView) => ToolDefinition[],
+    extraBaseToolNames?: () => readonly string[],
   ) {
     this.mounts = mounts;
     this.models = models;
@@ -94,6 +97,7 @@ export class SessionManager {
     this.resolveSessionModels = resolveSessionModels;
     this.resolveSessionCatalog = resolveSessionCatalog;
     this.catalogToolsForView = catalogToolsForView;
+    this.extraBaseToolNames = extraBaseToolNames;
     this.profile = profile;
     this.config = config;
     this.events = events;
@@ -116,6 +120,8 @@ export class SessionManager {
             for (const tool of server.tools) names.push(`${server.name}.${tool.name}`);
           }
         }
+        // Composition-root session tool contributions (e.g. per-session memory).
+        names.push(...this.extraBaseToolNames?.() ?? []);
         return names;
       },
     });
@@ -323,7 +329,13 @@ export class SessionManager {
       await runWaterfall(
         scope,
         'session/ready',
-        { sessionId: id, cwd: workspace.root, commands: scope.get('commands') },
+        {
+          sessionId: id,
+          cwd: workspace.root,
+          commands: scope.get('commands'),
+          tools: scope.get('tools'),
+          pluginSettings: config.pluginSettings,
+        },
         async () => undefined,
       );
     } catch {

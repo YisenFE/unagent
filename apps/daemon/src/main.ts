@@ -1,6 +1,7 @@
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { ModelChoice } from '@unagent/contracts';
+import { MEMORY_TOOL_NAMES } from '@unagent/plugin-memory-local';
 import { createKernel, type AgentCatalog, type ModelEntrySpec, type SessionConfig } from '@unagent/kernel';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -125,7 +126,7 @@ const provideSessionServices = async (scope: Parameters<typeof provideApprovalSe
   await provideApprovalSession(scope, config);
   await provideSessionMcp?.(scope);
 };
-const kernel = await createKernel({ plugins, session: resolveSessionConfig, provideSessionServices, ...(resolveSessionModels === undefined ? {} : { resolveSessionModels }), ...(resolveSessionCatalog === undefined ? {} : { resolveSessionCatalog }), ...(subagents === undefined ? {} : { subagents }), ...(models === undefined ? {} : { models }), ...(selected === undefined ? {} : { selectedModel: selected }), ...(initialEffort === undefined ? {} : { initialEffort }), onModelChange: (choice, effort) => void onModelChange?.(choice, effort) }).catch((error: unknown) => exitWith(error instanceof Error ? error.message : String(error)));
+const kernel = await createKernel({ plugins, session: resolveSessionConfig, provideSessionServices, extraBaseToolNames: () => [...MEMORY_TOOL_NAMES], ...(resolveSessionModels === undefined ? {} : { resolveSessionModels }), ...(resolveSessionCatalog === undefined ? {} : { resolveSessionCatalog }), ...(subagents === undefined ? {} : { subagents }), ...(models === undefined ? {} : { models }), ...(selected === undefined ? {} : { selectedModel: selected }), ...(initialEffort === undefined ? {} : { initialEffort }), onModelChange: (choice, effort) => void onModelChange?.(choice, effort) }).catch((error: unknown) => exitWith(error instanceof Error ? error.message : String(error)));
 const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
 const build = await computeBuildId(repoRoot);
 const control = {

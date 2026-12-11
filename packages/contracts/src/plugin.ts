@@ -86,6 +86,10 @@ export interface SessionReadyInput {
   cwd: string;
   /** Session-layered registry: shared parent commands plus this session's own. */
   commands: CommandRegistry;
+  /** The session's final tool registry; plugins may register session-scoped tools here. */
+  tools: ToolRegistry;
+  /** Generic per-session operator settings slices keyed by plugin name. */
+  pluginSettings?: Readonly<Record<string, unknown>>;
 }
 export type WaterfallHandler<K extends keyof WaterfallHooks> = (
   input: WaterfallHooks[K]['input'],

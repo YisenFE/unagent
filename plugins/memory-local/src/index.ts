@@ -53,6 +53,22 @@ export const memoryLocal = definePlugin<MemoryLocalConfig>({
       }
     }
 
+    // Per-session tool registration so a changed `register_tools` applies to new
+    // sessions. The daemon keeps global registration off and passes the fresh
+    // value via pluginSettings; standalone embedders fall back to the boot config.
+    // Tools already inherited from the profile registry are not re-registered.
+    ctx.hook('session/ready', async (input, next) => {
+      const slice = input.pluginSettings?.[MEMORY_LOCAL_PLUGIN] as { registerTools?: unknown } | undefined;
+      const enabled = typeof slice?.registerTools === 'boolean' ? slice.registerTools : config.registerTools;
+      if (enabled) {
+        for (const tool of createMemoryTools(toolDeps)) {
+          if (input.tools.get(tool.name) !== undefined) continue;
+          input.tools.register(tool);
+        }
+      }
+      await next(input);
+    });
+
     ctx.effect(() => ctx.get('commands').register(createMemoryCommand({
       store,
       config,

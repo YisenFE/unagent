@@ -58,6 +58,8 @@ export interface KernelOptions {
    * instead of once at profile scope.
    */
   resolveSessionCatalog?: (args: { scope: Scope; config: SessionConfig }) => PreparedCatalog | undefined | Promise<PreparedCatalog | undefined>;
+  /** Extra tool names from composition-root session contributions for child ceilings. */
+  extraBaseToolNames?: () => readonly string[];
   now?: () => number;
 }
 
@@ -181,7 +183,7 @@ export const createKernel = async (options: KernelOptions): Promise<Kernel> => {
       ...(maxContextTokens === undefined ? {} : { maxContextTokens }),
     };
   };
-  const sessions = new SessionManager(profile, resolveConfig, events, teamTools, catalog, { registry: mounts, tools: mountTools }, models, options.selectedModel, options.now, options.onModelChange, options.initialEffort, options.provideSessionServices, options.resolveSessionModels, options.resolveSessionCatalog, catalogToolsForView);
+  const sessions = new SessionManager(profile, resolveConfig, events, teamTools, catalog, { registry: mounts, tools: mountTools }, models, options.selectedModel, options.now, options.onModelChange, options.initialEffort, options.provideSessionServices, options.resolveSessionModels, options.resolveSessionCatalog, catalogToolsForView, options.extraBaseToolNames);
   return {
     root,
     profile,

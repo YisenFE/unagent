@@ -56,7 +56,7 @@ args = ["-y", "server-github"]
     expect(first.approvalBaseline).toEqual({ mode: 'ask', allowTools: ['read_file'], denyTools: ['shell'] });
     expect(Object.keys(first).sort()).toEqual(['approvalBaseline', 'maxContextTokens', 'maxSteps', 'pluginSettings']);
     expect(first.pluginSettings).toEqual({
-      'memory-local': { mode: 'manual', useMemories: true, maxSectionChars: 12000 },
+      'memory-local': { mode: 'manual', useMemories: true, maxSectionChars: 12000, registerTools: true },
     });
 
     // Process-level and plugin-only operator settings must not leak into the session partial.

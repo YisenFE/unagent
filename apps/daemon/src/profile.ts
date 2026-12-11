@@ -197,7 +197,10 @@ export const defaultProfile = (dataDir: string, settings: Settings): PluginEntry
   { plugin: compaction },
   { plugin: workspaceLocal },
   { plugin: promptDefault, config: { home: dataDir } },
-  { plugin: memoryLocal, config: memoryProfileConfig(dataDir, settings) },
+  // Global tool registration is off: the plugin's session/ready hook registers
+  // memory tools per session from the fresh register_tools setting (via
+  // pluginSettings), so a toggle applies to new sessions without a restart.
+  { plugin: memoryLocal, config: { ...memoryProfileConfig(dataDir, settings), registerTools: false } },
   { plugin: multiagentDefault },
 ];
 
