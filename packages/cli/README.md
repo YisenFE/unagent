@@ -115,9 +115,9 @@ From the repository root:
 # 1. Build the Rust TUI for this platform (release is smaller)
 cargo build --release --manifest-path apps/tui-rs/Cargo.toml
 
-# 2. Build the CLI artifact (bundles daemon.mjs + child.mjs + copies the binary)
+# 2. Build the CLI artifact (bundles daemon.mjs + child.mjs + launcher, copies the binary)
 pnpm install --filter @unagent/cli
-node packages/cli/scripts/build.mjs
+node packages/cli/scripts/build.ts
 
 # 3. Pack a tarball
 cd packages/cli && npm pack
@@ -139,11 +139,14 @@ To install into your real global npm prefix instead, run
 
 ## Layout
 
-- `bin/unagent.mjs` — cross-platform launcher: selects `vendor/<platform>-<arch>/unagent-tui`,
-  points `UNAGENT_DAEMON_ENTRY` at `dist/daemon.mjs`, forwards stdio/signals.
-- `scripts/build.mjs` — esbuild bundle of `apps/daemon` into `dist/daemon.mjs`,
-  copies the plugin-runner `child.mjs` and the Rust binary into `vendor/`.
-- `dist/` — generated daemon bundle (not committed).
+- `bin/unagent.ts` — cross-platform launcher source (TypeScript): selects
+  `vendor/<platform>-<arch>/unagent-tui`, points `UNAGENT_DAEMON_ENTRY` at
+  `dist/daemon.mjs`, forwards stdio/signals. Built to `dist/unagent.mjs`,
+  which is the published `bin`.
+- `scripts/build.ts` — esbuild bundle of `apps/daemon` into `dist/daemon.mjs`,
+  `plugin-runner-node/src/child.ts` into `dist/child.mjs`, the launcher into
+  `dist/unagent.mjs`, and copies the Rust binary into `vendor/`.
+- `dist/` — generated bundles (not committed).
 - `vendor/<platform>-<arch>/` — generated native TUI binary (not committed).
 
 Multi-platform distribution will use optional platform packages

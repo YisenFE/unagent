@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   HarnessError,
@@ -27,7 +27,11 @@ export interface RunnerLimits {
 
 export const DEFAULT_LIMITS: RunnerLimits = { memoryMb: 256, startTimeoutMs: 10_000, callTimeoutMs: 120_000 };
 
-const CHILD = realpathSync(fileURLToPath(new URL('./child.mjs', import.meta.url)));
+// In a source checkout the child is TypeScript (run directly by Node's type
+// stripping); the bundled CLI ships it as dist/child.mjs. Resolve whichever is
+// present next to this module.
+const childDir = dirname(fileURLToPath(import.meta.url));
+const CHILD = realpathSync(existsSync(join(childDir, 'child.ts')) ? join(childDir, 'child.ts') : join(childDir, 'child.mjs'));
 const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
 
 /** No network, no writes except /dev/null, reads allowed (Node's permission model narrows reads to the child script). */

@@ -1,15 +1,16 @@
 // Builds the self-contained npm CLI artifact:
-//   dist/daemon.mjs  — the Node daemon + kernel + contracts/protocol + all
-//                      built-in plugins bundled into one ESM file.
-//   dist/child.mjs   — the plugin-runner child (already dependency-free).
+//   dist/daemon.mjs    — the Node daemon + kernel + contracts/protocol + all
+//                        built-in plugins bundled into one ESM file.
+//   dist/child.mjs     — the plugin-runner child (bundled from child.ts).
+//   dist/unagent.mjs   — the cross-platform launcher (bin/unagent.ts).
 //   vendor/<platform>-<arch>/unagent-tui — the native Rust TUI binary.
 //
 // Third-party runtime packages stay external and are installed from the
 // package's dependencies; only @unagent/* workspace sources are bundled.
 
 import { build } from 'esbuild';
-import { copyFile, mkdir } from 'node:fs/promises';
 import { chmodSync, copyFileSync, existsSync } from 'node:fs';
+import { mkdir } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -23,7 +24,7 @@ await mkdir(dist, { recursive: true });
 // bundling the @unagent/* workspace sources and relative imports.
 const externalThirdParty = {
   name: 'external-third-party',
-  setup(build) {
+  setup(build: { onResolve: (filter: RegExp, cb: (args: { path: string }) => { path: string; external?: boolean } | undefined) => void }) {
     build.onResolve({ filter: /^[^./]/ }, (args) => {
       if (args.path.startsWith('@unagent/')) return undefined;
       return { path: args.path, external: true };
@@ -44,16 +45,35 @@ await build({
   legalComments: 'none',
 });
 
-console.log('[cli] copying plugin-runner child -> dist/child.mjs');
-await copyFile(
-  join(repoRoot, 'plugins/plugin-runner-node/src/child.mjs'),
-  join(dist, 'child.mjs'),
-);
+console.log('[cli] bundling plugin-runner child -> dist/child.mjs');
+await build({
+  entryPoints: [join(repoRoot, 'plugins/plugin-runner-node/src/child.ts')],
+  outfile: join(dist, 'child.mjs'),
+  bundle: true,
+  format: 'esm',
+  platform: 'node',
+  target: 'node20',
+  logLevel: 'info',
+  legalComments: 'none',
+});
+
+console.log('[cli] bundling launcher -> dist/unagent.mjs');
+await build({
+  entryPoints: [join(cliRoot, 'bin/unagent.ts')],
+  outfile: join(dist, 'unagent.mjs'),
+  bundle: true,
+  format: 'esm',
+  platform: 'node',
+  target: 'node20',
+  logLevel: 'info',
+  legalComments: 'none',
+});
+chmodSync(join(dist, 'unagent.mjs'), 0o755);
 
 const platform = process.platform;
 const arch = process.arch;
 const binName = platform === 'win32' ? 'unagent-tui.exe' : 'unagent-tui';
-const vendorDir = join(cliRoot, 'vendor', platform + '-' + arch);
+const vendorDir = join(cliRoot, 'vendor', `${platform}-${arch}`);
 await mkdir(vendorDir, { recursive: true });
 const release = join(repoRoot, 'apps/tui-rs/target/release', binName);
 const debug = join(repoRoot, 'apps/tui-rs/target/debug', binName);

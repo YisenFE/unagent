@@ -1,6 +1,6 @@
 // Build the CLI artifact and pack a self-contained npm tarball WITHOUT
-// publishing. Steps: bundle daemon.mjs (+ child.mjs), copy the native TUI
-// binary into vendor/, then `npm pack` in packages/cli.
+// publishing. Steps: bundle daemon.mjs (+ child.mjs + launcher), copy the
+// native TUI binary into vendor/, then `npm pack` in packages/cli.
 //
 // Usage:
 //   pnpm cli:pack
@@ -17,18 +17,17 @@ import { fileURLToPath } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const cliDir = join(root, 'packages', 'cli');
 
-const run = (command, args, options = {}) => {
+const run = (command: string, args: string[], options: { cwd?: string } = {}): void => {
   const result = spawnSync(command, args, {
     cwd: options.cwd ?? root,
     stdio: 'inherit',
     shell: process.platform === 'win32',
-    ...options,
   });
   if (result.status !== 0) process.exit(result.status ?? 1);
 };
 
-// 1. Bundle the daemon and stage the native binary.
-run(process.execPath, [join(cliDir, 'scripts', 'build.mjs')]);
+// 1. Bundle the daemon/staged launcher and stage the native binary.
+run(process.execPath, [join(cliDir, 'scripts', 'build.ts')]);
 
 // 2. Pack (skip the prepack rebuild; step 1 already built everything).
 run('npm', ['pack', '--ignore-scripts'], { cwd: cliDir });

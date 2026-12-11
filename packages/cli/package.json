@@ -4,10 +4,9 @@
   "description": "unAgent terminal coding agent — installable CLI (Rust/Ratatui TUI + Node daemon)",
   "type": "module",
   "bin": {
-    "unagent": "./bin/unagent.mjs"
+    "unagent": "./dist/unagent.mjs"
   },
   "files": [
-    "bin",
     "dist",
     "vendor",
     "README.md"
@@ -16,8 +15,8 @@
     "node": ">=20"
   },
   "scripts": {
-    "build": "node scripts/build.mjs",
-    "prepack": "node scripts/build.mjs"
+    "build": "node scripts/build.ts",
+    "prepack": "node scripts/build.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.11.0",

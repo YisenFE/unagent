@@ -10,7 +10,7 @@ import { mcpClient } from '../src/index.ts';
 import { confined, confinementFor } from '../src/sandbox.ts';
 import { createMcpHub } from '../src/hub.ts';
 
-const FIXTURE = fileURLToPath(new URL('./fixture-server.mjs', import.meta.url));
+const FIXTURE = fileURLToPath(new URL('./fixture-server.ts', import.meta.url));
 
 /** A local server runs in an OS sandbox; without one the plugin refuses to start it at all. */
 const hasSandbox = (): boolean => {

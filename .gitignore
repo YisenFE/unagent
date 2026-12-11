@@ -6,3 +6,8 @@ coverage/
 
 # Local design notes / research; kept on disk but not tracked.
 docs/
+
+# Packaged npm tarballs and build outputs (packages/cli ignores its own too).
+*.tgz
+**/dist/
+**/vendor/

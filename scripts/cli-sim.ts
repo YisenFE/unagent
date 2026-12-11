@@ -1,6 +1,6 @@
 // One-command local simulation of the published npm experience, WITHOUT
 // touching your global npm prefix:
-//   1. build + pack the CLI tarball (delegates to scripts/cli-pack.mjs)
+//   1. build + pack the CLI tarball (delegates to scripts/cli-pack.ts)
 //   2. install it into a fresh temp prefix with `npm install -g --prefix`
 //   3. run `<prefix>/bin/unagent --help` from a different cwd
 //
@@ -16,18 +16,17 @@ import { fileURLToPath } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const cliDir = join(root, 'packages', 'cli');
 
-const run = (command, args, options = {}) => {
+const run = (command: string, args: string[], options: { cwd?: string } = {}): void => {
   const result = spawnSync(command, args, {
     stdio: 'inherit',
     shell: process.platform === 'win32',
     ...options,
   });
   if (result.status !== 0) process.exit(result.status ?? 1);
-  return result;
 };
 
 // 1. Build + pack.
-run(process.execPath, [join(root, 'scripts', 'cli-pack.mjs')]);
+run(process.execPath, [join(root, 'scripts', 'cli-pack.ts')]);
 
 const tgz = readdirSync(cliDir)
   .filter((file) => file.endsWith('.tgz'))

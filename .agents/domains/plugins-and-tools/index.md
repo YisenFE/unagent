@@ -65,7 +65,7 @@ Workspace naming: directory `plugins/<kebab-name>` → package `@unagent/plugin-
 | `plugins/packages-local` | Runtime package/skill installs from sources/marketplaces; `SKILL.md` loader and `skill` tool confined to the skill directory (`src/skills.ts`), package/MCP wiring (`src/manager.ts`, `src/mcp.ts`). |
 | `plugins/store-jsonl` | `store` service: JSONL session event log under the data directory. |
 | `plugins/plugin-store-local` | `pluginStore`: immutable hashed storage of model-written plugins. |
-| `plugins/plugin-runner-node` | `pluginRunner`: executes model-written plugins in a sandboxed child Node process (`src/child.mjs`). |
+| `plugins/plugin-runner-node` | `pluginRunner`: executes model-written plugins in a sandboxed child Node process (`src/child.ts`; bundled to `dist/child.mjs` for the npm CLI). |
 
 ## Change scenes
 
