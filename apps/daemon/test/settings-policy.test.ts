@@ -50,9 +50,46 @@ base_url = "https://example.test"
     expect(restartRequiredSettingsText(changed)).toBe(restartRequiredSettingsText(base));
   });
 
-  it('keeps process-level settings such as the model endpoint restart-required', () => {
-    const changed = base.replace('base_url = "https://example.test"', 'base_url = "https://other.test"');
-    expect(restartRequiredSettingsText(changed)).not.toBe(restartRequiredSettingsText(base));
+  it('keeps the global memory scheduler restart-required while its per-session knobs reload', () => {
+    const withMemory = `${base}
+[memory]
+mode = "manual"
+
+[memory.extraction]
+enabled = false
+`;
+    const changed = `${base}
+[memory]
+mode = "auto"
+
+[memory.extraction]
+enabled = true
+`;
+    // The whole [memory] table stays in the restart hash because the background
+    // extraction/consolidation scheduler is a process singleton.
+    expect(restartRequiredSettingsText(changed)).not.toBe(restartRequiredSettingsText(withMemory));
+  });
+
+  it('ignores model/provider/selected_model changes because models resolve per session', () => {
+    const withProviders = `${base}
+[providers.deepseek]
+base_url = "https://api.deepseek.com"
+api_key_env = "DSK"
+discover = true
+
+[selected_model]
+name = "default"
+`;
+    const changed = `${base}
+[providers.deepseek]
+base_url = "https://api.deepseek.com/v2"
+api_key_env = "DSK2"
+discover = true
+
+[selected_model]
+name = "other"
+`;
+    expect(restartRequiredSettingsText(changed)).toBe(restartRequiredSettingsText(withProviders));
   });
 
   it('ignores mcp server changes because the shared hub reconciles them per new session', () => {

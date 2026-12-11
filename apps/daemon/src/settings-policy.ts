@@ -13,7 +13,18 @@ export const SESSION_RELOADABLE_SETTING_PATHS = [
 ] as const;
 
 /** Whole tables whose every key is resolved per session. */
-export const SESSION_RELOADABLE_SECTIONS = ['approval', 'mcp', 'presets', 'capabilities'] as const;
+export const SESSION_RELOADABLE_SECTIONS = [
+  'approval',
+  'mcp',
+  'presets',
+  'capabilities',
+  'model',
+  'models',
+  'providers',
+] as const;
+
+/** Top-level keys resolved per session (the value may be a scalar or table). */
+export const SESSION_RELOADABLE_TOP_KEYS = ['selected_model'] as const;
 
 const stableStringify = (value: unknown): string => {
   if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
@@ -28,6 +39,7 @@ const stableStringify = (value: unknown): string => {
 export const restartRequiredSettingsText = (text: string): string => {
   const parsed = parse(text) as Record<string, unknown>;
   for (const section of SESSION_RELOADABLE_SECTIONS) delete parsed[section];
+  for (const key of SESSION_RELOADABLE_TOP_KEYS) delete parsed[key];
   for (const [section, key] of SESSION_RELOADABLE_SETTING_PATHS) {
     const table = parsed[section];
     if (table !== null && typeof table === 'object' && !Array.isArray(table)) {

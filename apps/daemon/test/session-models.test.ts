@@ -27,7 +27,7 @@ describe('createSessionModelResolver', () => {
     const dir = await mkdtemp(join(tmpdir(), 'unagent-models-'));
     dirs.push(dir);
     const file = await writeSettings(dir, singleModel);
-    const resolve = createSessionModelResolver(file);
+    const resolve = createSessionModelResolver(file, dir);
     const scope = new Scope('root').fork('s1');
 
     const resolution = await resolve({ scope, isNew: true });
@@ -41,7 +41,7 @@ describe('createSessionModelResolver', () => {
     const dir = await mkdtemp(join(tmpdir(), 'unagent-models-'));
     dirs.push(dir);
     const file = await writeSettings(dir, singleModel);
-    const resolve = createSessionModelResolver(file);
+    const resolve = createSessionModelResolver(file, dir);
     const scope = new Scope('root').fork('s1');
 
     const resolution = await resolve({ scope, isNew: false });
@@ -54,7 +54,7 @@ describe('createSessionModelResolver', () => {
     const dir = await mkdtemp(join(tmpdir(), 'unagent-models-'));
     dirs.push(dir);
     const file = await writeSettings(dir, singleModel);
-    const resolve = createSessionModelResolver(file);
+    const resolve = createSessionModelResolver(file, dir);
     const root = new Scope('root');
     root.provide('model', { id: 'composition-model' } as never);
     const scope = root.fork('s1');
@@ -70,7 +70,7 @@ describe('createSessionModelResolver', () => {
     const dir = await mkdtemp(join(tmpdir(), 'unagent-models-'));
     dirs.push(dir);
     const file = await writeSettings(dir, singleModel);
-    const resolve = createSessionModelResolver(file);
+    const resolve = createSessionModelResolver(file, dir);
 
     const first = await resolve({ scope: new Scope('root').fork('a'), isNew: false });
     expect(first?.directory.list().map((c) => c.name)).toEqual(['default']);

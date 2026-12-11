@@ -77,4 +77,23 @@ describe('mcp-client hub', () => {
       await hub.close();
     }
   });
+
+  it('serializes concurrent reconciliations from different owners', async () => {
+    const hub = testHub(await home());
+    const spec = (owner: string, name: string) => ({
+      name,
+      owner,
+      config: { type: 'stdio' as const, command: 'ignored', args: [], env: {} },
+    });
+    try {
+      await Promise.all([
+        hub.setServers('settings', [spec('settings', 'alpha')]),
+        hub.setServers('package:x', [spec('package:x', 'beta')]),
+      ]);
+      const names = hub.servers().map((server) => server.name).sort();
+      expect(names).toEqual(['alpha', 'beta']);
+    } finally {
+      await hub.close();
+    }
+  });
 });

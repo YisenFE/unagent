@@ -119,14 +119,15 @@ const buildPlugins = async () => {
 };
 
 const plugins = await buildPlugins().catch((error: unknown) => exitWith(error instanceof Error ? error.message : String(error)));
-const resolveSessionModels = values.profile !== undefined ? undefined : createSessionModelResolver(settingsFile);
+const resolveSessionModels = values.profile !== undefined ? undefined : createSessionModelResolver(settingsFile, dataDir);
 const provideSessionMcp = values.profile !== undefined ? undefined : createSessionMcpHook(settingsFile);
 const resolveSessionCatalog = values.profile !== undefined ? undefined : createSessionCatalogResolver(settingsFile);
+const extraBaseToolNames = values.profile !== undefined ? undefined : () => [...MEMORY_TOOL_NAMES];
 const provideSessionServices = async (scope: Parameters<typeof provideApprovalSession>[0], config: Parameters<typeof provideApprovalSession>[1]): Promise<void> => {
   await provideApprovalSession(scope, config);
   await provideSessionMcp?.(scope);
 };
-const kernel = await createKernel({ plugins, session: resolveSessionConfig, provideSessionServices, extraBaseToolNames: () => [...MEMORY_TOOL_NAMES], ...(resolveSessionModels === undefined ? {} : { resolveSessionModels }), ...(resolveSessionCatalog === undefined ? {} : { resolveSessionCatalog }), ...(subagents === undefined ? {} : { subagents }), ...(models === undefined ? {} : { models }), ...(selected === undefined ? {} : { selectedModel: selected }), ...(initialEffort === undefined ? {} : { initialEffort }), onModelChange: (choice, effort) => void onModelChange?.(choice, effort) }).catch((error: unknown) => exitWith(error instanceof Error ? error.message : String(error)));
+const kernel = await createKernel({ plugins, session: resolveSessionConfig, provideSessionServices, ...(extraBaseToolNames === undefined ? {} : { extraBaseToolNames }), ...(resolveSessionModels === undefined ? {} : { resolveSessionModels }), ...(resolveSessionCatalog === undefined ? {} : { resolveSessionCatalog }), ...(subagents === undefined ? {} : { subagents }), ...(models === undefined ? {} : { models }), ...(selected === undefined ? {} : { selectedModel: selected }), ...(initialEffort === undefined ? {} : { initialEffort }), onModelChange: (choice, effort) => void onModelChange?.(choice, effort) }).catch((error: unknown) => exitWith(error instanceof Error ? error.message : String(error)));
 const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
 const build = await computeBuildId(repoRoot);
 const control = {

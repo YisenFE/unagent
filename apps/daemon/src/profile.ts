@@ -116,7 +116,7 @@ export const modelEntries = (settings: Settings, only?: string): ModelEntrySpec[
  * does the fetching and keeps a cache, so an endpoint that is down costs a warning
  * at most; the key is the endpoint's own, resolved by the plugin from its env var.
  */
-const discovery = (dataDir: string, settings: Settings): PluginEntry[] => {
+export const discoveryPluginEntries = (dataDir: string, settings: Settings): PluginEntry[] => {
   // Only the plugin the session starts on: a model from another plugin cannot resume a
   // conversation whose history holds that plugin's `message.raw` (see docs/model-switching.md, P4).
   const wanted = selectedModel(settings).plugin;
@@ -174,7 +174,7 @@ export const defaultProfile = (dataDir: string, settings: Settings): PluginEntry
   { plugin: storeJsonl, config: { dir: join(dataDir, 'sessions') } },
   { plugin: pluginStoreLocal, config: { dir: join(dataDir, 'plugins') } },
   { plugin: pluginRunnerNode },
-  ...discovery(dataDir, settings),
+  ...discoveryPluginEntries(dataDir, settings),
   mainModel(settings),
   { plugin: approvalClient, config: settings.approval },
   { plugin: userInput },

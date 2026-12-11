@@ -99,6 +99,8 @@ class Hub implements McpHub {
   private readonly home: string;
   private readonly openTransport: ((spec: McpServerSpec) => Transport | Promise<Transport>) | undefined;
   private readonly connectTimeoutMs: number;
+  /** Serializes owner reconciliations so concurrent settings/package updates never interleave. */
+  private reconcileChain: Promise<void> = Promise.resolve();
 
   constructor(options: McpHubOptions) {
     this.home = options.home;
@@ -106,7 +108,14 @@ class Hub implements McpHub {
     this.connectTimeoutMs = options.connectTimeoutMs ?? CONNECT_TIMEOUT_MS;
   }
 
-  async setServers(owner: string, specs: McpServerSpec[]): Promise<void> {
+  setServers(owner: string, specs: McpServerSpec[]): Promise<void> {
+    const run = this.reconcileChain.then(() => this.applyServers(owner, specs));
+    // One failed reconciliation must not poison the chain for later owners.
+    this.reconcileChain = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  private async applyServers(owner: string, specs: McpServerSpec[]): Promise<void> {
     const next = this.check(owner, specs);
     const stopping: Promise<void>[] = [];
     for (const [name, server] of [...this.byName]) {
