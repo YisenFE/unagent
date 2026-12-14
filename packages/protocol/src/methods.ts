@@ -4,7 +4,7 @@ export const PROTOCOL_VERSION = 1;
 export const SUPPORTED_VERSIONS: readonly number[] = [1];
 
 /** Capabilities a server may announce; clients ignore ones they do not know. */
-export type Capability = 'session.resume' | 'session.resync' | 'approval.multi-client' | 'user-input' | 'daemon.control' | 'commands';
+export type Capability = 'session.resume' | 'session.resync' | 'approval.multi-client' | 'user-input' | 'daemon.control' | 'commands' | 'agent.send';
 
 /** What a daemon reports about itself; fields after `name` are optional so older daemons still parse. */
 export interface ServerInfo {
@@ -62,6 +62,8 @@ export interface Methods {
   };
   /** Every logged event of an open agent below the attached session, for a client that shows that agent on its own. */
   'agent.history': { params: { sessionId: SessionId; agentId: SessionId }; result: { events: SessionEvent[] } };
+  /** Sends an operator message directly to an open agent below `sessionId`; it queues/runs on that agent's inbox. */
+  'agent.send': { params: { sessionId: SessionId; agentId: SessionId; text: string }; result: { inputId: InputId } };
   /** Full requested/result events for one tool call after a compact snapshot omitted its details. */
   'session.tool': {
     params: { sessionId: SessionId; callId: string };

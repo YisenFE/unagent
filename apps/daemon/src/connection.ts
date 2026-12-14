@@ -19,7 +19,7 @@ import {
   type ServerInfo,
 } from '@unagent/protocol';
 
-export const SERVER_CAPABILITIES: Capability[] = ['session.resume', 'session.resync', 'approval.multi-client', 'user-input', 'daemon.control', 'commands'];
+export const SERVER_CAPABILITIES: Capability[] = ['session.resume', 'session.resync', 'approval.multi-client', 'user-input', 'daemon.control', 'commands', 'agent.send'];
 
 /** What the process that owns the server lets clients see and do. */
 export interface DaemonControl {
@@ -192,6 +192,13 @@ export class ClientConnection {
       const agent = tree.isUnder(agentId, root.id) ? tree.session(agentId) : undefined;
       if (agent === undefined) throw new RpcError('invalid_params', `no open agent ${agentId} below session ${root.id}`);
       return { events: [...agent.log.events] };
+    },
+    'agent.send': async (params) => {
+      const rootId = readSessionId(params);
+      const agentId = asSessionId(readString(params, 'agentId'));
+      const text = readString(params, 'text');
+      const inputId = await this.kernel.bus.submitToAgent(this.principal, rootId, agentId, text);
+      return { inputId };
     },
     'session.tool': (params) => {
       const session = this.kernel.bus.read(this.principal, readSessionId(params));

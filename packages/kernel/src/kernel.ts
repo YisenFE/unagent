@@ -97,6 +97,13 @@ const registerMultiagentTools = (
   const provider = requireContract('multiagent', subagent, MULTIAGENT_CONTRACTS, ['tools'], '');
   const allTools = provider.tools(catalog.view);
   for (const tool of allTools) teamTools.add(tool.name);
+  // A per-session catalog resolver can enable `start_agent`/`agent_catalog` even
+  // when the startup catalog view was empty (for example discovery fills the
+  // session catalog later). The pipeline injects SpawnHandle from this
+  // process-wide name set, so reserve the conditional names up front; otherwise
+  // the tool is registered and callable but fails with "not available here".
+  teamTools.add('start_agent');
+  teamTools.add('agent_catalog');
   const split = perSessionCatalog
     && typeof provider.catalogTools === 'function'
     && typeof provider.teamTools === 'function';

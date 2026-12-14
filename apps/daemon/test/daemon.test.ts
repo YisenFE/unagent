@@ -1,5 +1,5 @@
 import { stat } from 'node:fs/promises';
-import type { AgentRef } from '@unagent/contracts';
+import type { AgentRef, SessionId } from '@unagent/contracts';
 import { multiagentDefault } from '@unagent/plugin-multiagent-default';
 import { FakeModel, callTool, echoTool, hang, say } from '@unagent/testkit';
 import { RemoteError } from '@unagent/protocol';
@@ -35,7 +35,7 @@ describe('daemon protocol', () => {
     const bad = await raw.client.call('initialize', { protocolVersion: 99, client: { name: 't' }, capabilities: [] }).catch((cause: unknown) => cause);
     expect((bad as RemoteError).data?.kind).toBe('version_unsupported');
     const ok = await raw.peer.request('initialize', { protocolVersion: 1, client: { name: 't', future: true }, capabilities: ['x'], extra: 1 });
-    expect(ok).toMatchObject({ protocolVersion: 1, capabilities: ['session.resume', 'session.resync', 'approval.multi-client', 'user-input', 'daemon.control', 'commands'] });
+    expect(ok).toMatchObject({ protocolVersion: 1, capabilities: ['session.resume', 'session.resync', 'approval.multi-client', 'user-input', 'daemon.control', 'commands', 'agent.send'] });
     const created = await raw.peer.request('session.create', { cwd: '/tmp', someNewOption: 'ignored' });
     expect(created).toMatchObject({ state: 'idle', lastSeq: 1 });
   });
@@ -187,6 +187,40 @@ describe('daemon protocol', () => {
     expect(changes.map((entry) => entry.change)).toEqual(['opened', 'closed']);
     expect(changes[1]?.subagent).toEqual(agent);
     expect(daemon.kernel.sessions.tree.descendants(sessionId)).toEqual([]);
+  });
+
+  it('sends an operator message directly to an open agent via agent.send', async () => {
+    const model = new FakeModel([
+      callTool('subagent', { task: 'work', name: 'helper' }, 'c1'),
+      say('child answer'),
+      say('parent answer'),
+      say('child follow-up'),
+    ]);
+    daemon = await startTestDaemon({ model, extra: [{ plugin: multiagentDefault }] });
+    const raw = await daemon.connect();
+    await raw.initialize();
+    const { sessionId } = await raw.client.call('session.create', { cwd: '/tmp' });
+    await raw.client.call('turn.submit', { sessionId, text: 'delegate it' });
+    await raw.waitFor('turn/completed');
+    const agent = daemon.kernel.sessions.tree.descendants(sessionId)[0];
+    expect(agent?.sessionId).toBeDefined();
+
+    const result = await raw.client.call('agent.send', {
+      sessionId,
+      agentId: agent!.sessionId,
+      text: 'follow up directly',
+    });
+    expect(result).toMatchObject({ inputId: expect.any(String) });
+
+    const child = daemon.kernel.sessions.tree.session(agent!.sessionId);
+    const direct = child?.log.events
+      .filter((event) => event.type === 'input/accepted')
+      .at(-1);
+    expect(direct).toMatchObject({ text: 'follow up directly', source: 'local' });
+
+    await expect(
+      raw.client.call('agent.send', { sessionId, agentId: 'not-an-agent' as SessionId, text: 'x' }),
+    ).rejects.toBeDefined();
   });
 
   it('resumes a stored session after a daemon restart and serves a snapshot on resync', async () => {

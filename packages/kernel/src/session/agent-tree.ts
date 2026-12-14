@@ -167,6 +167,16 @@ export class AgentTree {
     return this.nodes.get(id)?.session;
   }
 
+  /** Operator direct-command channel to an open descendant; delivery reuses the child FIFO inbox. */
+  async sendToChild(rootId: SessionId, agentId: SessionId, text: string) {
+    const closing = this.closing.has(agentId);
+    const agent = !closing && this.isUnder(agentId, rootId) ? this.session(agentId) : undefined;
+    if (agent === undefined) {
+      throw new HarnessError(closing ? 'session_closed' : 'session_not_found', `agent ${agentId} is not an open descendant of session ${rootId}`);
+    }
+    return agent.submit(text, 'local');
+  }
+
   onChange(listener: (change: TreeChange) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);

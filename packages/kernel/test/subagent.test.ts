@@ -267,4 +267,12 @@ describe('multiagent@1', () => {
     parent.interrupt();
     await parent.whenIdle();
   });
+
+  it('rejects an operator message to an agent that is not an open descendant', async () => {
+    const model = new FakeModel([say('ok')]);
+    const { kernel: k } = await boot(model);
+    const parent = await k.sessions.create({ cwd: ROOT });
+    const principal = { id: 'tui', grants: new Set(['session.command']) } as never;
+    await expect(k.bus.submitToAgent(principal, parent.id, 'missing-agent' as SessionId, 'hi')).rejects.toThrow(/not an open descendant/);
+  });
 });

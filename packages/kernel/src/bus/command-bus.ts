@@ -49,6 +49,13 @@ export class CommandBus {
     return this.sessions.require(sessionId).submit(text, 'local');
   }
 
+  /** Sends an operator message to an open subagent/collaborator below `rootId`. */
+  submitToAgent(principal: Principal, rootId: SessionId, agentId: SessionId, text: string): Promise<InputId> {
+    this.require(principal, 'session.command');
+    this.sessions.require(rootId);
+    return this.sessions.tree.sendToChild(rootId, agentId, text);
+  }
+
   interrupt(principal: Principal, sessionId: SessionId): boolean {
     this.require(principal, 'session.command');
     return this.sessions.require(sessionId).interrupt();

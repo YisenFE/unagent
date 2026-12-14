@@ -2,7 +2,7 @@ import type { ApprovalRequest, SessionId, Workspace } from '@unagent/contracts';
 import { multiagentDefault } from '@unagent/plugin-multiagent-default';
 import { FakeModel, MemorySessionStore, callTool, echoTool, eventsOfType, say, servicePlugin, testProfile, toolsPlugin } from '@unagent/testkit';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createKernel, type Kernel, type AgentCatalog } from '../src/index.ts';
+import { createKernel, prepareCatalog, Scope, type Kernel, type AgentCatalog } from '../src/index.ts';
 
 let kernel: Kernel | undefined;
 afterEach(async () => {
@@ -113,5 +113,30 @@ describe('subagents composed from the catalog', () => {
     await first.dispose();
     const { kernel: second } = await boot(new FakeModel(), undefined, async () => ({ decision: 'allow', scope: 'once', by: 'test' }), store);
     await expect(second.sessions.resume(childId)).rejects.toThrow(/catalog entries that are gone: no model named "cheap"/);
+  });
+
+  it('gives a session-resolved catalog start_agent a SpawnHandle even when the startup catalog was empty', async () => {
+    // Regression: the pipeline injects ctx.spawn from a process-wide name set that was
+    // built from the startup catalog. A per-session resolver can enable start_agent
+    // later (e.g. discovery), so the name must be reserved up front.
+    const cheap = new FakeModel([say('C1')]);
+    const sessionCatalog = await prepareCatalog(new Scope('p'), catalogWith(cheap));
+    const parent = new FakeModel([
+      callTool('start_agent', { task: 'read it', name: 'w1', profile: { model: 'cheap' } }, 'c1'),
+      say('done'),
+    ]);
+    const { plugins } = testProfile({ model: parent, tools: [echoTool], approver: async () => ({ decision: 'allow', scope: 'session', by: 'test' }) });
+    kernel = await createKernel({
+      plugins: [...plugins.filter((entry) => entry.plugin.name !== 'test-workspace'), workspace, { plugin: multiagentDefault }],
+      resolveSessionCatalog: async () => sessionCatalog,
+    });
+    const session = await kernel.sessions.create({ cwd: '/w' });
+    await session.submit('go', 'test');
+    await session.whenIdle();
+
+    const results = eventsOfType(session.log.events, 'tool/result').map((event) => event.result);
+    expect(results).toHaveLength(1);
+    expect(results[0]).toMatchObject({ status: 'ok' });
+    expect(JSON.stringify(results)).not.toContain('working with other agents is not available here');
   });
 });
