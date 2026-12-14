@@ -381,6 +381,10 @@ pub struct App {
     pub transcript_lines: Vec<String>,
     /// Parallel to `transcript_lines`: soft-wrap/hard-break/code metadata for copy.
     pub transcript_meta: Vec<crate::markdown::TranscriptLineMeta>,
+    /// Last laid-out transcript rectangle (for layout tests/hit-testing).
+    pub transcript_rect: ratatui::layout::Rect,
+    /// Reserved ask_human slot for the current frame, if visible.
+    pub user_input_rect: Option<ratatui::layout::Rect>,
     pub transcript_selection_anchor: Option<(usize, u16)>,
     pub transcript_selection_head: Option<(usize, u16)>,
     pub reasoning_started_at: Option<Instant>,
@@ -468,6 +472,8 @@ impl App {
             transcript_origin_y: 0,
             transcript_lines: Vec::new(),
             transcript_meta: Vec::new(),
+            transcript_rect: ratatui::layout::Rect::default(),
+            user_input_rect: None,
             transcript_selection_anchor: None,
             transcript_selection_head: None,
             reasoning_started_at: None,

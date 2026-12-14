@@ -27,6 +27,7 @@ const MAX_VISIBLE_PLAN_STEPS: usize = 6;
 const PLAN_AREA_EXTRA_ROWS: usize = 3;
 
 pub fn draw(frame: &mut Frame, app: &mut App) {
+    let area = frame.area();
     let approval_height = if app.current_approval().is_some() {
         9
     } else {
@@ -39,7 +40,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     } else {
         1
     };
-    let composer_width = frame.area().width.saturating_sub(COMPOSER_PAD_X * 2);
+    let composer_width = area.width.saturating_sub(COMPOSER_PAD_X * 2);
     let composer_content_height = u16::try_from(
         wrap_input(&app.input, app.cursor, usize::from(composer_width.max(1)))
             .lines
@@ -51,8 +52,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     let composer_height = composer_content_height + 2;
     let command_menu_height = if app.command_menu.is_some() {
         let desired = app.menu_item_count().clamp(3, 8) + 7;
-        let available = frame
-            .area()
+        let available = area
             .height
             .saturating_sub(composer_height.saturating_add(8))
             .max(8);
@@ -66,15 +66,44 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     let agent_panel_height = if app.agents.is_empty() {
         0
     } else {
-        frame
-            .area()
-            .height
-            .saturating_sub(fixed_height)
-            .clamp(1, 10)
+        area.height.saturating_sub(fixed_height).clamp(1, 10)
     };
+
+    // ask_human owns a real layout slot (like approval) so it pushes the
+    // transcript instead of floating over it. It only competes when approval
+    // is not also on screen (approval takes render precedence).
+    let user_input_active = app.current_approval().is_none() && app.user_input.is_some();
+    let user_input_desired = app
+        .user_input
+        .as_ref()
+        .map(|state| user_input_desired_height(state, area.width))
+        .unwrap_or(0);
+    let chrome_height = approval_height
+        + plan_height
+        + composer_height
+        + 1
+        + command_menu_height
+        + 5
+        + agent_panel_height;
+    // Keep at least this many transcript rows visible above the prompt.
+    const MIN_TRANSCRIPT_ROWS: u16 = 5;
+    let user_input_cap = area
+        .height
+        .saturating_sub(chrome_height)
+        .saturating_sub(MIN_TRANSCRIPT_ROWS);
+    let user_input_height = if user_input_active {
+        user_input_desired.min(user_input_cap.max(6))
+    } else {
+        0
+    };
+
+    // Index map:
+    // 0 transcript · 1 approval · 2 ask_human · 3 plan/badge · 4 composer ·
+    // 5 gap · 6 command menu · 7/9/11 status rows · 8/10 spacers · 12 agent panel.
     let chunks = Layout::vertical([
         Constraint::Min(3),
         Constraint::Length(approval_height),
+        Constraint::Length(user_input_height),
         Constraint::Length(plan_height),
         Constraint::Length(composer_height),
         Constraint::Length(1),
@@ -86,31 +115,33 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         Constraint::Length(1),
         Constraint::Length(agent_panel_height),
     ])
-    .split(frame.area());
+    .split(area);
+
+    app.user_input_rect = user_input_active.then_some(chunks[2]);
 
     if app.agent_history.is_some() {
         draw_agent_view(frame, app, chunks[0]);
     } else {
         draw_transcript(frame, app, chunks[0]);
     }
-    // chunks[2] is the plan/badge area directly above the composer. The
+    // chunks[3] is the plan/badge area directly above the composer. The
     // presentation tag stays pinned at the area's top-right even while a plan
     // occupies the slot; draw_plan leaves its first row blank for the badge.
     if show_plan {
-        draw_plan(frame, app, chunks[2]);
+        draw_plan(frame, app, chunks[3]);
     }
-    draw_presentation_badge(frame, app, chunks[2]);
-    draw_composer(frame, app, chunks[3]);
-    draw_model_status(frame, app, chunks[6]);
-    draw_usage_status(frame, app, chunks[8]);
-    draw_context_status(frame, app, chunks[10]);
-    draw_agent_panel(frame, app, chunks[11]);
-    draw_slash_palette(frame, app, chunks[3]);
-    draw_command_menu(frame, app, chunks[5]);
+    draw_presentation_badge(frame, app, chunks[3]);
+    draw_composer(frame, app, chunks[4]);
+    draw_model_status(frame, app, chunks[7]);
+    draw_usage_status(frame, app, chunks[9]);
+    draw_context_status(frame, app, chunks[11]);
+    draw_agent_panel(frame, app, chunks[12]);
+    draw_slash_palette(frame, app, chunks[4]);
+    draw_command_menu(frame, app, chunks[6]);
     if app.current_approval().is_some() {
         // Approval input is highest-priority; paint it above agent/menu overlays.
         draw_approval(frame, app, chunks[1]);
-    } else if app.user_input.is_some() {
+    } else if user_input_active {
         draw_user_input(frame, app, chunks[2]);
     }
 }
@@ -457,6 +488,7 @@ fn draw_agent_view(frame: &mut Frame, app: &mut App, area: Rect) {
     let range = visible_window(content.len(), height, scroll);
     app.transcript_origin_x = area.x;
     app.transcript_origin_y = area.y;
+    app.transcript_rect = area;
     app.transcript_window_start = range.start;
     app.transcript_lines = content
         .iter()
@@ -1251,6 +1283,7 @@ fn draw_transcript(frame: &mut Frame, app: &mut App, area: Rect) {
     let range = visible_window(content.len(), height, app.backlog);
     app.transcript_origin_x = area.x;
     app.transcript_origin_y = area.y;
+    app.transcript_rect = area;
     app.transcript_window_start = range.start;
     app.transcript_lines = content
         .iter()
@@ -1713,12 +1746,10 @@ fn draw_approval(frame: &mut Frame, app: &App, area: Rect) {
     );
 }
 
-fn draw_user_input(frame: &mut Frame, app: &App, anchor: Rect) {
-    let Some(state) = &app.user_input else { return };
-    let screen = frame.area();
-    let popup_width = screen.width;
-    let inner_width = usize::from(popup_width.saturating_sub(2));
-
+fn build_user_input_lines(
+    state: &crate::model::UserInputState,
+    inner_width: usize,
+) -> Vec<Line<'static>> {
     let mut lines: Vec<Line<'static>> = Vec::new();
     for line in wrap_text(&state.question, inner_width) {
         lines.push(Line::from(Span::styled(line, Style::default().bold())));
@@ -1792,15 +1823,39 @@ fn draw_user_input(frame: &mut Frame, app: &App, anchor: Rect) {
         },
         Style::default().dark_gray(),
     )));
+    lines
+}
 
-    let desired_height = u16::try_from(lines.len() + 2).unwrap_or(12);
-    let available_above_composer = anchor.y.saturating_sub(screen.y);
-    let popup_height = desired_height
-        .min(available_above_composer)
-        .max(6.min(available_above_composer));
-    let y = anchor.y.saturating_sub(popup_height);
-    let area = Rect::new(screen.x, y, popup_width, popup_height);
-    frame.render_widget(ratatui::widgets::Clear, area);
+/// Total terminal rows the ask_human block needs at `width`, including its
+/// border. Long unwrapped option/hint rows are estimated with the same
+/// width-aware wrapping the Paragraph applies.
+fn user_input_desired_height(state: &crate::model::UserInputState, width: u16) -> u16 {
+    let inner_width = usize::from(width.saturating_sub(2)).max(1);
+    let lines = build_user_input_lines(state, inner_width);
+    let content_rows = lines
+        .iter()
+        .map(|line| {
+            let text: String = line
+                .spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect();
+            wrap_text(&text, inner_width).len().max(1)
+        })
+        .sum::<usize>();
+    u16::try_from(content_rows + 2).unwrap_or(u16::MAX)
+}
+
+/// Renders ask_human inside its own layout slot. Unlike the old floating
+/// popup, the slot is reserved by the vertical layout so the transcript is
+/// compressed instead of covered.
+fn draw_user_input(frame: &mut Frame, app: &App, area: Rect) {
+    let Some(state) = &app.user_input else { return };
+    if area.height == 0 || area.width == 0 {
+        return;
+    }
+    let inner_width = usize::from(area.width.saturating_sub(2));
+    let lines = build_user_input_lines(state, inner_width);
 
     let title = state
         .header
@@ -3148,5 +3203,128 @@ mod tests {
             Some(user_text),
             "user row copy must reconstruct the wrapped text"
         );
+    }
+
+    fn ask_app(with_prompt: bool) -> crate::model::App {
+        use crate::model::{App, Tone, UserInputOption, UserInputState};
+        use std::os::unix::net::UnixStream;
+        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let mut app = App::new("/tmp".to_string(), writer, serde_json::json!({}));
+        app.presentation = Some("code".to_string());
+        for index in 0..24 {
+            app.rows.push(Row {
+                text: format!("transcript content row {index}"),
+                tone: Tone::Normal,
+                kind: RowKind::Plain,
+                block_id: None,
+                duration_ms: None,
+            });
+        }
+        if with_prompt {
+            app.user_input = Some(UserInputState {
+                request_id: "ask-1".to_string(),
+                session_id: None,
+                header: Some("confirm".to_string()),
+                question: "Do you want to proceed with this action?".to_string(),
+                options: vec![
+                    UserInputOption {
+                        label: "Yes, run it".to_string(),
+                        description: None,
+                    },
+                    UserInputOption {
+                        label: "No, cancel".to_string(),
+                        description: None,
+                    },
+                ],
+                allow_supplement: true,
+                selected: 0,
+                composing: false,
+                draft: String::new(),
+                draft_cursor: 0,
+            });
+        }
+        app
+    }
+
+    fn badge_row(terminal: &ratatui::Terminal<ratatui::backend::TestBackend>) -> u16 {
+        let buffer = terminal.backend().buffer();
+        for y in 0..terminal.size().unwrap().height {
+            let text: String = (0..terminal.size().unwrap().width)
+                .map(|x| buffer[ratatui::layout::Position { x, y }].symbol())
+                .collect();
+            if text.contains("code mode") {
+                return y;
+            }
+        }
+        panic!("code mode badge not found");
+    }
+
+    fn composer_top_row(terminal: &ratatui::Terminal<ratatui::backend::TestBackend>) -> u16 {
+        let buffer = terminal.backend().buffer();
+        let width = terminal.size().unwrap().width;
+        let height = terminal.size().unwrap().height;
+        for y in 0..height {
+            if (0..width)
+                .any(|x| buffer[ratatui::layout::Position { x, y }].bg == super::COMPOSER_BG)
+            {
+                return y;
+            }
+        }
+        panic!("composer background not found");
+    }
+
+    #[test]
+    fn ask_human_reserves_layout_and_keeps_badge_glued_to_composer() {
+        use ratatui::{backend::TestBackend, Terminal};
+
+        let mut prompted = ask_app(true);
+        let mut terminal = Terminal::new(TestBackend::new(120, 44)).expect("terminal");
+        terminal
+            .draw(|frame| super::draw(frame, &mut prompted))
+            .expect("draw prompted");
+
+        // The ask slot is laid out below the transcript with no overlap.
+        let ask_rect = prompted.user_input_rect.expect("ask slot allocated");
+        assert!(ask_rect.height >= 7, "ask slot too short: {ask_rect:?}");
+        assert_eq!(
+            prompted.transcript_rect.bottom(),
+            ask_rect.y,
+            "transcript must end exactly where the ask slot begins"
+        );
+        assert!(ask_rect.bottom() <= badge_row(&terminal));
+
+        // The code badge stays on the row directly above the composer block.
+        let badge_y = badge_row(&terminal);
+        let composer_y = composer_top_row(&terminal);
+        assert_eq!(badge_y + 1, composer_y);
+
+        // Opening ask_human must not move the badge relative to the composer.
+        let mut plain = ask_app(false);
+        let mut plain_terminal = Terminal::new(TestBackend::new(120, 44)).expect("terminal");
+        plain_terminal
+            .draw(|frame| super::draw(frame, &mut plain))
+            .expect("draw plain");
+        assert_eq!(badge_row(&plain_terminal), badge_y);
+        assert_eq!(composer_top_row(&plain_terminal), composer_y);
+    }
+
+    #[test]
+    fn ask_human_height_tracks_content() {
+        use crate::model::UserInputState;
+        let state = UserInputState {
+            request_id: "r".into(),
+            session_id: None,
+            header: None,
+            question: "Question?".into(),
+            options: vec![],
+            allow_supplement: false,
+            selected: 0,
+            composing: false,
+            draft: String::new(),
+            draft_cursor: 0,
+        };
+        let height = super::user_input_desired_height(&state, 100);
+        // question + blank + hint + 2 borders.
+        assert!(height >= 5);
     }
 }
