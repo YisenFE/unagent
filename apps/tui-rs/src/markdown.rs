@@ -12,6 +12,8 @@ const CODE_BG: Color = Color::Rgb(15, 23, 42);
 const CODE_FG: Color = Color::Rgb(226, 232, 240);
 const INLINE_CODE_FG: Color = Color::Rgb(125, 211, 252);
 const COPY_FG: Color = Color::Rgb(125, 211, 252);
+/// Hyperlink foreground (Tailwind blue-400), paired with an underline.
+const LINK_FG: Color = Color::Rgb(96, 165, 250);
 const TABLE_BORDER: Color = Color::Rgb(71, 85, 105);
 const TABLE_STRONG_BORDER: Color = Color::Rgb(100, 116, 139);
 const TABLE_HEADER_FG: Color = Color::Rgb(143, 173, 153);
@@ -242,7 +244,6 @@ pub(crate) struct CopyTarget {
     /// Original Markdown source for the copied block.
     pub source: String,
 }
-
 impl CopyTarget {
     fn new(line: usize, column: usize, source: String) -> Self {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -255,6 +256,19 @@ impl CopyTarget {
             source,
         }
     }
+}
+
+/// A clickable inline link positioned on a rendered Markdown fragment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LinkTarget {
+    /// Zero-based visual line within this Markdown fragment.
+    pub line: usize,
+    /// Zero-based display column of the link label start.
+    pub column: usize,
+    /// Display width (cells) of the link label.
+    pub width: usize,
+    /// Resolved destination URL.
+    pub url: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -281,6 +295,8 @@ pub(crate) struct TranscriptLineMeta {
 pub(crate) struct MarkdownRender {
     pub lines: Vec<Line<'static>>,
     pub copies: Vec<CopyTarget>,
+    /// Clickable links, parallel geometry to `lines`.
+    pub links: Vec<LinkTarget>,
     /// Parallel to `lines`: copy-reconstruction metadata for each rendered line.
     pub meta: Vec<TranscriptLineMeta>,
 }
@@ -347,6 +363,7 @@ fn render_uncached(input: &str, width: usize, dim: bool) -> MarkdownRender {
     let mut out = Vec::new();
     let mut out_meta = Vec::new();
     let mut copies = Vec::new();
+    let mut out_links = Vec::new();
     let mut lines = input.lines().peekable();
     let hard = TranscriptLineMeta::default();
     let code_meta = TranscriptLineMeta {
@@ -411,8 +428,9 @@ fn render_uncached(input: &str, width: usize, dim: bool) -> MarkdownRender {
             }
         }
 
-        let (inline_lines, inline_joins) = render_inline_lines(line, width, dim);
+        let (inline_lines, inline_joins, inline_links) = render_inline_lines(line, width, dim);
         let inline_count = inline_lines.len();
+        let line_offset = out.len();
         out.extend(inline_lines);
         debug_assert_eq!(inline_joins.len(), inline_count);
         out_meta.extend(
@@ -420,6 +438,10 @@ fn render_uncached(input: &str, width: usize, dim: bool) -> MarkdownRender {
                 .into_iter()
                 .map(|join| TranscriptLineMeta { join, code: false }),
         );
+        for mut link in inline_links {
+            link.line += line_offset;
+            out_links.push(link);
+        }
     }
 
     if out.is_empty() {
@@ -439,6 +461,7 @@ fn render_uncached(input: &str, width: usize, dim: bool) -> MarkdownRender {
     MarkdownRender {
         lines: out,
         copies,
+        links: out_links,
         meta: out_meta,
     }
 }
@@ -923,6 +946,8 @@ struct StyledChar {
     ch: char,
     style: Style,
     width: usize,
+    /// Link id into the render's URL table, when this char is part of a link.
+    link: Option<u32>,
 }
 
 fn styled_chars_from_spans(spans: &[Span<'static>]) -> Vec<StyledChar> {
@@ -934,6 +959,7 @@ fn styled_chars_from_spans(spans: &[Span<'static>]) -> Vec<StyledChar> {
                 ch,
                 style: span.style,
                 width: UnicodeWidthChar::width(ch).unwrap_or(0),
+                link: None,
             });
         }
     }
@@ -1152,13 +1178,18 @@ fn truncate_width(text: &str, max_width: usize) -> String {
 /// (scrolling, selection and copy-target mapping index these lines), so wrapping
 /// with East-Asian width awareness happens here. The transcript Paragraph is
 /// rendered without Wrap and would otherwise clip long CJK lines at the edge.
-fn render_inline_lines(line: &str, width: usize, dim: bool) -> (Vec<Line<'static>>, Vec<LineJoin>) {
+fn render_inline_lines(
+    line: &str,
+    width: usize,
+    dim: bool,
+) -> (Vec<Line<'static>>, Vec<LineJoin>, Vec<LinkTarget>) {
     let width = width.max(1);
     let trimmed = line.trim_start();
     let hashes = trimmed.chars().take_while(|ch| *ch == '#').count();
     let is_heading =
         (1..=6).contains(&hashes) && trimmed.chars().nth(hashes).is_some_and(|ch| ch == ' ');
 
+    let mut urls = Vec::new();
     let tracked = if is_heading {
         let content = &trimmed[hashes + 1..];
         let heading_fg = if hashes <= 2 {
@@ -1166,54 +1197,79 @@ fn render_inline_lines(line: &str, width: usize, dim: bool) -> (Vec<Line<'static
         } else {
             HEADING_MINOR_FG
         };
-        let spans = heading_spans(content, heading_fg);
-        wrap_styled_chars_tracked(&styled_chars_from_spans(&spans), width)
+        let mut chars = parse_inline_chars(content, Style::default().fg(heading_fg), &mut urls);
+        for styled in &mut chars {
+            // Mirror heading_spans' retuning on the character stream.
+            if styled.style.fg == Some(heading_fg)
+                && styled.style.add_modifier.contains(Modifier::BOLD)
+            {
+                styled.style.fg = Some(HEADING_EMPHASIS_FG);
+            } else if styled.style.fg == Some(INLINE_CODE_FG) {
+                styled.style.bg = Some(HEADING_CODE_BG);
+            }
+            styled.style = styled.style.add_modifier(Modifier::BOLD);
+        }
+        wrap_styled_chars_tracked(&chars, width)
     } else {
         let base = if dim {
             Style::default().italic()
         } else {
             Style::default()
         };
-        wrap_styled_chars_tracked(
-            &styled_chars_from_spans(&parse_inline_spans(line, base)),
-            width,
-        )
+        let chars = parse_inline_chars(line, base, &mut urls);
+        wrap_styled_chars_tracked(&chars, width)
     };
     let joins = tracked.iter().map(|line| line.join).collect();
+    let links = link_targets_from_tracked(&tracked, &urls);
     let lines = tracked
         .into_iter()
         .map(|line| Line::from(chars_to_spans(&line.chars)))
         .collect();
-    (lines, joins)
-}
-
-/// Parses heading inline markup and retunes nested emphasis. The whole heading
-/// is bold, but bold runs are recolored near-white and inline code gets a
-/// subtle chip background so nested markup stays distinct from the heading hue.
-fn heading_spans(content: &str, heading_fg: Color) -> Vec<Span<'static>> {
-    let mut spans = parse_inline_spans(content, Style::default().fg(heading_fg));
-    for span in &mut spans {
-        if span.style.fg == Some(heading_fg) && span.style.add_modifier.contains(Modifier::BOLD) {
-            span.style.fg = Some(HEADING_EMPHASIS_FG);
-        } else if span.style.fg == Some(INLINE_CODE_FG) {
-            span.style.bg = Some(HEADING_CODE_BG);
-        }
-        span.style = span.style.add_modifier(Modifier::BOLD);
-    }
-    spans
+    (lines, joins, links)
 }
 
 fn parse_inline_spans(input: &str, base: Style) -> Vec<Span<'static>> {
+    let chars = parse_inline_chars(input, base, &mut Vec::new());
+    chars_to_spans(&chars)
+}
+
+/// Parses inline Markdown into styled characters. Link label characters are
+/// tagged with an id into `links` so the wrapping/layout pass can compute the
+/// clickable rectangle after reflow.
+fn parse_inline_chars(input: &str, base: Style, links: &mut Vec<String>) -> Vec<StyledChar> {
     let chars = input.chars().collect::<Vec<_>>();
-    let mut spans = Vec::new();
-    let mut plain = String::new();
+    let mut out = Vec::new();
     let mut index = 0usize;
 
     while index < chars.len() {
         let ch = chars[index];
         if ch == '\\' && index + 1 < chars.len() && is_inline_escape(chars[index + 1]) {
-            plain.push(chars[index + 1]);
+            emit_text(&mut out, &chars[index + 1].to_string(), base, None);
             index += 2;
+            continue;
+        }
+
+        if ch == '[' {
+            if let Some((label, url, next)) = parse_link_at(&chars, index) {
+                let id = u32::try_from(links.len()).unwrap_or(u32::MAX);
+                links.push(url);
+                let mut label_chars = parse_inline_chars(&label, link_style(base), &mut Vec::new());
+                for styled in &mut label_chars {
+                    styled.link = Some(id);
+                    // Guarantee the hyperlink look even over nested bold/code.
+                    styled.style = styled.style.fg(LINK_FG).add_modifier(Modifier::UNDERLINED);
+                }
+                out.extend(label_chars);
+                index = next;
+                continue;
+            }
+        }
+
+        if let Some((url, next)) = parse_bare_url_at(&chars, index) {
+            let id = u32::try_from(links.len()).unwrap_or(u32::MAX);
+            links.push(url.clone());
+            emit_text(&mut out, &url, link_style(base), Some(id));
+            index = next;
             continue;
         }
 
@@ -1223,16 +1279,25 @@ fn parse_inline_spans(input: &str, base: Style) -> Vec<Span<'static>> {
                 .take_while(|next| **next == '`')
                 .count();
             if let Some(close) = find_code_close(&chars, index + run, run) {
-                push_plain_span(&mut spans, &mut plain, base);
                 let code = chars[index + run..close]
                     .iter()
                     .collect::<String>()
                     .replace('\n', " ");
-                spans.push(Span::styled(normalize_code_span(code), inline_code_style()));
+                emit_text(
+                    &mut out,
+                    &normalize_code_span(code),
+                    inline_code_style(),
+                    None,
+                );
                 index = close + run;
                 continue;
             }
-            plain.extend(std::iter::repeat_n('`', run));
+            emit_text(
+                &mut out,
+                &std::iter::repeat_n('`', run).collect::<String>(),
+                base,
+                None,
+            );
             index += run;
             continue;
         }
@@ -1241,8 +1306,7 @@ fn parse_inline_spans(input: &str, base: Style) -> Vec<Span<'static>> {
             if let Some(close) = find_matching_marker(&chars, index + 2, ch, 2) {
                 let text = chars[index + 2..close].iter().collect::<String>();
                 if !text.is_empty() {
-                    push_plain_span(&mut spans, &mut plain, base);
-                    spans.push(Span::styled(text, base.add_modifier(Modifier::BOLD)));
+                    emit_text(&mut out, &text, base.add_modifier(Modifier::BOLD), None);
                     index = close + 2;
                     continue;
                 }
@@ -1253,8 +1317,12 @@ fn parse_inline_spans(input: &str, base: Style) -> Vec<Span<'static>> {
             if let Some(close) = find_matching_marker(&chars, index + 2, '~', 2) {
                 let text = chars[index + 2..close].iter().collect::<String>();
                 if !text.is_empty() {
-                    push_plain_span(&mut spans, &mut plain, base);
-                    spans.push(Span::styled(text, base.add_modifier(Modifier::CROSSED_OUT)));
+                    emit_text(
+                        &mut out,
+                        &text,
+                        base.add_modifier(Modifier::CROSSED_OUT),
+                        None,
+                    );
                     index = close + 2;
                     continue;
                 }
@@ -1265,20 +1333,220 @@ fn parse_inline_spans(input: &str, base: Style) -> Vec<Span<'static>> {
             if let Some(close) = find_matching_marker(&chars, index + 1, ch, 1) {
                 let text = chars[index + 1..close].iter().collect::<String>();
                 if !text.is_empty() {
-                    push_plain_span(&mut spans, &mut plain, base);
-                    spans.push(Span::styled(text, base.add_modifier(Modifier::ITALIC)));
+                    emit_text(&mut out, &text, base.add_modifier(Modifier::ITALIC), None);
                     index = close + 1;
                     continue;
                 }
             }
         }
 
-        plain.push(ch);
+        out.push(StyledChar {
+            ch,
+            style: base,
+            width: UnicodeWidthChar::width(ch).unwrap_or(0),
+            link: None,
+        });
         index += 1;
     }
 
-    push_plain_span(&mut spans, &mut plain, base);
-    spans
+    out
+}
+
+fn emit_text(out: &mut Vec<StyledChar>, text: &str, style: Style, link: Option<u32>) {
+    for ch in text.chars() {
+        out.push(StyledChar {
+            ch,
+            style,
+            width: UnicodeWidthChar::width(ch).unwrap_or(0),
+            link,
+        });
+    }
+}
+
+fn link_style(base: Style) -> Style {
+    base.fg(LINK_FG).add_modifier(Modifier::UNDERLINED)
+}
+
+/// Parses an inline link starting at `[`. Returns `(label, url, next_char_index)`.
+fn parse_link_at(chars: &[char], start: usize) -> Option<(String, String, usize)> {
+    debug_assert_eq!(chars[start], '[');
+    let mut depth = 1usize;
+    let mut index = start + 1;
+    while index < chars.len() {
+        if chars[index] == '\\' {
+            index += 2;
+            continue;
+        }
+        match chars[index] {
+            '[' => depth += 1,
+            ']' => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    if depth != 0 || index >= chars.len() {
+        return None;
+    }
+    let label_end = index;
+    let paren = index + 1;
+    if paren >= chars.len() || chars[paren] != '(' {
+        return None;
+    }
+    let mut depth = 1usize;
+    let mut close = paren + 1;
+    while close < chars.len() && depth > 0 {
+        if chars[close] == '\\' {
+            close += 2;
+            continue;
+        }
+        match chars[close] {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            _ => {}
+        }
+        close += 1;
+    }
+    if depth != 0 || close >= chars.len() {
+        return None;
+    }
+    let inner: String = chars[paren + 1..close].iter().collect();
+    let destination = split_link_destination(&inner);
+    let url = destination
+        .trim()
+        .strip_prefix('<')
+        .and_then(|rest| rest.strip_suffix('>'))
+        .unwrap_or(destination.trim())
+        .to_string();
+    if url.is_empty() {
+        return None;
+    }
+    let label: String = chars[start + 1..label_end].iter().collect();
+    Some((label, url, close + 1))
+}
+
+/// Splits `destination` from an optional ` "title"`/` 'title'` suffix.
+fn split_link_destination(inner: &str) -> &str {
+    let trimmed = inner.trim();
+    if let Some(rest) = trimmed.strip_prefix('<') {
+        if let Some(end) = rest.find('>') {
+            return &rest[..end];
+        }
+    }
+    match trimmed.find(char::is_whitespace) {
+        Some(pos) => &trimmed[..pos],
+        None => trimmed,
+    }
+}
+
+/// Detects a bare `http://`/`https://` URL starting at `start`. Returns the
+/// trimmed URL and the index just past it. Trailing sentence punctuation and
+/// unmatched closing brackets are removed.
+fn parse_bare_url_at(chars: &[char], start: usize) -> Option<(String, usize)> {
+    let rest: String = chars[start..].iter().collect();
+    let scheme = if rest.starts_with("https://") {
+        "https://"
+    } else if rest.starts_with("http://") {
+        "http://"
+    } else {
+        return None;
+    };
+    let mut end = chars.len();
+    let mut i = start + scheme.len();
+    while i < chars.len() {
+        let ch = chars[i];
+        if ch.is_whitespace() || ch.is_control() {
+            end = i;
+            break;
+        }
+        i += 1;
+    }
+    let mut url: String = chars[start..end].iter().collect();
+    // Trim trailing punctuation that is unlikely to be part of the URL.
+    while let Some(last) = url.chars().next_back() {
+        if matches!(
+            last,
+            '.' | ',' | ';' | ':' | '!' | '?' | '。' | '，' | '；' | '：' | '！' | '？'
+        ) {
+            url.pop();
+        } else if last == ')' || last == ']' || last == '}' {
+            let open = match last {
+                ')' => '(',
+                ']' => '[',
+                _ => '{',
+            };
+            let opens = url.chars().filter(|c| *c == open).count();
+            let closes = url.chars().filter(|c| *c == last).count();
+            if closes > opens {
+                url.pop();
+            } else {
+                break;
+            }
+        } else {
+            break;
+        }
+    }
+    if url.len() <= scheme.len() {
+        return None;
+    }
+    let next = start + url.chars().count();
+    Some((url, next))
+}
+
+/// Collects clickable link runs from wrapped visual lines.
+fn link_targets_from_tracked(lines: &[TrackedLine], urls: &[String]) -> Vec<LinkTarget> {
+    let mut targets = Vec::new();
+    for (line, tracked) in lines.iter().enumerate() {
+        let mut column = 0usize;
+        let mut run_id: Option<u32> = None;
+        let mut run_start = 0usize;
+        let mut run_width = 0usize;
+        let flush = |targets: &mut Vec<LinkTarget>,
+                     run_id: Option<u32>,
+                     start: usize,
+                     width: usize,
+                     line: usize,
+                     urls: &[String]| {
+            if let Some(id) = run_id {
+                if let Some(url) = urls.get(id as usize) {
+                    targets.push(LinkTarget {
+                        line,
+                        column: start,
+                        width,
+                        url: url.clone(),
+                    });
+                }
+            }
+        };
+        for ch in &tracked.chars {
+            if let Some(id) = ch.link {
+                if run_id == Some(id) {
+                    run_width += ch.width;
+                } else {
+                    flush(&mut targets, run_id, run_start, run_width, line, urls);
+                    run_id = Some(id);
+                    run_start = column;
+                    run_width = ch.width;
+                }
+            } else {
+                flush(&mut targets, run_id, run_start, run_width, line, urls);
+                run_id = None;
+                run_width = 0;
+            }
+            column += ch.width;
+        }
+        flush(&mut targets, run_id, run_start, run_width, line, urls);
+    }
+    targets
 }
 
 fn inline_code_style() -> Style {
@@ -1346,20 +1614,6 @@ fn normalize_code_span(code: String) -> String {
     } else {
         code
     }
-}
-
-fn push_plain_span(spans: &mut Vec<Span<'static>>, plain: &mut String, style: Style) {
-    if plain.is_empty() {
-        return;
-    }
-    let text = std::mem::take(plain);
-    if let Some(last) = spans.last_mut() {
-        if last.style == style {
-            last.content.to_mut().push_str(&text);
-            return;
-        }
-    }
-    spans.push(Span::styled(text, style));
 }
 
 #[cfg(test)]
@@ -1441,6 +1695,76 @@ mod tests {
             bold_chars, 80,
             "all bold CJK characters must survive wrapping"
         );
+    }
+
+    #[test]
+    fn inline_link_is_styled_and_emits_target() {
+        let rendered =
+            render_with_copies("See [the docs](https://example.com/docs) now", 80, false);
+        let text: String = rendered
+            .lines
+            .iter()
+            .flat_map(|line| line.spans.iter())
+            .map(|span| span.content.as_ref())
+            .collect();
+        assert!(text.contains("the docs"));
+        assert!(!text.contains("](https://"));
+        let hyperlink = rendered
+            .lines
+            .iter()
+            .flat_map(|line| line.spans.iter())
+            .any(|span| {
+                span.style.add_modifier.contains(Modifier::UNDERLINED)
+                    && span.style.fg == Some(LINK_FG)
+            });
+        assert!(hyperlink, "link must use the hyperlink style");
+        assert_eq!(rendered.links.len(), 1);
+        let link = &rendered.links[0];
+        assert_eq!(link.url, "https://example.com/docs");
+        assert_eq!(link.line, 0);
+        assert_eq!(link.column, 4, "4 cells for 'See '");
+        assert_eq!(link.width, 8, "'the docs' is 8 cells");
+    }
+
+    #[test]
+    fn wrapped_link_emits_one_target_per_visual_line() {
+        let label = "a".repeat(20);
+        let markdown = format!("[{label}](https://example.com)");
+        let rendered = render_with_copies(&markdown, 10, false);
+        assert!(rendered.links.len() >= 2, "link should wrap into targets");
+        let total_width: usize = rendered.links.iter().map(|link| link.width).sum();
+        assert_eq!(total_width, 20);
+        assert!(rendered
+            .links
+            .iter()
+            .all(|link| link.url == "https://example.com"));
+        for link in &rendered.links {
+            assert!(link.width <= 10);
+        }
+    }
+
+    #[test]
+    fn bare_url_is_autolinked_and_strips_trailing_punctuation() {
+        let rendered = render_with_copies("visit https://example.com/a, then go.", 80, false);
+        let urls: Vec<&str> = rendered.links.iter().map(|l| l.url.as_str()).collect();
+        assert!(urls.contains(&"https://example.com/a"), "{urls:?}");
+        // The comma must not be part of the URL.
+        let first = rendered
+            .links
+            .iter()
+            .find(|link| link.url.contains("/a"))
+            .unwrap();
+        assert!(!first.url.ends_with(','));
+    }
+
+    #[test]
+    fn link_destination_strips_title_and_keeps_nested_parens() {
+        let titled = render_with_copies("[x](https://example.com/a \"Title\")", 80, false);
+        assert_eq!(titled.links[0].url, "https://example.com/a");
+        let nested = render_with_copies("[x](https://example.com/a_(b))", 80, false);
+        assert_eq!(nested.links[0].url, "https://example.com/a_(b)");
+        let angle = render_with_copies("[x](<https://example.com/a b>)", 80, false);
+        assert_eq!(angle.links[0].url, "https://example.com/a b");
     }
 
     #[test]

@@ -436,6 +436,7 @@ fn truncate_to_width(text: &str, max_width: usize) -> String {
 fn draw_agent_view(frame: &mut Frame, app: &mut App, area: Rect) {
     app.block_regions.clear();
     app.copy_regions.clear();
+    app.link_regions.clear();
     let Some(view) = app.agent_history.as_ref() else {
         return;
     };
@@ -446,7 +447,7 @@ fn draw_agent_view(frame: &mut Frame, app: &mut App, area: Rect) {
     let short_id = view.id.chars().take(8).collect::<String>();
     let header = truncate_to_width(
         &format!(
-            "● {} · {short_id} · its own transcript · ↓ then Enter main to switch back · Esc",
+            "● {} · {short_id} · its own transcript · type + Enter messages this agent · ↓/Enter main to switch · Esc",
             view.name
         ),
         width,
@@ -477,6 +478,7 @@ fn draw_agent_view(frame: &mut Frame, app: &mut App, area: Rect) {
     );
     let block_spans = rendered.blocks;
     let copy_targets = rendered.copies;
+    let link_targets = rendered.links;
     content.extend(rendered.lines);
     content_meta.extend(rendered.meta);
     apply_copy_feedback(&mut content, &copy_targets, app.copy_feedback);
@@ -517,6 +519,7 @@ fn draw_agent_view(frame: &mut Frame, app: &mut App, area: Rect) {
     }
 
     record_copy_regions(app, copy_targets, &range, area);
+    record_link_regions(app, link_targets, &range, area);
 
     let mut visible_content = content[range.clone()].to_vec();
     apply_tool_shimmer(
@@ -979,6 +982,7 @@ struct RenderedRows {
     meta: Vec<crate::markdown::TranscriptLineMeta>,
     blocks: Vec<(String, usize, usize)>,
     copies: Vec<crate::markdown::CopyTarget>,
+    links: Vec<crate::markdown::LinkTarget>,
     /// Running tool headers as (line index inside `lines`, tool name).
     shimmer: Vec<(usize, String)>,
 }
@@ -996,6 +1000,7 @@ fn render_transcript_rows(
     let mut meta = Vec::new();
     let mut block_spans = Vec::new();
     let mut copy_targets = Vec::new();
+    let mut link_targets = Vec::new();
     let mut shimmer_targets: Vec<(usize, String)> = Vec::new();
     let hard_meta = crate::markdown::TranscriptLineMeta::default();
 
@@ -1012,6 +1017,10 @@ fn render_transcript_rows(
                 for mut target in rendered.copies {
                     target.line += start;
                     copy_targets.push(target);
+                }
+                for mut target in rendered.links {
+                    target.line += start;
+                    link_targets.push(target);
                 }
                 content.extend(rendered.lines);
                 meta.extend(rendered.meta);
@@ -1038,6 +1047,11 @@ fn render_transcript_rows(
                         target.line += markdown_start;
                         target.column = target.column.saturating_add(REASONING_GUTTER_WIDTH);
                         copy_targets.push(target);
+                    }
+                    for mut target in rendered.links {
+                        target.line += markdown_start;
+                        target.column = target.column.saturating_add(REASONING_GUTTER_WIDTH);
+                        link_targets.push(target);
                     }
                     for line in rendered.lines {
                         content.push(prefix_reasoning_line(line));
@@ -1129,6 +1143,7 @@ fn render_transcript_rows(
         meta,
         blocks: block_spans,
         copies: copy_targets,
+        links: link_targets,
         shimmer: shimmer_targets,
     }
 }
@@ -1178,6 +1193,7 @@ fn draw_transcript(frame: &mut Frame, app: &mut App, area: Rect) {
 
     app.block_regions.clear();
     app.copy_regions.clear();
+    app.link_regions.clear();
     let prefix = content.len();
     let fingerprint = transcript_fingerprint(app, width, prefix);
     let rendered_rows = if app
@@ -1191,6 +1207,7 @@ fn draw_transcript(frame: &mut Frame, app: &mut App, area: Rect) {
             meta: cache.meta.clone(),
             blocks: cache.blocks.clone(),
             copies: cache.copies.clone(),
+            links: cache.links.clone(),
             shimmer: cache.shimmer.clone(),
         }
     } else {
@@ -1208,12 +1225,14 @@ fn draw_transcript(frame: &mut Frame, app: &mut App, area: Rect) {
             meta: rendered.meta.clone(),
             blocks: rendered.blocks.clone(),
             copies: rendered.copies.clone(),
+            links: rendered.links.clone(),
             shimmer: rendered.shimmer.clone(),
         });
         rendered
     };
     let block_spans = rendered_rows.blocks;
     let mut copy_targets = rendered_rows.copies;
+    let link_targets = rendered_rows.links;
     content.extend(rendered_rows.lines);
     content_meta.extend(rendered_rows.meta);
 
@@ -1312,6 +1331,7 @@ fn draw_transcript(frame: &mut Frame, app: &mut App, area: Rect) {
     }
 
     record_copy_regions(app, copy_targets, &range, area);
+    record_link_regions(app, link_targets, &range, area);
 
     let mut visible_content = content[range.clone()].to_vec();
     apply_tool_shimmer(
@@ -1384,6 +1404,25 @@ fn record_copy_regions(
             y: area.y.saturating_add((target.line - range.start) as u16),
             width: (target.width + extra) as u16,
             text: target.source,
+        });
+    }
+}
+
+fn record_link_regions(
+    app: &mut App,
+    targets: impl IntoIterator<Item = crate::markdown::LinkTarget>,
+    range: &std::ops::Range<usize>,
+    area: Rect,
+) {
+    for target in targets {
+        if target.line < range.start || target.line >= range.end {
+            continue;
+        }
+        app.link_regions.push(crate::model::LinkRegion {
+            x: area.x.saturating_add(target.column as u16),
+            y: area.y.saturating_add((target.line - range.start) as u16),
+            width: target.width as u16,
+            url: target.url,
         });
     }
 }
@@ -1496,16 +1535,40 @@ fn apply_tool_shimmer(
     }
 }
 
+/// Half-width (in cells) of the soft shimmer ramp; the intensity falls to
+/// zero at exactly this distance from the highlight center.
+const SHIMMER_RAMP_HALF: f32 = 2.2;
+/// Extra distance the center travels past each end of the glyph run. It is
+/// larger than the per-tick step plus the ramp half-width, so both frames
+/// around the loop seam are completely unlit and the wrap never flashes.
+const SHIMMER_EDGE_MARGIN: f32 = SHIMMER_RAMP_HALF + 1.0;
+/// Cells the highlight center advances per tick (~60 ms). Keeping this below
+/// the ramp half-width means adjacent frames interpolate rather than jump.
+const SHIMMER_SPEED: f32 = 0.8;
+
+/// Ticks needed for one highlight sweep across `char_count` glyphs. The cycle
+/// grows with the text length so a long plan line is sampled smoothly instead
+/// of being compressed into a fixed window (which made the peak skip cells).
+fn shimmer_cycle_ticks(char_count: usize) -> usize {
+    let travel = (char_count as f32 - 1.0).max(0.0) + 2.0 * SHIMMER_EDGE_MARGIN;
+    (travel / SHIMMER_SPEED).ceil().max(1.0) as usize
+}
+
+/// Center column of the highlight at `tick` for a run of `char_count` glyphs.
+fn shimmer_position(char_count: usize, tick: usize) -> f32 {
+    let cycle = shimmer_cycle_ticks(char_count);
+    -SHIMMER_EDGE_MARGIN + (tick % cycle) as f32 * SHIMMER_SPEED
+}
+
 fn shimmer_text(text: &str, tick: usize, base: (u8, u8, u8), bold: bool) -> Vec<Span<'static>> {
     let chars = text.chars().collect::<Vec<_>>();
-    let sweep_width = (chars.len() + 5) as f32;
-    let position = (tick % 42) as f32 / 42.0 * sweep_width - 2.0;
+    let position = shimmer_position(chars.len(), tick);
     chars
         .iter()
         .enumerate()
         .map(|(index, ch)| {
             let distance = (index as f32 - position).abs();
-            let intensity = (1.0 - distance / 2.2).clamp(0.0, 1.0);
+            let intensity = (1.0 - distance / SHIMMER_RAMP_HALF).clamp(0.0, 1.0);
             let color = Color::Rgb(
                 (base.0 as f32 + (255.0 - base.0 as f32) * intensity) as u8,
                 (base.1 as f32 + (255.0 - base.1 as f32) * intensity) as u8,
@@ -2064,7 +2127,11 @@ fn draw_composer(frame: &mut Frame, app: &mut App, area: Rect) {
     // Position the real terminal cursor at the insertion point. Terminal IME
     // candidate windows use this coordinate, which is essential for CJK input.
     let cursor_row = layout.cursor_line.saturating_sub(scroll);
-    let hidden_slash_columns = if slash_confirmed && app.cursor > 0 {
+    // A confirmed slash command hides its leading '/' on the FIRST visual row
+    // only, so that row's caret column is one cell left of the raw wrap column.
+    // Continuation rows never contain the '/', so applying the same correction
+    // there would pull the caret one cell onto the last glyph after wrapping.
+    let hidden_slash_columns = if slash_confirmed && layout.cursor_line == 0 && app.cursor > 0 {
         1
     } else {
         0
@@ -2250,12 +2317,14 @@ mod tests {
         };
 
         let tick0 = colors_at(0);
-        let tick21 = colors_at(21);
-        let tick42 = colors_at(42);
+        let tick_mid = colors_at(3);
+        let cycle = super::shimmer_cycle_ticks("shell".chars().count());
+        let tick_cycle = colors_at(cycle);
         assert_eq!(tick0.len(), "shell".chars().count());
-        // The sweep moves with the tick and wraps after its 42-tick cycle.
-        assert_ne!(tick0, tick21);
-        assert_eq!(tick0, tick42);
+        // The sweep moves with the tick...
+        assert_ne!(tick0, tick_mid);
+        // ...and returns to the identical phase after one length-dependent cycle.
+        assert_eq!(tick0, tick_cycle);
     }
 
     #[test]
@@ -3326,5 +3395,313 @@ mod tests {
         let height = super::user_input_desired_height(&state, 100);
         // question + blank + hint + 2 borders.
         assert!(height >= 5);
+    }
+
+    #[test]
+    fn markdown_link_records_clickable_region() {
+        use ratatui::{backend::TestBackend, Terminal};
+        use serde_json::json;
+        use std::os::unix::net::UnixStream;
+
+        use crate::model::{App, Tone};
+
+        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let mut app = App::new("/tmp".to_string(), writer, json!({}));
+        app.rows.push(Row {
+            text: "Read [the docs](https://example.com/docs) for details.".to_string(),
+            tone: Tone::Normal,
+            kind: RowKind::Markdown,
+            block_id: None,
+            duration_ms: None,
+        });
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).expect("terminal");
+        terminal
+            .draw(|frame| super::draw(frame, &mut app))
+            .expect("draw link");
+
+        assert_eq!(app.link_regions.len(), 1);
+        let region = &app.link_regions[0];
+        assert_eq!(region.url, "https://example.com/docs");
+        // "Read " is 5 cells, then "the docs" is 8.
+        assert_eq!(region.x, 5);
+        assert_eq!(region.width, 8);
+        assert_eq!(
+            app.link_at(region.x + 1, region.y),
+            Some("https://example.com/docs")
+        );
+        assert!(app.link_at(region.x.saturating_sub(1), region.y).is_none());
+        assert!(app.link_at(region.x, region.y + 1).is_none());
+    }
+
+    /// Renders the full UI with a composed input and returns the app plus the
+    /// TestBackend terminal. `confirmed` emulates a Tab-completed slash command
+    /// whose leading `/` is hidden by the composer.
+    fn composer_fixture(
+        width: u16,
+        height: u16,
+        input: &str,
+        cursor: usize,
+        confirmed: Option<&str>,
+    ) -> (
+        crate::model::App,
+        ratatui::Terminal<ratatui::backend::TestBackend>,
+    ) {
+        use std::os::unix::net::UnixStream;
+
+        use ratatui::{backend::TestBackend, Terminal};
+        use serde_json::json;
+
+        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let mut app = crate::model::App::new("/tmp".to_string(), writer, json!({}));
+        app.input = input.to_string();
+        app.cursor = cursor.min(input.chars().count());
+        if let Some(name) = confirmed {
+            app.confirmed_command = Some(name.to_string());
+        }
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("terminal");
+        terminal
+            .draw(|frame| super::draw(frame, &mut app))
+            .expect("draw composer");
+        (app, terminal)
+    }
+
+    fn cursor_cell_is_blank(
+        terminal: &mut ratatui::Terminal<ratatui::backend::TestBackend>,
+    ) -> ratatui::layout::Position {
+        let pos = terminal.get_cursor_position().expect("cursor position");
+        let symbol = terminal.backend().buffer()[pos].symbol();
+        assert_eq!(
+            symbol, " ",
+            "cursor {pos:?} must sit on an empty cell, got {symbol:?}"
+        );
+        pos
+    }
+
+    #[test]
+    fn composer_cursor_after_wrapped_ascii_sits_after_last_glyph() {
+        let input = "a".repeat(50);
+        let (_, mut terminal) = composer_fixture(40, 20, &input, input.chars().count(), None);
+        let pos = cursor_cell_is_blank(&mut terminal);
+        // First row fits 36 cells; the final 14 land on the continuation row,
+        // where the last `a` is at x=16 and the caret belongs at x=17.
+        assert_eq!(pos.x, 17);
+        let buf = terminal.backend().buffer();
+        assert_eq!(
+            buf[ratatui::layout::Position {
+                x: pos.x - 1,
+                y: pos.y
+            }]
+            .symbol(),
+            "a"
+        );
+    }
+
+    #[test]
+    fn composer_cursor_after_wrapped_cjk_sits_after_wide_glyph() {
+        let input = "中文测试".repeat(12); // 48 CJK = 96 cells -> 3 visual rows
+        let (_, mut terminal) = composer_fixture(40, 20, &input, input.chars().count(), None);
+        let pos = cursor_cell_is_blank(&mut terminal);
+        // Last row holds 12 wide chars starting at x=3; the final glyph occupies
+        // x=25..26, so the caret must be at x=27.
+        assert_eq!(pos.x, 27);
+        let buf = terminal.backend().buffer();
+        assert_eq!(
+            buf[ratatui::layout::Position {
+                x: pos.x - 2,
+                y: pos.y
+            }]
+            .symbol(),
+            "试"
+        );
+    }
+
+    #[test]
+    fn composer_cursor_after_shift_enter_lands_on_new_empty_row() {
+        // "abc\n" -> the trailing empty logical line is a continuation row.
+        let (_, mut terminal) = composer_fixture(40, 20, "abc\n", 4, None);
+        let pos = cursor_cell_is_blank(&mut terminal);
+        assert_eq!(pos.x, 3); // pad(1) + two-column "  " indent
+
+        // The caret before the newline stays right after `c` on the first row.
+        let (_, mut terminal) = composer_fixture(40, 20, "abc\n", 3, None);
+        let pos = cursor_cell_is_blank(&mut terminal);
+        assert_eq!(pos.x, 6); // pad(1) + "❯ "(2) + "abc"(3)
+        let buf = terminal.backend().buffer();
+        assert_eq!(
+            buf[ratatui::layout::Position {
+                x: pos.x - 1,
+                y: pos.y
+            }]
+            .symbol(),
+            "c"
+        );
+    }
+
+    #[test]
+    fn composer_cursor_at_soft_wrap_boundary_uses_continuation_start() {
+        // Width 22 -> 18 cells of text per row; 19 chars wrap as 18 + 1.
+        let input = "a".repeat(19);
+        // cursor 18 is the shared boundary: before the 19th char, i.e. the
+        // start of the continuation row.
+        let (_, mut terminal) = composer_fixture(22, 20, &input, 18, None);
+        let pos = terminal.get_cursor_position().unwrap();
+        assert_eq!((pos.x, pos.y), (3, 12));
+        assert_eq!(terminal.backend().buffer()[pos].symbol(), "a");
+
+        // After the boundary char the caret is one cell to its right.
+        let (_, mut terminal) = composer_fixture(22, 20, &input, 19, None);
+        let pos = cursor_cell_is_blank(&mut terminal);
+        assert_eq!(pos.x, 4);
+    }
+
+    #[test]
+    fn composer_cursor_after_scroll_keeps_bottom_visible_row() {
+        let input = "a".repeat(200); // 6 visual rows at 36 cells/row, only 3 shown
+        let (app, mut terminal) = composer_fixture(40, 20, &input, input.chars().count(), None);
+        assert_eq!(app.composer_cursor_line, 5);
+        assert_eq!(app.composer_scroll, 3);
+        let pos = cursor_cell_is_blank(&mut terminal);
+        assert_eq!(pos.x, 23); // 3 + 20 remaining chars
+        assert_eq!(pos.y, app.composer_y + 2); // cursor row is the last visible row
+    }
+
+    #[test]
+    fn confirmed_slash_hidden_column_only_shifts_first_visual_row() {
+        // Regression: the hidden leading '/' compensation must not be applied to
+        // wrapped continuation rows, which do not contain the '/'. Doing so
+        // pulled the block caret one cell onto the final glyph.
+        let ascii_input = format!("/command {}", "a".repeat(42));
+        let (_, mut terminal) = composer_fixture(
+            40,
+            20,
+            &ascii_input,
+            ascii_input.chars().count(),
+            Some("command"),
+        );
+        let pos = cursor_cell_is_blank(&mut terminal);
+        assert_eq!(pos.x, 18, "continuation caret must be after the last `a`");
+        let buf = terminal.backend().buffer();
+        assert_eq!(
+            buf[ratatui::layout::Position {
+                x: pos.x - 1,
+                y: pos.y
+            }]
+            .symbol(),
+            "a"
+        );
+
+        let cjk_input = format!("/plan {}", "中".repeat(30));
+        let (_, mut terminal) =
+            composer_fixture(40, 20, &cjk_input, cjk_input.chars().count(), Some("plan"));
+        let pos = cursor_cell_is_blank(&mut terminal);
+        assert_eq!(
+            pos.x, 33,
+            "continuation caret must clear the last wide glyph"
+        );
+        assert_eq!(
+            terminal.backend().buffer()[ratatui::layout::Position {
+                x: pos.x - 2,
+                y: pos.y
+            }]
+            .symbol(),
+            "中"
+        );
+
+        // The first visual row still needs the one-column compensation.
+        let first_row = "/command hello";
+        let (_, mut terminal) = composer_fixture(
+            40,
+            20,
+            first_row,
+            first_row.chars().count(),
+            Some("command"),
+        );
+        let pos = cursor_cell_is_blank(&mut terminal);
+        assert_eq!(pos.x, 16); // 3 + 13 visible chars ("command hello")
+        assert_eq!(
+            terminal.backend().buffer()[ratatui::layout::Position {
+                x: pos.x - 1,
+                y: pos.y
+            }]
+            .symbol(),
+            "o"
+        );
+    }
+
+    #[test]
+    fn shimmer_long_line_has_seamless_wrap_and_smooth_steps() {
+        use ratatui::style::Color;
+
+        // Long plan steps are common on wide terminals; the old fixed 42-tick
+        // phase snapped the highlight from the far right back to the left at the
+        // cycle boundary, flashing near-white -> base color.
+        let text = "x".repeat(160);
+        let base = (34u8, 211u8, 238u8);
+        let cycle = super::shimmer_cycle_ticks(text.chars().count());
+        assert!(
+            cycle > 42,
+            "long lines need a length-scaled cycle, got {cycle}"
+        );
+
+        let rgb_at = |tick: usize| -> Vec<(u8, u8, u8)> {
+            super::shimmer_text(&text, tick, base, true)
+                .into_iter()
+                .map(|span| match span.style.fg {
+                    Some(Color::Rgb(r, g, b)) => (r, g, b),
+                    other => panic!("expected rgb shimmer color, got {other:?}"),
+                })
+                .collect()
+        };
+
+        // The frame before the wrap and the first frame of the next cycle are
+        // both fully unlit, so the seam introduces no color change at all.
+        let before_wrap = rgb_at(cycle - 1);
+        let after_wrap = rgb_at(cycle);
+        assert_eq!(before_wrap, after_wrap);
+        assert!(before_wrap.iter().all(|&rgb| rgb == base));
+
+        // No adjacent frame may hard-jump a channel (old behavior reached ~220).
+        let mut max_step = 0u8;
+        for tick in 0..cycle {
+            let current = rgb_at(tick);
+            let next = rgb_at((tick + 1) % cycle);
+            for i in 0..current.len() {
+                for channel in 0..3 {
+                    let delta = match channel {
+                        0 => current[i].0.abs_diff(next[i].0),
+                        1 => current[i].1.abs_diff(next[i].1),
+                        _ => current[i].2.abs_diff(next[i].2),
+                    };
+                    max_step = max_step.max(delta);
+                }
+            }
+        }
+        assert!(
+            max_step <= 110,
+            "shimmer frame-to-frame color jump too large: {max_step}"
+        );
+    }
+
+    #[test]
+    fn shimmer_short_name_cycle_returns_to_same_phase() {
+        let text = "shell";
+        let cycle = super::shimmer_cycle_ticks(text.chars().count());
+        let colors = |tick: usize| {
+            super::shimmer_text(text, tick, (192, 132, 252), true)
+                .into_iter()
+                .map(|span| span.style.fg)
+                .collect::<Vec<_>>()
+        };
+        assert_ne!(colors(0), colors(2));
+        assert_eq!(colors(0), colors(cycle));
+    }
+
+    #[test]
+    fn openable_url_allows_web_and_mail_only() {
+        assert!(crate::model::App::is_openable_url("https://example.com"));
+        assert!(crate::model::App::is_openable_url("http://example.com"));
+        assert!(crate::model::App::is_openable_url("mailto:a@b.com"));
+        assert!(!crate::model::App::is_openable_url("javascript:alert(1)"));
+        assert!(!crate::model::App::is_openable_url("file:///etc/passwd"));
     }
 }

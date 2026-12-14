@@ -295,11 +295,21 @@ fn run(
 
         let poll_timeout = next_tick.saturating_duration_since(Instant::now());
         if event::poll(poll_timeout)? {
-            dirty = true;
             let mut pending_event = event::read()?;
+            let mut input_changed = false;
             // Drain the rest of an input burst before drawing. Otherwise a slow frame
             // makes repeated characters/Backspace events queue up and feel dropped.
             loop {
+                // All-motion mouse tracking delivers a `Moved` event for every
+                // pixel of hover. It changes no state, so redrawing the whole
+                // screen at that rate wastes CPU and can make an animated plan
+                // feel sluggish; only state-changing events mark the frame dirty.
+                if !matches!(
+                    pending_event,
+                    Event::Mouse(mouse) if mouse.kind == MouseEventKind::Moved
+                ) {
+                    input_changed = true;
+                }
                 match pending_event {
                     Event::Key(key)
                         if key.kind == KeyEventKind::Press || key.kind == KeyEventKind::Repeat =>
@@ -385,7 +395,13 @@ fn run(
                         MouseEventKind::Up(MouseButton::Left) => {
                             if let Some((_x, row, in_composer, dragged)) = mouse_press.take() {
                                 if !in_composer && !dragged {
-                                    if let Some(text) = app.copy_text_at(mouse.column, mouse.row) {
+                                    if let Some(url) = app.link_at(mouse.column, mouse.row) {
+                                        open_url(url);
+                                        app.transcript_selection_anchor = None;
+                                        app.transcript_selection_head = None;
+                                    } else if let Some(text) =
+                                        app.copy_text_at(mouse.column, mouse.row)
+                                    {
                                         copy_to_clipboard(&text);
                                     } else {
                                         app.toggle_block_at_row(row);
@@ -420,6 +436,9 @@ fn run(
                 } else {
                     break;
                 }
+            }
+            if input_changed {
+                dirty = true;
             }
         }
         let now = Instant::now();
@@ -461,6 +480,28 @@ fn copy_to_clipboard(text: &str) {
         // Terminal-native selection remains available through F2; platform clipboard integration
         // can use wl-copy/xclip/OSC52 when the Rust client is packaged for those systems.
         let _ = text;
+    }
+}
+
+/// Opens a Markdown link in the system browser/handler. Model-provided URLs are
+/// untrusted, so only web/mail schemes are allowed (no `file:`, `javascript:`, ...).
+fn open_url(url: &str) {
+    if !App::is_openable_url(url) {
+        return;
+    }
+    let url = url.trim();
+    let result = if cfg!(target_os = "macos") {
+        std::process::Command::new("open").arg(url).spawn()
+    } else if cfg!(target_os = "windows") {
+        // `cmd /C start "" <url>` needs the empty title to avoid treating the URL as a title.
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .spawn()
+    } else {
+        std::process::Command::new("xdg-open").arg(url).spawn()
+    };
+    if let Err(error) = result {
+        eprintln!("unagent-tui: could not open link {url:?}: {error}");
     }
 }
 

@@ -109,6 +109,15 @@ pub struct CopyRegion {
     pub text: String,
 }
 
+/// A clickable hyperlink screen rectangle.
+#[derive(Debug, Clone)]
+pub struct LinkRegion {
+    pub x: u16,
+    pub y: u16,
+    pub width: u16,
+    pub url: String,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct CopyFeedback {
     pub source_id: u64,
@@ -122,6 +131,7 @@ pub struct TranscriptRenderCache {
     pub meta: Vec<crate::markdown::TranscriptLineMeta>,
     pub blocks: Vec<(String, usize, usize)>,
     pub copies: Vec<crate::markdown::CopyTarget>,
+    pub links: Vec<crate::markdown::LinkTarget>,
     /// Running tool headers as (line index inside `lines`, tool name). The
     /// sweep is repainted per frame on the visible slice, so tick is not part
     /// of the fingerprint.
@@ -352,6 +362,7 @@ pub struct App {
     pub expanded_blocks: HashSet<String>,
     pub block_regions: Vec<BlockRegion>,
     pub copy_regions: Vec<CopyRegion>,
+    pub link_regions: Vec<LinkRegion>,
     pub copy_feedback: Option<CopyFeedback>,
     pub connection_status: Option<String>,
     pub transcript_render_cache: Option<TranscriptRenderCache>,
@@ -370,6 +381,8 @@ pub struct App {
     pub agent_panel_tab: String,
     pub agent_history: Option<AgentHistoryView>,
     pending_agent_history: HashMap<u64, PendingAgentHistory>,
+    /// `agent.send` RPC ids awaiting acknowledgement, with the drafted text to restore on error.
+    pending_agent_sends: HashMap<u64, String>,
     pending_tool_details: HashMap<u64, String>,
     tool_details_loaded: HashSet<String>,
     pub pending_commands: HashSet<u64>,
@@ -445,6 +458,7 @@ impl App {
             expanded_blocks: HashSet::new(),
             block_regions: Vec::new(),
             copy_regions: Vec::new(),
+            link_regions: Vec::new(),
             copy_feedback: None,
             connection_status: None,
             transcript_render_cache: None,
@@ -464,6 +478,7 @@ impl App {
             agent_panel_tab: "subagents".to_string(),
             agent_history: None,
             pending_agent_history: HashMap::new(),
+            pending_agent_sends: HashMap::new(),
             pending_tool_details: HashMap::new(),
             tool_details_loaded: HashSet::new(),
             pending_commands: HashSet::new(),
@@ -1727,6 +1742,25 @@ impl App {
         None
     }
 
+    /// Returns the URL of a hyperlink whose screen rectangle contains `(column, row)`.
+    pub fn link_at(&self, column: u16, row: u16) -> Option<&str> {
+        self.link_regions
+            .iter()
+            .find(|region| {
+                row == region.y
+                    && column >= region.x
+                    && column < region.x.saturating_add(region.width)
+            })
+            .map(|region| region.url.as_str())
+    }
+
+    /// Whether a model-provided URL is safe to hand to the system opener.
+    /// Only web and mail schemes are allowed; blocks `javascript:`, `file:`, etc.
+    pub fn is_openable_url(url: &str) -> bool {
+        let url = url.trim();
+        url.starts_with("http://") || url.starts_with("https://") || url.starts_with("mailto:")
+    }
+
     pub fn expire_copy_feedback(&mut self, now: Instant) -> bool {
         let expired = self
             .copy_feedback
@@ -2016,10 +2050,22 @@ impl App {
         if text.is_empty() || self.session_id.is_empty() || self.connection_status.is_some() {
             return;
         }
-        self.send_rpc(
-            "turn.submit",
-            json!({"sessionId": self.session_id, "text": text}),
-        );
+        // While viewing a subagent/collaborator transcript, address that agent
+        // directly instead of the root session.
+        if let Some(view) = self.agent_history.as_ref() {
+            let agent_id = view.id.clone();
+            let draft = self.input.clone();
+            let id = self.send_rpc(
+                "agent.send",
+                json!({"sessionId": self.session_id, "agentId": agent_id, "text": text}),
+            );
+            self.pending_agent_sends.insert(id, draft);
+        } else {
+            self.send_rpc(
+                "turn.submit",
+                json!({"sessionId": self.session_id, "text": text}),
+            );
+        }
         self.input.clear();
         self.cursor = 0;
         self.confirmed_command = None;
@@ -2449,6 +2495,25 @@ impl App {
         let Some(id) = message.get("id").and_then(Value::as_u64) else {
             return;
         };
+        if let Some(draft) = self.pending_agent_sends.remove(&id) {
+            if let Some(error) = message.get("error") {
+                // Restore the draft only if the user has not started typing anew.
+                if self.input.is_empty() {
+                    self.input = draft;
+                    self.cursor = self.input.chars().count();
+                }
+                let detail = error
+                    .get("message")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("unknown error");
+                if let Some(view) = self.agent_history.as_mut() {
+                    view.error = Some(format!("send to {} failed: {detail}", view.name));
+                } else {
+                    self.push_line(format!("send to agent failed: {detail}"), Tone::Error);
+                }
+            }
+            return;
+        }
         if let Some(call_id) = self.pending_tool_details.remove(&id) {
             if let Some(error) = message.get("error") {
                 self.push_line(
@@ -3339,5 +3404,102 @@ mod transcript_selection_tests {
         let mut app = app_with_lines(vec!["aaa", "bbb"]);
         drag(&mut app, (0, 0), (3, 1));
         assert_eq!(app.selected_transcript_text().as_deref(), Some("aaa\nbbb"));
+    }
+}
+
+#[cfg(test)]
+mod agent_send_tests {
+    use super::*;
+    use std::io::BufRead;
+    use std::os::unix::net::UnixStream;
+
+    fn app_with_reader() -> (App, UnixStream) {
+        let (writer, reader) = UnixStream::pair().expect("socket pair");
+        let mut app = App::new("/tmp".to_string(), writer, serde_json::json!({}));
+        app.session_id = "root-session".to_string();
+        (app, reader)
+    }
+
+    #[test]
+    fn submits_to_viewed_agent_via_agent_send() {
+        let (mut app, reader) = app_with_reader();
+        app.agent_history = Some(AgentHistoryView {
+            id: "child-123".to_string(),
+            name: "researcher".to_string(),
+            rows: Vec::new(),
+            scroll: 0,
+            error: None,
+            running_tools: HashSet::new(),
+            nested_tools: HashSet::new(),
+            step_started_at: HashMap::new(),
+        });
+        app.input = "keep going".to_string();
+        app.cursor = app.input.chars().count();
+        app.submit_input();
+
+        let mut line = String::new();
+        std::io::BufReader::new(reader)
+            .read_line(&mut line)
+            .unwrap();
+        let frame: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(frame["method"], "agent.send");
+        assert_eq!(frame["params"]["sessionId"], "root-session");
+        assert_eq!(frame["params"]["agentId"], "child-123");
+        assert_eq!(frame["params"]["text"], "keep going");
+        // Composer cleared and the pending draft tracked for error restore.
+        assert!(app.input.is_empty());
+        assert_eq!(app.pending_agent_sends.len(), 1);
+    }
+
+    #[test]
+    fn submits_to_root_without_agent_view() {
+        let (mut app, reader) = app_with_reader();
+        app.input = "hello".to_string();
+        app.cursor = app.input.chars().count();
+        app.submit_input();
+
+        let mut line = String::new();
+        std::io::BufReader::new(reader)
+            .read_line(&mut line)
+            .unwrap();
+        let frame: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(frame["method"], "turn.submit");
+        assert_eq!(frame["params"]["sessionId"], "root-session");
+        assert_eq!(frame["params"]["text"], "hello");
+    }
+
+    #[test]
+    fn agent_send_error_restores_draft_and_sets_view_error() {
+        let (mut app, _reader) = app_with_reader();
+        let view = AgentHistoryView {
+            id: "child-1".to_string(),
+            name: "r".to_string(),
+            rows: Vec::new(),
+            scroll: 0,
+            error: None,
+            running_tools: HashSet::new(),
+            nested_tools: HashSet::new(),
+            step_started_at: HashMap::new(),
+        };
+        app.agent_history = Some(view);
+        app.input = "draft".to_string();
+        app.cursor = 5;
+        app.submit_input();
+        let id = *app.pending_agent_sends.keys().next().unwrap();
+        app.handle_rpc_response(serde_json::json!({
+            "jsonrpc": "2.0", "id": id,
+            "error": { "code": -32000, "message": "agent is not open" }
+        }));
+        assert_eq!(app.input, "draft");
+        assert_eq!(app.cursor, 5);
+        assert!(app
+            .agent_history
+            .as_ref()
+            .unwrap()
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("agent is not open"));
+        assert!(app.pending_agent_sends.is_empty());
     }
 }
