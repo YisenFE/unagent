@@ -425,12 +425,14 @@ fn draw_agent_view(frame: &mut Frame, app: &mut App, area: Rect) {
         Line::from(Span::styled(header, Style::default().bold().magenta())),
         Line::from(""),
     ];
+    let mut content_meta = vec![crate::markdown::TranscriptLineMeta::default(); content.len()];
 
     if let Some(error) = &view.error {
         content.push(Line::from(Span::styled(
             error.clone(),
             Style::default().red(),
         )));
+        content_meta.push(crate::markdown::TranscriptLineMeta::default());
     }
 
     let prefix = content.len();
@@ -445,6 +447,7 @@ fn draw_agent_view(frame: &mut Frame, app: &mut App, area: Rect) {
     let block_spans = rendered.blocks;
     let copy_targets = rendered.copies;
     content.extend(rendered.lines);
+    content_meta.extend(rendered.meta);
     apply_copy_feedback(&mut content, &copy_targets, app.copy_feedback);
 
     let scroll = clamp_backlog(scroll, content.len(), height);
@@ -466,6 +469,8 @@ fn draw_agent_view(frame: &mut Frame, app: &mut App, area: Rect) {
             text.trim_end().to_string()
         })
         .collect();
+    debug_assert_eq!(app.transcript_lines.len(), content_meta.len());
+    app.transcript_meta = content_meta;
 
     for (id, start, end) in block_spans {
         let visible_start = start.max(range.start);
@@ -939,6 +944,7 @@ fn short_session(session_id: &str) -> &str {
 
 struct RenderedRows {
     lines: Vec<Line<'static>>,
+    meta: Vec<crate::markdown::TranscriptLineMeta>,
     blocks: Vec<(String, usize, usize)>,
     copies: Vec<crate::markdown::CopyTarget>,
     /// Running tool headers as (line index inside `lines`, tool name).
@@ -955,9 +961,11 @@ fn render_transcript_rows(
     nested_tools: &std::collections::HashSet<String>,
 ) -> RenderedRows {
     let mut content = Vec::new();
+    let mut meta = Vec::new();
     let mut block_spans = Vec::new();
     let mut copy_targets = Vec::new();
     let mut shimmer_targets: Vec<(usize, String)> = Vec::new();
+    let hard_meta = crate::markdown::TranscriptLineMeta::default();
 
     for row in rows {
         let start = offset + content.len();
@@ -974,6 +982,7 @@ fn render_transcript_rows(
                     copy_targets.push(target);
                 }
                 content.extend(rendered.lines);
+                meta.extend(rendered.meta);
             }
             RowKind::Reasoning => {
                 let duration = format_duration(row.duration_ms);
@@ -985,6 +994,7 @@ fn render_transcript_rows(
                         .bold()
                         .italic(),
                 )));
+                meta.push(hard_meta);
                 if expanded {
                     let markdown_start = start + content.len();
                     let rendered = crate::markdown::render_with_copies(
@@ -1000,6 +1010,7 @@ fn render_transcript_rows(
                     for line in rendered.lines {
                         content.push(prefix_reasoning_line(line));
                     }
+                    meta.extend(rendered.meta);
                 }
             }
             RowKind::Tool => {
@@ -1048,22 +1059,26 @@ fn render_transcript_rows(
                         ));
                     }
                 }
+                let tool_count = lines.len();
                 content.extend(lines);
+                meta.extend(vec![hard_meta; tool_count]);
             }
             RowKind::Plain if row.tone == Tone::User => {
                 let user_style = Style::default()
                     .fg(USER_MESSAGE_FG)
                     .bg(USER_MESSAGE_BG)
                     .bold();
-                for line in wrap_text(&row.text, width) {
+                for (line, join) in wrap_text_tracked(&row.text, width) {
                     let used = UnicodeWidthStr::width(line.as_str());
                     let padded = format!("{line}{}", " ".repeat(width.saturating_sub(used)));
                     content.push(Line::from(Span::styled(padded, user_style)));
+                    meta.push(crate::markdown::TranscriptLineMeta { join, code: false });
                 }
             }
             RowKind::Plain => {
-                for line in wrap_text(&row.text, width) {
+                for (line, join) in wrap_text_tracked(&row.text, width) {
                     content.push(Line::from(Span::styled(line, style_for(row.tone))));
+                    meta.push(crate::markdown::TranscriptLineMeta { join, code: false });
                 }
             }
         }
@@ -1074,10 +1089,12 @@ fn render_transcript_rows(
             }
         }
         content.push(Line::from(""));
+        meta.push(hard_meta);
     }
 
     RenderedRows {
         lines: content,
+        meta,
         blocks: block_spans,
         copies: copy_targets,
         shimmer: shimmer_targets,
@@ -1124,6 +1141,8 @@ fn draw_transcript(frame: &mut Frame, app: &mut App, area: Rect) {
         &app.cwd,
     );
     content.push(Line::from(""));
+    // Intro/header rows and the trailing blank are all hard line breaks.
+    let mut content_meta = vec![crate::markdown::TranscriptLineMeta::default(); content.len()];
 
     app.block_regions.clear();
     app.copy_regions.clear();
@@ -1137,6 +1156,7 @@ fn draw_transcript(frame: &mut Frame, app: &mut App, area: Rect) {
         let cache = app.transcript_render_cache.as_ref().expect("cache checked");
         RenderedRows {
             lines: cache.lines.clone(),
+            meta: cache.meta.clone(),
             blocks: cache.blocks.clone(),
             copies: cache.copies.clone(),
             shimmer: cache.shimmer.clone(),
@@ -1153,6 +1173,7 @@ fn draw_transcript(frame: &mut Frame, app: &mut App, area: Rect) {
         app.transcript_render_cache = Some(TranscriptRenderCache {
             fingerprint,
             lines: rendered.lines.clone(),
+            meta: rendered.meta.clone(),
             blocks: rendered.blocks.clone(),
             copies: rendered.copies.clone(),
             shimmer: rendered.shimmer.clone(),
@@ -1162,6 +1183,7 @@ fn draw_transcript(frame: &mut Frame, app: &mut App, area: Rect) {
     let block_spans = rendered_rows.blocks;
     let mut copy_targets = rendered_rows.copies;
     content.extend(rendered_rows.lines);
+    content_meta.extend(rendered_rows.meta);
 
     if !app.stream_reasoning.is_empty() {
         let rendered = crate::markdown::render_with_copies(
@@ -1186,6 +1208,7 @@ fn draw_transcript(frame: &mut Frame, app: &mut App, area: Rect) {
             true,
         ));
         content.push(Line::from(header));
+        content_meta.push(crate::markdown::TranscriptLineMeta::default());
         let reasoning_start = content.len();
         for mut target in rendered.copies {
             if target.line >= visible_start {
@@ -1194,8 +1217,22 @@ fn draw_transcript(frame: &mut Frame, app: &mut App, area: Rect) {
                 copy_targets.push(target);
             }
         }
-        for line in rendered.lines.into_iter().skip(visible_start).take(3) {
+        let tail_meta: Vec<_> = rendered
+            .meta
+            .iter()
+            .skip(visible_start)
+            .take(3)
+            .copied()
+            .collect();
+        for (line, meta) in rendered
+            .lines
+            .into_iter()
+            .skip(visible_start)
+            .take(3)
+            .zip(tail_meta)
+        {
             content.push(prefix_reasoning_line(line));
+            content_meta.push(meta);
         }
     }
     if !app.stream_text.is_empty() {
@@ -1206,6 +1243,7 @@ fn draw_transcript(frame: &mut Frame, app: &mut App, area: Rect) {
             copy_targets.push(target);
         }
         content.extend(rendered.lines);
+        content_meta.extend(rendered.meta);
     }
 
     apply_copy_feedback(&mut content, &copy_targets, app.copy_feedback);
@@ -1225,6 +1263,8 @@ fn draw_transcript(frame: &mut Frame, app: &mut App, area: Rect) {
             text.trim_end().to_string()
         })
         .collect();
+    debug_assert_eq!(app.transcript_lines.len(), content_meta.len());
+    app.transcript_meta = content_meta;
 
     for (id, start, end) in block_spans {
         let visible_start = start.max(range.start);
@@ -1344,9 +1384,22 @@ fn paint_transcript_selection(
             continue;
         }
         let y = area.y.saturating_add(screen_row);
-        let line_len = app.transcript_lines[line_index].chars().count() as u16;
-        let x_start = if line_index == start.0 { start.1 } else { 0 };
-        let x_end = if line_index == end.0 { end.1 } else { line_len };
+        let line = &app.transcript_lines[line_index];
+        // Mouse columns are terminal cells, not characters. Wide glyphs (CJK,
+        // emoji) occupy two cells, so bounding the fill by `chars().count()`
+        // leaves the back half of wide lines unpainted. Use display width and
+        // touch every cell, including the second cell of wide glyphs.
+        let line_width = UnicodeWidthStr::width(line.as_str()) as u16;
+        let x_start = if line_index == start.0 {
+            align_selection_start_to_glyph(line, start.1)
+        } else {
+            0
+        };
+        let x_end = if line_index == end.0 {
+            end.1
+        } else {
+            line_width
+        };
         for x in x_start..x_end {
             let cell_x = area.x.saturating_add(x);
             if cell_x >= area.right() {
@@ -1358,6 +1411,22 @@ fn paint_transcript_selection(
             }
         }
     }
+}
+
+/// Rounds a selection-start cell column down to the leading cell of the glyph
+/// it lands on. Clicking the second cell of a wide glyph must highlight the
+/// whole glyph, matching the character-inclusive copy mapping.
+fn align_selection_start_to_glyph(line: &str, column: u16) -> u16 {
+    let target = usize::from(column);
+    let mut cell = 0usize;
+    for ch in line.chars() {
+        let width = UnicodeWidthChar::width(ch).unwrap_or(0);
+        if target < cell.saturating_add(width) {
+            return u16::try_from(cell).unwrap_or(u16::MAX);
+        }
+        cell = cell.saturating_add(width);
+    }
+    column
 }
 
 fn shimmer_tool_name(name: &str, tick: usize) -> Vec<Span<'static>> {
@@ -1972,8 +2041,20 @@ fn style_for(tone: Tone) -> Style {
 }
 
 fn wrap_text(text: &str, width: usize) -> Vec<String> {
+    wrap_text_tracked(text, width)
+        .into_iter()
+        .map(|(line, _join)| line)
+        .collect()
+}
+
+/// Like [`wrap_text`], but records how each produced line joins the next one
+/// for copy reconstruction. The transcript stores lines `trim_end()`ed, so a
+/// separating space that lands at the end of a wrapped fragment is lost and
+/// must be re-added (`SoftSpace`); a space carried as the next fragment's
+/// leading cell survives trimming and needs no separator (`SoftGlue`).
+fn wrap_text_tracked(text: &str, width: usize) -> Vec<(String, crate::markdown::LineJoin)> {
     if width == 0 {
-        return vec![String::new()];
+        return vec![(String::new(), crate::markdown::LineJoin::Hard)];
     }
     let mut result = Vec::new();
     for raw_line in text.split('\n') {
@@ -1982,13 +2063,25 @@ fn wrap_text(text: &str, width: usize) -> Vec<String> {
         for ch in raw_line.chars() {
             let char_width = ch.width().unwrap_or(0);
             if line_width + char_width > width && !line.is_empty() {
-                result.push(std::mem::take(&mut line));
+                let join = if ch.is_whitespace() {
+                    // The overflowing space starts the next fragment and survives
+                    // as its leading cell.
+                    crate::markdown::LineJoin::SoftGlue
+                } else if line.ends_with(char::is_whitespace) {
+                    // The separating space fit at the end of this fragment and
+                    // is removed by `trim_end()` when building transcript lines.
+                    crate::markdown::LineJoin::SoftSpace
+                } else {
+                    // Mid-word or CJK character break: no separator.
+                    crate::markdown::LineJoin::SoftGlue
+                };
+                result.push((std::mem::take(&mut line), join));
                 line_width = 0;
             }
             line.push(ch);
             line_width += char_width;
         }
-        result.push(line);
+        result.push((line, crate::markdown::LineJoin::Hard));
     }
     result
 }
@@ -2873,5 +2966,187 @@ mod tests {
 
         assert!(app.expire_copy_feedback(expiry));
         assert!(app.copy_feedback.is_none());
+    }
+
+    #[test]
+    fn transcript_selection_highlights_full_width_of_wide_lines() {
+        use std::os::unix::net::UnixStream;
+
+        use ratatui::{backend::TestBackend, Terminal};
+        use serde_json::json;
+
+        use crate::model::{App, Tone};
+
+        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let mut app = App::new("/tmp".to_string(), writer, json!({}));
+        for text in ["中文第一行内容", "中文第二行内容测试", "中文第三行结尾"]
+        {
+            app.rows.push(Row {
+                text: text.to_string(),
+                tone: Tone::Normal,
+                kind: RowKind::Plain,
+                block_id: None,
+                duration_ms: None,
+            });
+        }
+
+        let mut terminal = Terminal::new(TestBackend::new(60, 20)).expect("terminal");
+        terminal
+            .draw(|frame| super::draw(frame, &mut app))
+            .expect("draw transcript");
+
+        let indices: Vec<usize> = app
+            .transcript_lines
+            .iter()
+            .enumerate()
+            .filter_map(|(index, line)| line.contains("中文第").then_some(index))
+            .collect();
+        assert_eq!(indices.len(), 3);
+        let (first, middle, last) = (indices[0], indices[1], indices[2]);
+
+        // Span from the start of the first line past the end of the last line.
+        app.transcript_selection_anchor = Some((first, 0));
+        app.transcript_selection_head = Some((last, 200));
+        terminal
+            .draw(|frame| super::draw(frame, &mut app))
+            .expect("draw selection");
+
+        let buffer = terminal.backend().buffer();
+        let y = app.transcript_origin_y + (middle - app.transcript_window_start) as u16;
+        let line = &app.transcript_lines[middle];
+
+        // Every glyph's leading cell on the middle (fully-selected) line must
+        // carry the selection background, including glyphs past the old
+        // `chars().count()` cell bound for wide text.
+        let mut x = app.transcript_origin_x;
+        for ch in line.chars() {
+            let position = ratatui::layout::Position { x, y };
+            let cell = &buffer[position];
+            assert_eq!(
+                cell.bg,
+                ratatui::style::Color::Blue,
+                "glyph {ch:?} at column {x} on a wide middle line is not selected"
+            );
+            x += unicode_width::UnicodeWidthChar::width(ch).unwrap_or(1) as u16;
+        }
+        assert!(x > app.transcript_origin_x + line.chars().count() as u16);
+    }
+
+    #[test]
+    fn transcript_copy_reconstructs_wrapped_prose_and_code() {
+        use std::os::unix::net::UnixStream;
+
+        use ratatui::{backend::TestBackend, Terminal};
+        use serde_json::json;
+
+        use crate::model::{App, Tone};
+
+        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let mut app = App::new("/tmp".to_string(), writer, json!({}));
+        let prose = "This is a fairly long English paragraph used to exercise soft wrapping across several terminal rows in a narrow viewport.";
+        app.rows.push(Row {
+            text: prose.to_string(),
+            tone: Tone::Normal,
+            kind: RowKind::Markdown,
+            block_id: None,
+            duration_ms: None,
+        });
+        app.rows.push(Row {
+            text: "```rust\nfn main() {\n    println!(\"hi\");\n}\n```".to_string(),
+            tone: Tone::Normal,
+            kind: RowKind::Markdown,
+            block_id: None,
+            duration_ms: None,
+        });
+        let cjk =
+            "这是一段用来验证中文在窄终端里按字符软折行后，复制仍能无缝还原成完整句子的测试文本。";
+        app.rows.push(Row {
+            text: cjk.to_string(),
+            tone: Tone::Normal,
+            kind: RowKind::Markdown,
+            block_id: None,
+            duration_ms: None,
+        });
+        let user_text = "a user message that wraps across several terminal rows for copy";
+        app.rows.push(Row {
+            text: user_text.to_string(),
+            tone: Tone::User,
+            kind: RowKind::Plain,
+            block_id: None,
+            duration_ms: None,
+        });
+
+        let mut terminal = Terminal::new(TestBackend::new(40, 60)).expect("terminal");
+        terminal
+            .draw(|frame| super::draw(frame, &mut app))
+            .expect("draw transcript");
+
+        // Select the whole wrapped prose paragraph.
+        let prose_start = app
+            .transcript_lines
+            .iter()
+            .position(|line| line.contains("This is"))
+            .expect("prose start");
+        let prose_end = app
+            .transcript_lines
+            .iter()
+            .position(|line| line.contains("viewport."))
+            .expect("prose end");
+        app.transcript_selection_anchor = Some((prose_start, 0));
+        app.transcript_selection_head = Some((prose_end, 200));
+        assert_eq!(app.selected_transcript_text().as_deref(), Some(prose));
+
+        // Select every code-body line (metadata flagged code) and expect the
+        // exact source with indentation and no leading padding space.
+        let code_indices: Vec<usize> = app
+            .transcript_meta
+            .iter()
+            .enumerate()
+            .filter_map(|(index, meta)| meta.code.then_some(index))
+            .collect();
+        assert!(!code_indices.is_empty(), "code lines should be flagged");
+        let first = code_indices[0];
+        let last = *code_indices.last().unwrap();
+        app.transcript_selection_anchor = Some((first, 0));
+        app.transcript_selection_head = Some((last, 200));
+        assert_eq!(
+            app.selected_transcript_text().as_deref(),
+            Some("fn main() {\n    println!(\"hi\");\n}")
+        );
+
+        // CJK soft wraps carry no separator and must glue back together.
+        let cjk_start = app
+            .transcript_lines
+            .iter()
+            .position(|line| line.contains("这是一段"))
+            .expect("cjk start");
+        let cjk_end = app
+            .transcript_lines
+            .iter()
+            .rposition(|line| line.contains('。'))
+            .expect("cjk end");
+        app.transcript_selection_anchor = Some((cjk_start, 0));
+        app.transcript_selection_head = Some((cjk_end, 200));
+        assert_eq!(app.selected_transcript_text().as_deref(), Some(cjk));
+
+        // Plain user rows use wrap_text_tracked; the boundary space may be
+        // trimmed from the stored line and must be restored on copy.
+        let user_start = app
+            .transcript_lines
+            .iter()
+            .position(|line| line.contains("a user message"))
+            .expect("user start");
+        let user_end = app
+            .transcript_lines
+            .iter()
+            .rposition(|line| line.contains("copy"))
+            .expect("user end");
+        app.transcript_selection_anchor = Some((user_start, 0));
+        app.transcript_selection_head = Some((user_end, 200));
+        assert_eq!(
+            app.selected_transcript_text().as_deref(),
+            Some(user_text),
+            "user row copy must reconstruct the wrapped text"
+        );
     }
 }

@@ -257,10 +257,32 @@ impl CopyTarget {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum LineJoin {
+    /// A real line break (source newline, block boundary, blank line): copy inserts `\n`.
+    #[default]
+    Hard,
+    /// A soft wrap that broke at a consumed space: reconstruct with one space.
+    SoftSpace,
+    /// A soft wrap with no separator (mid-word or CJK character break): glue directly.
+    SoftGlue,
+}
+
+/// Per-rendered-line metadata used to reconstruct copy text from a visual selection.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TranscriptLineMeta {
+    /// How this line joins to the next rendered line.
+    pub join: LineJoin,
+    /// A code-body line carrying the one-cell leading background padding.
+    pub code: bool,
+}
+
 #[derive(Clone)]
 pub(crate) struct MarkdownRender {
     pub lines: Vec<Line<'static>>,
     pub copies: Vec<CopyTarget>,
+    /// Parallel to `lines`: copy-reconstruction metadata for each rendered line.
+    pub meta: Vec<TranscriptLineMeta>,
 }
 
 struct CachedRender {
@@ -323,8 +345,14 @@ fn render_cached(input: &str, width: usize, dim: bool) -> MarkdownRender {
 fn render_uncached(input: &str, width: usize, dim: bool) -> MarkdownRender {
     let width = width.max(1);
     let mut out = Vec::new();
+    let mut out_meta = Vec::new();
     let mut copies = Vec::new();
     let mut lines = input.lines().peekable();
+    let hard = TranscriptLineMeta::default();
+    let code_meta = TranscriptLineMeta {
+        join: LineJoin::Hard,
+        code: true,
+    };
 
     while let Some(line) = lines.next() {
         let trimmed = line.trim_start();
@@ -343,15 +371,16 @@ fn render_uncached(input: &str, width: usize, dim: bool) -> MarkdownRender {
             let top_line = out.len();
             let (divider, copy_column) = code_divider(language, width, true);
             out.push(divider);
+            out_meta.push(hard);
             if let Some(column) = copy_column {
                 copies.push(CopyTarget::new(top_line, column, source_lines.join("\n")));
             }
-            out.extend(highlight_code(
-                code.trim_end_matches('\n'),
-                Some(language),
-                width,
-            ));
+            let code_lines = highlight_code(code.trim_end_matches('\n'), Some(language), width);
+            let code_count = code_lines.len();
+            out.extend(code_lines);
+            out_meta.extend(vec![code_meta; code_count]);
             out.push(code_divider("", width, false).0);
+            out_meta.push(hard);
             continue;
         }
 
@@ -370,21 +399,34 @@ fn render_uncached(input: &str, width: usize, dim: bool) -> MarkdownRender {
                 let top_line = out.len();
                 let table = render_table(&header, &body, &alignments, width, dim);
                 let copy_column = table.copy_column;
+                let table_count = table.lines.len();
                 out.extend(table.lines);
+                out_meta.extend(vec![hard; table_count]);
                 if let Some(column) = copy_column {
                     copies.push(CopyTarget::new(top_line, column, source_lines.join("\n")));
                 }
                 out.push(Line::from(""));
+                out_meta.push(hard);
                 continue;
             }
         }
 
-        out.extend(render_inline_lines(line, width, dim));
+        let (inline_lines, inline_joins) = render_inline_lines(line, width, dim);
+        let inline_count = inline_lines.len();
+        out.extend(inline_lines);
+        debug_assert_eq!(inline_joins.len(), inline_count);
+        out_meta.extend(
+            inline_joins
+                .into_iter()
+                .map(|join| TranscriptLineMeta { join, code: false }),
+        );
     }
 
     if out.is_empty() {
         out.push(Line::from(""));
+        out_meta.push(hard);
     }
+    debug_assert_eq!(out.len(), out_meta.len());
     if dim {
         // Preserve hue and syntax-color variation while reducing saturation
         // and brightness enough to sit behind the final answer.
@@ -394,7 +436,11 @@ fn render_uncached(input: &str, width: usize, dim: bool) -> MarkdownRender {
             }
         }
     }
-    MarkdownRender { lines: out, copies }
+    MarkdownRender {
+        lines: out,
+        copies,
+        meta: out_meta,
+    }
 }
 
 fn code_divider(label: &str, width: usize, top: bool) -> (Line<'static>, Option<usize>) {
@@ -903,9 +949,25 @@ fn wrap_cell(cell: &str, width: usize, base: Style) -> Vec<Vec<StyledChar>> {
 }
 
 fn wrap_styled_chars(chars: &[StyledChar], width: usize) -> Vec<Vec<StyledChar>> {
+    wrap_styled_chars_tracked(chars, width)
+        .into_iter()
+        .map(|line| line.chars)
+        .collect()
+}
+
+/// A wrapped fragment plus how it rejoins the next fragment when copying.
+struct TrackedLine {
+    chars: Vec<StyledChar>,
+    join: LineJoin,
+}
+
+fn wrap_styled_chars_tracked(chars: &[StyledChar], width: usize) -> Vec<TrackedLine> {
     let width = width.max(1);
     if chars.is_empty() {
-        return vec![Vec::new()];
+        return vec![TrackedLine {
+            chars: Vec::new(),
+            join: LineJoin::Hard,
+        }];
     }
 
     let mut lines = Vec::new();
@@ -926,7 +988,10 @@ fn wrap_styled_chars(chars: &[StyledChar], width: usize) -> Vec<Vec<StyledChar>>
             let mut line = chars[start..].to_vec();
             trim_trailing_whitespace(&mut line);
             if !line.is_empty() || lines.is_empty() {
-                lines.push(line);
+                lines.push(TrackedLine {
+                    chars: line,
+                    join: LineJoin::Hard,
+                });
             }
             break;
         }
@@ -934,7 +999,10 @@ fn wrap_styled_chars(chars: &[StyledChar], width: usize) -> Vec<Vec<StyledChar>>
         if end == start {
             // A single wide character can exceed a one-column cell. Emit it
             // rather than looping forever or silently dropping it.
-            lines.push(chars[start..=start].to_vec());
+            lines.push(TrackedLine {
+                chars: chars[start..=start].to_vec(),
+                join: LineJoin::SoftGlue,
+            });
             start += 1;
             continue;
         }
@@ -950,13 +1018,21 @@ fn wrap_styled_chars(chars: &[StyledChar], width: usize) -> Vec<Vec<StyledChar>>
             let mut line = chars[start..position].to_vec();
             trim_trailing_whitespace(&mut line);
             if !line.is_empty() {
-                lines.push(line);
+                // The whitespace at `position` is consumed by the wrap; restore
+                // it as a single space when reconstructing the logical line.
+                lines.push(TrackedLine {
+                    chars: line,
+                    join: LineJoin::SoftSpace,
+                });
             }
             start = position;
         } else {
             let mut line = chars[start..end].to_vec();
             trim_trailing_whitespace(&mut line);
-            lines.push(line);
+            lines.push(TrackedLine {
+                chars: line,
+                join: LineJoin::SoftGlue,
+            });
             start = end;
         }
 
@@ -966,7 +1042,10 @@ fn wrap_styled_chars(chars: &[StyledChar], width: usize) -> Vec<Vec<StyledChar>>
     }
 
     if lines.is_empty() {
-        lines.push(Vec::new());
+        lines.push(TrackedLine {
+            chars: Vec::new(),
+            join: LineJoin::Hard,
+        });
     }
     lines
 }
@@ -1073,14 +1152,14 @@ fn truncate_width(text: &str, max_width: usize) -> String {
 /// (scrolling, selection and copy-target mapping index these lines), so wrapping
 /// with East-Asian width awareness happens here. The transcript Paragraph is
 /// rendered without Wrap and would otherwise clip long CJK lines at the edge.
-fn render_inline_lines(line: &str, width: usize, dim: bool) -> Vec<Line<'static>> {
+fn render_inline_lines(line: &str, width: usize, dim: bool) -> (Vec<Line<'static>>, Vec<LineJoin>) {
     let width = width.max(1);
     let trimmed = line.trim_start();
     let hashes = trimmed.chars().take_while(|ch| *ch == '#').count();
     let is_heading =
         (1..=6).contains(&hashes) && trimmed.chars().nth(hashes).is_some_and(|ch| ch == ' ');
 
-    if is_heading {
+    let tracked = if is_heading {
         let content = &trimmed[hashes + 1..];
         let heading_fg = if hashes <= 2 {
             HEADING_MAJOR_FG
@@ -1088,21 +1167,24 @@ fn render_inline_lines(line: &str, width: usize, dim: bool) -> Vec<Line<'static>
             HEADING_MINOR_FG
         };
         let spans = heading_spans(content, heading_fg);
-        return wrap_spans(&spans, width)
-            .into_iter()
-            .map(|styled| Line::from(chars_to_spans(&styled)))
-            .collect();
-    }
-
-    let base = if dim {
-        Style::default().italic()
+        wrap_styled_chars_tracked(&styled_chars_from_spans(&spans), width)
     } else {
-        Style::default()
+        let base = if dim {
+            Style::default().italic()
+        } else {
+            Style::default()
+        };
+        wrap_styled_chars_tracked(
+            &styled_chars_from_spans(&parse_inline_spans(line, base)),
+            width,
+        )
     };
-    wrap_cell(line, width, base)
+    let joins = tracked.iter().map(|line| line.join).collect();
+    let lines = tracked
         .into_iter()
-        .map(|styled| Line::from(chars_to_spans(&styled)))
-        .collect()
+        .map(|line| Line::from(chars_to_spans(&line.chars)))
+        .collect();
+    (lines, joins)
 }
 
 /// Parses heading inline markup and retunes nested emphasis. The whole heading

@@ -119,6 +119,7 @@ pub struct CopyFeedback {
 pub struct TranscriptRenderCache {
     pub fingerprint: u64,
     pub lines: Vec<ratatui::text::Line<'static>>,
+    pub meta: Vec<crate::markdown::TranscriptLineMeta>,
     pub blocks: Vec<(String, usize, usize)>,
     pub copies: Vec<crate::markdown::CopyTarget>,
     /// Running tool headers as (line index inside `lines`, tool name). The
@@ -378,6 +379,8 @@ pub struct App {
     pub transcript_origin_x: u16,
     pub transcript_origin_y: u16,
     pub transcript_lines: Vec<String>,
+    /// Parallel to `transcript_lines`: soft-wrap/hard-break/code metadata for copy.
+    pub transcript_meta: Vec<crate::markdown::TranscriptLineMeta>,
     pub transcript_selection_anchor: Option<(usize, u16)>,
     pub transcript_selection_head: Option<(usize, u16)>,
     pub reasoning_started_at: Option<Instant>,
@@ -464,6 +467,7 @@ impl App {
             transcript_origin_x: 0,
             transcript_origin_y: 0,
             transcript_lines: Vec::new(),
+            transcript_meta: Vec::new(),
             transcript_selection_anchor: None,
             transcript_selection_head: None,
             reasoning_started_at: None,
@@ -1269,42 +1273,89 @@ impl App {
             return None;
         }
 
-        let char_at_x = |line: &str, x: u16| -> usize {
-            let target = usize::from(x);
-            let mut width = 0usize;
+        // Mouse columns are terminal cells; wide glyphs occupy two cells.
+        // Map a cell column to a char boundary without ever splitting a wide
+        // glyph: the start boundary includes a glyph whose cells touch the
+        // selection start, the end boundary includes one whose first cell is
+        // before the exclusive end column.
+        let start_index = |line: &str, column: u16| -> usize {
+            let target = usize::from(column);
+            let mut cell = 0usize;
             let mut index = 0usize;
             for ch in line.chars() {
                 let char_width = UnicodeWidthChar::width(ch).unwrap_or(0);
-                if width.saturating_add(char_width / 2) >= target {
+                if target < cell.saturating_add(char_width) {
+                    return index;
+                }
+                cell = cell.saturating_add(char_width);
+                index += 1;
+            }
+            index.min(line.chars().count())
+        };
+        let end_index = |line: &str, column: u16| -> usize {
+            let target = usize::from(column);
+            let mut cell = 0usize;
+            let mut index = 0usize;
+            for ch in line.chars() {
+                let char_width = UnicodeWidthChar::width(ch).unwrap_or(0);
+                if cell >= target {
                     break;
                 }
-                width = width.saturating_add(char_width);
+                cell = cell.saturating_add(char_width);
                 index += 1;
             }
             index.min(line.chars().count())
         };
 
-        let mut selected = Vec::new();
-        if start.0 == end.0 {
-            let line = lines.get(start.0)?;
-            let from = char_at_x(line, start.1);
-            let to = char_at_x(line, end.1).max(from);
-            selected.push(line.chars().take(to).skip(from).collect::<String>());
-        } else {
-            let first = lines.get(start.0)?;
-            let from = char_at_x(first, start.1);
-            selected.push(first.chars().skip(from).collect());
-            for line_index in start.0 + 1..end.0 {
-                if let Some(line) = lines.get(line_index) {
-                    selected.push(line.clone());
+        let meta = &self.transcript_meta;
+        let meta_at = |index: usize| meta.get(index).copied().unwrap_or_default();
+        let char_count = |line: &str| line.chars().count();
+
+        // Reconstruct the copied text from the selected cell range. The
+        // per-line metadata decides whether a boundary is a real newline or a
+        // soft wrap that must be joined back into the logical line.
+        let last_index = end.0.min(lines.len().saturating_sub(1));
+        let mut text = String::new();
+        let mut has_previous = false;
+        for line_index in start.0..=last_index {
+            let Some(line) = lines.get(line_index) else {
+                continue;
+            };
+            let (from, to) = if start.0 == end.0 {
+                let from = start_index(line, start.1);
+                let to = end_index(line, end.1).max(from);
+                (from, to)
+            } else if line_index == start.0 {
+                (start_index(line, start.1), char_count(line))
+            } else if line_index == end.0 {
+                (0, end_index(line, end.1))
+            } else {
+                (0, char_count(line))
+            };
+
+            let mut fragment: String = line
+                .chars()
+                .skip(from)
+                .take(to.saturating_sub(from))
+                .collect();
+            let line_meta = meta_at(line_index);
+            if line_meta.code && from == 0 && fragment.starts_with(' ') {
+                // Code lines carry one leading background-padding cell that is
+                // not part of the source; remove only that single space so
+                // intentional indentation is preserved.
+                fragment.remove(0);
+            }
+
+            if has_previous {
+                match meta_at(line_index - 1).join {
+                    crate::markdown::LineJoin::Hard => text.push('\n'),
+                    crate::markdown::LineJoin::SoftSpace => text.push(' '),
+                    crate::markdown::LineJoin::SoftGlue => {}
                 }
             }
-            if let Some(last) = lines.get(end.0) {
-                let to = char_at_x(last, end.1);
-                selected.push(last.chars().take(to).collect());
-            }
+            text.push_str(&fragment);
+            has_previous = true;
         }
-        let text = selected.join("\n");
         (!text.trim().is_empty()).then_some(text)
     }
 
@@ -3135,5 +3186,152 @@ mod resume_duration_tests {
             .find(|row| row.kind == RowKind::Reasoning)
             .expect("replayed reasoning row");
         assert_eq!(reasoning.duration_ms, Some(1_500));
+    }
+}
+
+#[cfg(test)]
+mod transcript_selection_tests {
+    use super::*;
+    use std::os::unix::net::UnixStream;
+
+    fn app_with_lines(lines: Vec<&str>) -> App {
+        let (writer, _reader) = UnixStream::pair().expect("unix socket pair");
+        let mut app = App::new("/tmp".to_string(), writer, json!({}));
+        app.transcript_origin_x = 0;
+        app.transcript_origin_y = 0;
+        app.transcript_window_start = 0;
+        app.transcript_lines = lines.into_iter().map(str::to_string).collect();
+        app
+    }
+
+    fn drag(app: &mut App, start: (u16, u16), end: (u16, u16)) {
+        app.begin_transcript_selection(start.0, start.1);
+        app.extend_transcript_selection(end.0, end.1);
+    }
+
+    #[test]
+    fn cross_line_keeps_hard_line_breaks_and_partial_ends() {
+        let mut app = app_with_lines(vec!["first line alpha", "second line beta", "third gamma"]);
+        drag(&mut app, (6, 0), (10, 2));
+        assert_eq!(
+            app.selected_transcript_text().as_deref(),
+            Some("line alpha\nsecond line beta\nthird gamm")
+        );
+    }
+
+    #[test]
+    fn cross_line_selects_every_middle_line_verbatim() {
+        let mut app = app_with_lines(vec!["aaa", "bbb", "ccc", "ddd"]);
+        drag(&mut app, (0, 0), (3, 3));
+        assert_eq!(
+            app.selected_transcript_text().as_deref(),
+            Some("aaa\nbbb\nccc\nddd")
+        );
+    }
+
+    #[test]
+    fn upward_cross_line_selection_normalizes_range() {
+        let mut app = app_with_lines(vec!["abcdefghij", "klmnopqrst"]);
+        drag(&mut app, (4, 1), (2, 0));
+        assert_eq!(
+            app.selected_transcript_text().as_deref(),
+            Some("cdefghij\nklmn")
+        );
+    }
+
+    #[test]
+    fn wide_glyph_lines_map_cells_to_whole_characters() {
+        // Each CJK glyph is two cells; selecting through the last glyph must
+        // not lose it and must not split a glyph.
+        let mut app = app_with_lines(vec!["中文第一行", "中文第二行"]);
+        drag(&mut app, (0, 0), (10, 1));
+        assert_eq!(
+            app.selected_transcript_text().as_deref(),
+            Some("中文第一行\n中文第二行")
+        );
+
+        let mut app = app_with_lines(vec!["中文第二行内容测试"]);
+        drag(&mut app, (0, 0), (18, 0));
+        assert_eq!(
+            app.selected_transcript_text().as_deref(),
+            Some("中文第二行内容测试")
+        );
+    }
+
+    #[test]
+    fn identical_anchor_and_head_is_not_a_selection() {
+        let mut app = app_with_lines(vec!["abc"]);
+        app.begin_transcript_selection(1, 0);
+        assert!(app.selected_transcript_text().is_none());
+    }
+
+    fn app_with_meta(lines: Vec<&str>, meta: Vec<crate::markdown::TranscriptLineMeta>) -> App {
+        let mut app = app_with_lines(lines);
+        app.transcript_meta = meta;
+        app
+    }
+
+    #[test]
+    fn soft_wrapped_latin_lines_rejoin_with_a_space() {
+        use crate::markdown::LineJoin;
+        let mut app = app_with_meta(
+            vec!["one two", "three four"],
+            vec![
+                crate::markdown::TranscriptLineMeta {
+                    join: LineJoin::SoftSpace,
+                    code: false,
+                },
+                crate::markdown::TranscriptLineMeta::default(),
+            ],
+        );
+        drag(&mut app, (0, 0), (100, 1));
+        assert_eq!(
+            app.selected_transcript_text().as_deref(),
+            Some("one two three four")
+        );
+    }
+
+    #[test]
+    fn soft_wrapped_cjk_lines_glue_without_space() {
+        use crate::markdown::LineJoin;
+        let mut app = app_with_meta(
+            vec!["中文第一", "行内容"],
+            vec![
+                crate::markdown::TranscriptLineMeta {
+                    join: LineJoin::SoftGlue,
+                    code: false,
+                },
+                crate::markdown::TranscriptLineMeta::default(),
+            ],
+        );
+        drag(&mut app, (0, 0), (100, 1));
+        assert_eq!(
+            app.selected_transcript_text().as_deref(),
+            Some("中文第一行内容")
+        );
+    }
+
+    #[test]
+    fn code_lines_drop_only_the_leading_padding_space() {
+        let code = crate::markdown::TranscriptLineMeta {
+            join: crate::markdown::LineJoin::Hard,
+            code: true,
+        };
+        // Stored code line = one padding cell + source with its own indentation.
+        let mut app = app_with_meta(vec![" code()", "     nested()"], vec![code, code]);
+        drag(&mut app, (0, 0), (100, 1));
+        assert_eq!(
+            app.selected_transcript_text().as_deref(),
+            Some("code()\n    nested()")
+        );
+    }
+
+    #[test]
+    fn missing_meta_falls_back_to_hard_newlines() {
+        // Tests/older callers that only populate transcript_lines keep the
+        // historical newline-joined behavior.
+        let mut app = app_with_lines(vec!["aaa", "bbb"]);
+        drag(&mut app, (0, 0), (3, 1));
+        assert_eq!(app.selected_transcript_text().as_deref(), Some("aaa\nbbb"));
     }
 }

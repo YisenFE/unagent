@@ -391,6 +391,10 @@ fn run(
                                         app.toggle_block_at_row(row);
                                     }
                                 } else if !in_composer && dragged {
+                                    // The release position may arrive without a final
+                                    // Drag event; include it so the last row/column
+                                    // the user dragged to is part of the selection.
+                                    app.extend_transcript_selection(mouse.column, mouse.row);
                                     if let Some(text) = app.selected_transcript_text() {
                                         copy_to_clipboard(&text);
                                     }
