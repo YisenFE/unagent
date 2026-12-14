@@ -244,6 +244,12 @@ export const SETTINGS_REFERENCE_TEMPLATE = `# ==================================
 # Capabilities bundle tools into a named capability; presets define reusable
 # subagent profiles. Names are arbitrary. These are offered to the main agent
 # when it spawns collaborating agents.
+#
+# Every model reachable via [providers.*] discovery (discover = true) is also
+# offered to start_agent using its slug name (the same name /model uses), along
+# with explicit [models.<name>] entries — including the current main model.
+# Explicit entries win a name clash. start_agent is registered whenever the
+# catalog has at least one model or any capability/preset.
 # =============================================================================
 #
 # [capabilities.shell]

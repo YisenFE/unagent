@@ -52,10 +52,18 @@ describe('[models.*] and [selected_model]', () => {
     expect(catalog?.capabilities?.[0]?.plugins[0]?.plugin).toBe(BUILTIN_PLUGINS['tools-shell']);
   });
 
-  it('offers no catalog for one model and no extras, and accepts the short selected_model form', () => {
+  it('offers the catalog for one model and no extras, and accepts the short selected_model form', () => {
     const one = parse('selected_model = "example"\n[models.seed]\nbase_url = "https://x"\nmodel = "m"\napi_key_env = "K"\n');
     expect(one.selectedModel).toBe('example');
-    expect(agentCatalog(one, BUILTIN_PLUGINS)).toBeUndefined();
+    const catalog = agentCatalog(one, BUILTIN_PLUGINS);
+    expect(catalog?.models?.map((model) => model.name)).toEqual(['example']);
+    expect(catalog?.capabilities).toEqual([]);
+    expect(catalog?.presets).toEqual([]);
+  });
+
+  it('returns no catalog only when there is no model, capability or preset', () => {
+    const empty = { models: [], agents: undefined };
+    expect(agentCatalog(empty, BUILTIN_PLUGINS)).toBeUndefined();
   });
 
   it('runs the model [selected_model] names, and never guesses one from the list', () => {

@@ -16,7 +16,7 @@ import { sessionConfigFromSettings } from './session-settings.ts';
 import { provideApprovalSession } from './session-services.ts';
 import { createSessionMcpHook } from './session-mcp.ts';
 import { createSessionCatalogResolver } from './session-catalog.ts';
-import { createSessionModelResolver } from './session-models.ts';
+import { createModelDiscovery, createSessionModelResolver } from './session-models.ts';
 import { selectedModelTarget, writeSelectedModel } from './settings-write.ts';
 
 const { values } = parseArgs({
@@ -119,9 +119,16 @@ const buildPlugins = async () => {
 };
 
 const plugins = await buildPlugins().catch((error: unknown) => exitWith(error instanceof Error ? error.message : String(error)));
-const resolveSessionModels = values.profile !== undefined ? undefined : createSessionModelResolver(settingsFile, dataDir);
+const modelDiscovery = values.profile !== undefined ? undefined : createModelDiscovery(settingsFile, dataDir);
+const resolveSessionModels =
+  values.profile !== undefined || modelDiscovery === undefined
+    ? undefined
+    : createSessionModelResolver(settingsFile, dataDir, modelDiscovery);
 const provideSessionMcp = values.profile !== undefined ? undefined : createSessionMcpHook(settingsFile);
-const resolveSessionCatalog = values.profile !== undefined ? undefined : createSessionCatalogResolver(settingsFile);
+const resolveSessionCatalog =
+  values.profile !== undefined || modelDiscovery === undefined
+    ? undefined
+    : createSessionCatalogResolver(settingsFile, modelDiscovery);
 const extraBaseToolNames = values.profile !== undefined ? undefined : () => [...MEMORY_TOOL_NAMES];
 const provideSessionServices = async (scope: Parameters<typeof provideApprovalSession>[0], config: Parameters<typeof provideApprovalSession>[1]): Promise<void> => {
   await provideApprovalSession(scope, config);

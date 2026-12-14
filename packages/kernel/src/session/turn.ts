@@ -24,6 +24,8 @@ export interface TurnEnv {
   reasoningEffort?: () => string | null | undefined;
   /** Workflow mode: multi-agent orchestration guidance. Absent: off. */
   workflowMode?: () => boolean;
+  /** Whether start_agent catalog collaborators are registered. */
+  collaborativeAgents?: () => boolean;
   /** Sticky tool presentation; `code` restricts direct data tools and injects SDK guidance. */
   presentation?: () => 'native' | 'code' | 'auto';
   /** Session-scoped plugin settings for prompt sections. */

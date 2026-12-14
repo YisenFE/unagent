@@ -24,7 +24,7 @@ import type { Scope } from '../host/scope.ts';
 import type { EventLog } from '../log/event-log.ts';
 import { newCallId } from '../ids.ts';
 import { requireContext } from './context.ts';
-import { WORKFLOW_NOTE } from '../scripts/workflow.ts';
+import { workflowNoteFor } from '../scripts/workflow.ts';
 import { isCodeDirectTool, renderCodeModeNote } from '../scripts/code-mode.ts';
 import { routeTask } from '../scripts/route.ts';
 
@@ -53,6 +53,8 @@ export interface ModelCallEnv {
   presentation?: () => 'native' | 'code' | 'auto';
   /** Workflow mode: adds the run_script guidance to the system prompt. */
   workflowMode?: () => boolean;
+  /** Whether start_agent catalog collaborators are registered for this session. */
+  collaborativeAgents?: () => boolean;
   /** Session-scoped plugin settings slices passed to prompt section builders. */
   pluginSettings?: () => Readonly<Record<string, unknown>>;
 }
@@ -109,11 +111,11 @@ export const SERVER_SEARCH_NOTE = [
 ].join('\n');
 
 /** run_script guidance is added only in workflow mode (/workflow); by default the model just has the tool. */
-const withNote = (system: string, serverTools: readonly string[], toolNames: readonly string[], workflow: boolean, codeNote?: string): string => {
+const withNote = (system: string, serverTools: readonly string[], workflowNote?: string, codeNote?: string): string => {
   const notes = [
     ...(serverTools.includes('web_search') ? [SERVER_SEARCH_NOTE] : []),
     ...(codeNote === undefined ? [] : [codeNote]),
-    ...(workflow && toolNames.includes('run_script') ? [WORKFLOW_NOTE] : []),
+    ...(workflowNote === undefined ? [] : [workflowNote]),
   ];
   return [system, ...notes].filter((part) => part !== '').join('\n\n');
 };
@@ -150,8 +152,12 @@ const buildRequest = async (env: ModelCallEnv): Promise<ModelRequest> => {
   const codeNote = codePresentation
     ? renderCodeModeNote(sdkDefinitions.map(({ name, description, input }) => ({ name, description, input })))
     : undefined;
+  const workflowNote =
+    env.workflowMode?.() === true && allToolDefinitions.some((tool) => tool.name === 'run_script')
+      ? workflowNoteFor(env.collaborativeAgents?.() === true)
+      : undefined;
   return {
-    system: withNote(await withSections(env, prompt === undefined ? '' : await prompt.build(env.cwd)), serverTools, allToolDefinitions.map((tool) => tool.name), env.workflowMode?.() === true, codeNote),
+    system: withNote(await withSections(env, prompt === undefined ? '' : await prompt.build(env.cwd)), serverTools, workflowNote, codeNote),
     messages: requireContext(env.scope).project(env.events()),
     tools,
     ...(serverTools.length === 0 ? {} : { serverTools }),

@@ -36,6 +36,8 @@ export interface TurnControllerEnv {
   reasoningEffort?: () => string | null | undefined;
   /** Workflow mode: multi-agent orchestration guidance. Absent: off. */
   workflowMode?: () => boolean;
+  /** Whether start_agent catalog collaborators are registered. */
+  collaborativeAgents?: () => boolean;
   /** Tool presentation for this turn. */
   presentation?: () => 'native' | 'code' | 'auto';
   /** Session-scoped plugin settings for prompt sections. */
@@ -195,7 +197,7 @@ export class TurnController {
   }
 
   private modelEnv(): ModelCallEnv {
-    const { scope, cwd, maxContextTokens, turnId, log, onDelta, onReasoning, sessionPolicy, reasoningEffort, workflowMode, presentation, pluginSettings, pluginEvents, onCompactProgress } = this.env;
+    const { scope, cwd, maxContextTokens, turnId, log, onDelta, onReasoning, sessionPolicy, reasoningEffort, workflowMode, collaborativeAgents, presentation, pluginSettings, pluginEvents, onCompactProgress } = this.env;
     return {
       scope, cwd, maxContextTokens, turnId, log, onDelta, onReasoning,
       events: () => log.events, append: (draft) => this.append(draft),
@@ -205,6 +207,7 @@ export class TurnController {
       ...(sessionPolicy === undefined ? {} : { sessionPolicy }),
       ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
       ...(workflowMode === undefined ? {} : { workflowMode }),
+      ...(collaborativeAgents === undefined ? {} : { collaborativeAgents }),
       ...(presentation === undefined ? {} : { presentation }),
       ...(pluginSettings === undefined ? {} : { pluginSettings }),
     };

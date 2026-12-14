@@ -370,6 +370,8 @@ export class Session {
         sessionPolicy: () => this.approvalPolicyValue,
         reasoningEffort: () => this.modelSwitch.effort(),
         workflowMode: () => this.workflowTurn,
+        collaborativeAgents: () =>
+          this.catalog.view.models.length + this.catalog.view.capabilities.length + this.catalog.view.presets.length > 0,
         presentation: () => this.presentationValue,
         pluginSettings: () => this.init.config.pluginSettings ?? {},
         scriptHintEvery: this.init.config.scriptHintEvery,

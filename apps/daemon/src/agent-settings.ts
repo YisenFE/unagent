@@ -90,15 +90,17 @@ export const readAgentExtras = (file: string, root: Record<string, unknown>, bui
 
 /**
  * What start_agent composes from: every configured model (described for the
- * main agent), plus capabilities and presets. Undefined when there is nothing
- * to choose (one model and no extras), so start_agent is not offered.
+ * main agent), plus capabilities and presets. Undefined only when there is
+ * nothing to choose at all (no model, capability or preset). A single usable
+ * model is enough: it is the main session's own model and can back a
+ * role-specialized collaborator via `profile.prompt`.
  */
 export const agentCatalog = (
   settings: { models: readonly ModelEntry[]; agents?: AgentExtras }, builtins: Record<string, PluginDefinition<unknown>>,
 ): AgentCatalog | undefined => {
   const capabilities = settings.agents?.capabilities ?? [];
   const presets = settings.agents?.presets ?? [];
-  if (settings.models.length < 2 && capabilities.length + presets.length === 0) return undefined;
+  if (settings.models.length === 0 && capabilities.length + presets.length === 0) return undefined;
   return {
     models: settings.models.map((model) => ({
       name: model.name,

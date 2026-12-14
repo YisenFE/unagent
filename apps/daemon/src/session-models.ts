@@ -33,6 +33,47 @@ const discoverFresh = async (profileScope: Scope, dataDir: string, settings: Set
   }
 };
 
+/** Reads and caches provider discovery for the model directory and agent catalog. */
+export interface ModelDiscovery {
+  readSettings(): Promise<Settings | undefined>;
+  /** Lists discovered models, cached for the TTL unless `force`. */
+  discover(scope: Scope, force?: boolean): Promise<DiscoveredModel[]>;
+}
+
+export const createModelDiscovery = (settingsFile: string, dataDir: string): ModelDiscovery => {
+  let cache: { key: string; at: number; models: DiscoveredModel[] } | undefined;
+  let inflight: Promise<DiscoveredModel[]> | undefined;
+
+  const readSettings = async (): Promise<Settings | undefined> => {
+    const loaded = await loadSettings(settingsFile);
+    if (loaded.status === 'created') return undefined;
+    return applyEnvOverrides(loaded.settings, process.env);
+  };
+
+  const discover = async (scope: Scope, force = false): Promise<DiscoveredModel[]> => {
+    const settings = await readSettings();
+    if (settings === undefined) return [];
+    const key = JSON.stringify(settings.providers ?? []);
+    const fresh = cache !== undefined
+      && cache.key === key
+      && Date.now() - cache.at < DISCOVERY_TTL_MS;
+    if (!force && fresh && cache !== undefined) return cache.models;
+    if (!force && inflight !== undefined) return inflight;
+    const job = discoverFresh(scope.parent ?? scope, dataDir, settings)
+      .then((models) => {
+        cache = { key, at: Date.now(), models };
+        return models;
+      })
+      .finally(() => {
+        inflight = undefined;
+      });
+    inflight = job;
+    return job;
+  };
+
+  return { readSettings, discover };
+};
+
 /**
  * Builds a fresh model directory for a session from the current settings file,
  * so newly added `[models.*]` entries, `[providers]` discovery endpoints and a
@@ -44,31 +85,17 @@ const discoverFresh = async (profileScope: Scope, dataDir: string, settings: Set
  * keeps the startup/profile model (the log pins the conversation), and a
  * composition subagent that already owns `model` is left untouched.
  */
-export const createSessionModelResolver = (settingsFile: string, dataDir: string) => {
-  let discoveryCache: { key: string; at: number; models: DiscoveredModel[] } | undefined;
-
-  const readFresh = async () => {
-    const loaded = await loadSettings(settingsFile);
-    if (loaded.status === 'created') return undefined;
-    return applyEnvOverrides(loaded.settings, process.env);
-  };
-
+export const createSessionModelResolver = (
+  settingsFile: string,
+  dataDir: string,
+  discovery: ModelDiscovery = createModelDiscovery(settingsFile, dataDir),
+) => {
   const entriesFor = async (scope: Scope, forceDiscovery = false) => {
-    const settings = await readFresh();
+    const settings = await discovery.readSettings();
     if (settings === undefined) return undefined;
     const chosen = selectedModel(settings);
     const explicit = modelEntries(settings, chosen.plugin);
-    const key = JSON.stringify(settings.providers ?? []);
-    const fresh = discoveryCache !== undefined
-      && discoveryCache.key === key
-      && Date.now() - discoveryCache.at < DISCOVERY_TTL_MS;
-    let discovered: DiscoveredModel[];
-    if (!forceDiscovery && fresh) {
-      discovered = discoveryCache!.models;
-    } else {
-      discovered = await discoverFresh(scope.parent ?? scope, dataDir, settings);
-      discoveryCache = { key, at: Date.now(), models: discovered };
-    }
+    const discovered = await discovery.discover(scope, forceDiscovery);
     return { settings, chosen, entries: mergeModelEntries(explicit, discovered), hasProviders: (settings.providers ?? []).some((p) => p.discover) };
   };
 

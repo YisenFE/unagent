@@ -208,3 +208,17 @@ describe.skipIf(!sandboxed)('run_script', () => {
     expect(store.events(childId as never).find((event) => event.type === 'session/created')).toMatchObject({ tools: ['echo'] });
   });
 });
+
+describe('workflow note variants', () => {
+  it('mentions start_agent only when a collaborator catalog exists', async () => {
+    const { workflowNoteFor } = await import('../src/scripts/workflow.ts');
+    const full = workflowNoteFor(true);
+    const solo = workflowNoteFor(false);
+    expect(full).toContain('start_agent for a collaborator from the catalog');
+    expect(solo).not.toContain('start_agent for a collaborator from the catalog');
+    expect(solo).toContain('subagent is a copy of you');
+    // Both still teach parallel subagent orchestration.
+    expect(full).toContain('Promise.all');
+    expect(solo).toContain('Promise.all');
+  });
+});
