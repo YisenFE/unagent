@@ -17,7 +17,7 @@ Run the cheapest relevant rung first and fix failures before climbing.
    protocol, or session/event behavior.
 
 `pnpm check` currently runs
-`pnpm typecheck && pnpm lint && pnpm check:deps && pnpm test` in that order
+`pnpm typecheck && pnpm lint && pnpm check:deps && pnpm check:docs && pnpm test` in that order
 (`package.json`), and `pnpm test` is `vitest run`. Use pnpm, not npm or yarn;
 Node.js `>=22.18` is required (`engines` in `package.json`). Run
 `pnpm install` when workspace dependencies are missing.

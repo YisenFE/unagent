@@ -31,8 +31,9 @@ pnpm install              # install workspace dependencies when needed
 pnpm typecheck            # tsc -p tsconfig.json, no emit
 pnpm lint                 # rslint --max-warnings 0
 pnpm check:deps           # enforce package dependency layering
+pnpm check:docs          # validate doc links and test anchors
 pnpm test                 # all Vitest tests once
-pnpm check                # typecheck + lint + check:deps + test
+pnpm check                # typecheck + lint + check:deps + check:docs + test
 ```
 
 Run one test file while iterating:
@@ -196,6 +197,11 @@ nested package guide and runbook; the harness decision is
 - The root `AGENTS.md` is the cross-agent, team-shared project guide and should
   stay concise enough to remain useful as always-on context. Put long exploratory
   material in local `docs/` or another explicitly published tracked document.
+- Keep knowledge in the same change as code: when behavior, paths, commands or
+  test entry points change (including deleting files/tests), update the owning doc
+  per the routing table in section 9 (`.agents/domains`, runbooks, or a package
+  `AGENTS.md`) in the same commit. `pnpm check:docs` catches dead markdown
+  links and stale `vitest run` anchors.
 - Before committing, inspect `git status` and `git diff --check`, stage only
   files relevant to the requested change, and run appropriate verification.
 - Commit messages generally follow the repository style: an optional area prefix,
