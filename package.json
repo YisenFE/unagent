@@ -15,15 +15,8 @@
     "check": "pnpm typecheck && pnpm lint && pnpm check:deps && pnpm check:docs && pnpm test",
     "daemon": "node apps/daemon/src/main.ts",
     "tui": "cargo run --manifest-path apps/tui-rs/Cargo.toml",
-    "tui:ratatui": "cargo run --manifest-path apps/tui-rs/Cargo.toml",
-    "tui:ratatui:check": "cargo check --manifest-path apps/tui-rs/Cargo.toml",
-    "tui:ratatui:build": "cargo build --manifest-path apps/tui-rs/Cargo.toml",
-    "unagent": "cargo run --manifest-path apps/tui-rs/Cargo.toml",
-    "start": "cargo run --manifest-path apps/tui-rs/Cargo.toml",
-    "cli:build": "node packages/cli/scripts/build.ts",
     "cli:pack": "node scripts/cli-pack.ts",
-    "cli:sim": "node scripts/cli-sim.ts",
-    "cli:reinstall": "bash scripts/reinstall-cli.sh"
+    "cli:sim": "node scripts/cli-sim.ts"
   },
   "devDependencies": {
     "@rslint/core": "0.10.0",
