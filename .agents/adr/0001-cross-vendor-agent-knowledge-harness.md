@@ -6,7 +6,7 @@ Status: Accepted
 
 Different coding agents discover project instructions through different filenames and conventions: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, vendor rule directories and `SKILL.md` metadata. unAgent already loads the layered `AGENTS.md` chain and user-global `~/.agents/AGENTS.md`, while installed packages provide progressive disclosure through `SKILL.md`.
 
-The reference `flow-web-monorepo` `.agents-flow` system showed the value of a small always-loaded entry plus routed domain, package, runbook and ADR documents. It also showed the cost of vendor-specific projection machinery and parallel knowledge trees. unAgent needs a default way to help users create this harness without adopting every flow-specific or internal integration.
+A large monorepo's `.agents-flow` system showed the value of a small always-loaded entry plus routed domain, package, runbook and ADR documents. It also showed the cost of vendor-specific projection machinery and parallel knowledge trees. unAgent needs a default way to help users create this harness without adopting every vendor-specific integration.
 
 ## Decision
 
@@ -24,7 +24,7 @@ Use the cross-vendor core of that pattern:
 
 - Put everything in one large root `AGENTS.md` — rejected because always-loaded context grows quickly and adherence declines.
 - Add first-class parsers for every vendor filename and import dialect — rejected because it creates priority, duplication and test-matrix complexity; the model only needs the resulting instructions.
-- Copy `.agents-flow` and its `.agents-<type>` switcher wholesale — rejected because multiple context types, projection hooks and internal integrations are not needed by default.
+- Copy a vendor-specific `.agents-flow` layout and its `.agents-<type>` switcher wholesale — rejected because multiple context types, projection hooks and vendor-specific integrations are not needed by default.
 - Make `/init` write files directly from the command — rejected because command-side filesystem writes would bypass the normal tool approval and sandbox path.
 
 ## Consequences

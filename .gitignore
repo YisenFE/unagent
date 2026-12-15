@@ -11,3 +11,11 @@ docs/
 *.tgz
 **/dist/
 **/vendor/
+
+# Local secrets and environment files
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+settings.toml
