@@ -22,8 +22,9 @@ pnpm tui          # build and run the Rust TUI with the dev daemon
 pnpm daemon       # or run the Node daemon only
 ```
 
-The npm CLI currently ships a macOS Apple Silicon binary; on other platforms build
-the TUI from source.
+The packaged CLI currently includes the macOS Apple Silicon (`darwin-arm64`)
+TUI binary; Linux and Windows npm distribution is planned. On other platforms
+build the Rust TUI from source.
 
 ## Repository layout
 

@@ -1,8 +1,9 @@
 # Publish the CLI to npm
 
 Procedure for publishing the `@unagent/cli` package (Node daemon bundles plus
-the platform Rust TUI binary). The package currently ships only the
-darwin-arm64 TUI binary; publish a beta tag until multi-platform binaries exist.
+the platform Rust TUI binary). The first artifacts ship the darwin-arm64 binary;
+Linux and Windows packages are planned, so keep each publish platform-scoped and
+use a beta tag until the platform matrix is complete.
 
 ## Preconditions
 
