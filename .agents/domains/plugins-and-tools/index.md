@@ -92,7 +92,7 @@ Workspace naming: directory `plugins/<kebab-name>` → package `@unagent/plugin-
 2. Export the factory from `plugins/<kebab-name>/src/index.ts` with `definePlugin`, explicit `resolveConfig`, and registrations inside `apply`; declare `inject`/`provides` service keys and return disposers through `ctx.effect`.
 3. Run `pnpm install` so the workspace symlink exists.
 4. Wire it in `apps/daemon/src/profile.ts`: import the factory and add it to `BUILTIN_PLUGINS`; also append a `defaultProfile` entry when it should load by default, after the services it injects.
-5. Add colocated tests under `plugins/<kebab-name>/test/`; use relative `../src/index.ts` imports for pure unit tests, or `@unagent/testkit` (`testProfile`, `toolsPlugin`, `servicePlugin`, `FakeModel`, `say`) and `@unagent/kernel` in dev dependencies for full-profile flows.
+5. Tests protect core flows rather than coverage counts (see root AGENTS.md). Add a colocated test under `plugins/<kebab-name>/test/` only when the plugin touches a core flow or guards a real regression; peripheral/low-risk plugins are verified with the existing suite, a smoke check or manual verification. For the tests you do add, use relative `../src/index.ts` imports for pure unit tests, or `@unagent/testkit` (`testProfile`, `toolsPlugin`, `servicePlugin`, `FakeModel`, `say`) and `@unagent/kernel` in dev dependencies for full-profile flows.
 6. If daemon/TUI/protocol surfaces change, follow the vertical slice in root `AGENTS.md` (contracts → kernel → protocol → daemon → TUI).
 
 For a standalone plugin without a workspace package, point the daemon at a profile file using `--profile` and reference a local `./...` or `/...` module that default-exports the definition.
@@ -103,14 +103,14 @@ Vitest includes `plugins/*/test/**/*.test.ts` (`vitest.config.ts`); plugin packa
 
 ```sh
 pnpm vitest run plugins/tools-plan/test/plan.test.ts   # one file
-pnpm vitest run plugins/mcp-client                     # one plugin tree
+pnpm vitest run plugins/tools-fs/test/edit-file.test.ts
 pnpm test                                              # all workspace tests once
 pnpm typecheck                                         # tsconfig.json includes plugins/*/src and test
 pnpm lint                                              # includes the plugin import ban
 pnpm check:deps                                        # plugin manifest boundary check
 ```
 
-Reusable conformance suites for loops, context providers and MCP live in `packages/conformance/src/`; `plugins/loop-default/test/conformance.test.ts` and `plugins/context-default/test/conformance.test.ts` run them against the defaults.
+Reusable conformance suites for loops, context providers and MCP live in `packages/conformance/src/` (library code, not standalone tests). The default runner tests under `plugins/loop-default/test/` and `plugins/context-default/test/` were pruned under the core-only test policy; run the suites from a temporary runner or a core test when that surface changes.
 
 ## Update triggers
 

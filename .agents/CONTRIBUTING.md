@@ -93,6 +93,7 @@ Before finishing a knowledge change:
 2. Every path/link resolves, and links do not point to ignored local `docs/` as if they were team-published files.
 3. There is no duplicated owner, progress narrative, date/PR log or empty placeholder tree.
 4. Whitespace checks pass: `git diff --check`.
-5. For code/template changes, run the targeted Vitest file plus `pnpm typecheck` and `pnpm lint`; use `pnpm check` for cross-package behavior.
+5. Keep knowledge in the same change as code: when behavior, paths, commands or test entry points change (including deleting tests or files), update the owning `AGENTS.md`, domain index or runbook in the same commit, then grep the docs for the old anchor so no link or example command points at a removed file.
+6. For code/template changes, run the targeted Vitest file plus `pnpm typecheck` and `pnpm lint`; use `pnpm check` for cross-package behavior.
 
 The built-in `/init [focus]` command submits the default harness-creation prompt and is the fastest way to generate this layout in another repository.

@@ -36,8 +36,8 @@ Vitest includes the globs declared in `vitest.config.ts`:
 # prompt loading and AGENTS.md discovery
 pnpm vitest run plugins/prompt-default/test/prompt.test.ts
 
-# built-in /init scaffolding command
-pnpm vitest run plugins/commands-core/test/init.test.ts
+# core file tools
+pnpm vitest run plugins/tools-fs/test/edit-file.test.ts
 
 # kernel command registry / layered session commands
 pnpm vitest run packages/kernel/test/commands.test.ts packages/kernel/test/layered-commands.test.ts

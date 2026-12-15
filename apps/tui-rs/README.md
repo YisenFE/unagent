@@ -32,6 +32,27 @@ Windows x64 it is the named pipe matching `packages/protocol/src/paths.ts`.
     cargo clippy --manifest-path apps/tui-rs/Cargo.toml --all-targets
     cargo fmt --manifest-path apps/tui-rs/Cargo.toml
 
-Modules: `main` (CLI/run loop), `ui` (rendering/input), `model` (state/events),
-`markdown` (rendering/highlight), `rpc` (JSON-RPC), `transport` (Unix socket / Windows
-pipe), `daemon` (bootstrap), `session_picker` (pre-TUI chooser), `intro`.
+Modules: `main` (CLI/run loop), `ui` (rendering/input), `cursor_backend`
+(coalesced cursor/flush backend), `model` (state/events), `markdown`
+(rendering/highlight), `rpc` (JSON-RPC), `transport` (Unix socket / Windows pipe),
+`daemon` (bootstrap), `session_picker` (pre-TUI chooser), `intro`.
+
+## Rendering and caret
+
+The terminal has a single hardware cursor and ratatui moves it while writing
+the diff. `src/cursor_backend.rs` (`CoalescedCursorBackend`) queues the final
+`MoveTo` to the composer and flushes it together with the frame diff, while
+suppressing ratatui's per-frame `Show`; frames are wrapped in synchronized
+output (`ESC[?2026h/l`) so supporting terminals present them atomically.
+Without this, the visible/IME-anchored cursor can linger on a shimmer or
+status cell across a flush boundary.
+
+The caret is the native blinking block cursor with the terminal default color.
+Do not replace it with a buffer-drawn block or toggle `Show`/`Hide` per frame
+(that causes flicker). Keep `frame.set_cursor_position` at the composer cell:
+the same coordinate anchors CJK IME candidate windows.
+
+Release binaries should be built with path remapping so build-machine paths do
+not ship in the binary:
+
+    RUSTFLAGS="--remap-path-prefix=$HOME=/build" cargo build --release --manifest-path apps/tui-rs/Cargo.toml
