@@ -62,7 +62,7 @@ Workspace naming: directory `plugins/<kebab-name>` → package `@unagent/plugin-
 | `plugins/model-openai-compat` | `model` provider for OpenAI-compatible chat/SSE endpoints. |
 | `plugins/model-source-http` | `modelSource`: discovers models from configured HTTP endpoints for `/model`. |
 | `plugins/mcp-client` | `mcp` hub for MCP servers; syncs MCP tools/commands, stdio/HTTP, OAuth login (`src/hub.ts`, `src/tools.ts`, `src/oauth.ts`). |
-| `plugins/packages-local` | Runtime package/skill installs from sources/marketplaces; `SKILL.md` loader and `skill` tool confined to the skill directory (`src/skills.ts`), package/MCP wiring (`src/manager.ts`, `src/mcp.ts`). |
+| `plugins/packages-local` | Runtime package/skill installs from sources/marketplaces; `SKILL.md` loader and `skill` tool confined to the skill directory (`src/skills.ts`), project + user-global (`<home>/skills`, `user:` prefix) discovery (`src/project-skills.ts`, `src/global-skills.ts`), `/create-skill` scaffolding (`src/create-skill.ts`), package/MCP wiring (`src/manager.ts`, `src/mcp.ts`). |
 | `plugins/store-jsonl` | `store` service: JSONL session event log under the data directory. |
 | `plugins/plugin-store-local` | `pluginStore`: immutable hashed storage of model-written plugins. |
 | `plugins/plugin-runner-node` | `pluginRunner`: executes model-written plugins in a sandboxed child Node process (`src/child.ts`; bundled to `dist/child.mjs` for the npm CLI). |
@@ -80,7 +80,7 @@ Workspace naming: directory `plugins/<kebab-name>` → package `@unagent/plugin-
 | Approval enforcement | `plugins/approval-auto`, `plugins/approval-client` |
 | Model providers, mapping, SSE, discovery | `plugins/model-anthropic`, `plugins/model-openai-compat`, `plugins/model-source-http` |
 | MCP servers/tools/OAuth | `plugins/mcp-client/src/` |
-| Skills `SKILL.md`, package installs, marketplace sources, project skill auto-discovery | `plugins/packages-local/src/skills.ts`, `src/project-skills.ts`, `src/manager.ts` |
+| Skills `SKILL.md`, package installs, marketplace sources, project + user-global skill auto-discovery, `/create-skill` scaffolding | `plugins/packages-local/src/skills.ts`, `src/project-skills.ts`, `src/global-skills.ts`, `src/create-skill.ts`, `src/manager.ts` |
 | Session persistence/recovery | `plugins/store-jsonl/src/jsonl-store.ts` |
 | Model-written plugin storage/execution | `plugins/plugin-store-local`, `plugins/plugin-runner-node` |
 | Context projection, compaction, loop, multiagent | `plugins/context-default`, `plugins/compaction`, `plugins/loop-default`, `plugins/multiagent-default` |
@@ -122,5 +122,5 @@ Update this index when:
 - the activation/disposal behavior in `packages/kernel/src/host/plugin-host.ts` changes;
 - the plugin dependency rules in `scripts/check-deps.ts` or `rslint.config.ts` change;
 - core slash commands (`/init`, `/code`, `/workflow`, `/model`, `/approval`) are added or renamed;
-- `SKILL.md` loading/confinement or package/MCP ownership in `plugins/packages-local` changes;
+- `SKILL.md` loading/confinement, skill discovery roots (`project:`/`user:`/`<pkg>:`), `/create-skill`, or package/MCP ownership in `plugins/packages-local` changes;
 - plugin test locations, testkit helpers or conformance entry points move.

@@ -1,6 +1,8 @@
 import { resolve } from 'node:path';
 import { configObject, configString, definePlugin, type McpServerSpec } from '@unagent/contracts';
 import { skillCommandDefinition, syncCommands } from './commands.ts';
+import { createSkillCommand } from './create-skill.ts';
+import { registerGlobalSkills } from './global-skills.ts';
 import { PackageManager } from './manager.ts';
 import { createPluginCommand } from './menus.ts';
 import { registerProjectSkills } from './project-skills.ts';
@@ -11,6 +13,8 @@ export { parseFrontmatter } from './frontmatter.ts';
 export { scanPackage, type Components, type PackageCommand, type Skill } from './scan.ts';
 export { readMcpFile, readPackageMcp, type PackageServer, type PackageServers, type ParseIssue } from './mcp.ts';
 export { fillTemplate } from './commands.ts';
+export { createSkillCommand, parseCreateSkillArgs, renderSkillTemplate, isValidSkillName } from './create-skill.ts';
+export { discoverGlobalSkills, globalSkillsRoot, registerGlobalSkills } from './global-skills.ts';
 
 export interface PackagesLocalConfig {
   /** unAgent's home (~/.unAgent): installed.json, marketplaces/ and packages/ live under it. */
@@ -34,11 +38,13 @@ export const packagesLocal = definePlugin<PackagesLocalConfig>({
     const manager = new PackageManager(config.home);
     const commands = ctx.get('commands');
     const packageCommands = syncCommands(manager, commands);
-    ctx.effect(() => ctx.get('tools').register(createSkillTool(manager)));
+    ctx.effect(() => ctx.get('tools').register(createSkillTool(manager, config.home)));
     ctx.effect(() => commands.register(createPluginCommand(manager)));
-    ctx.section((input) => skillsSection(manager, input.cwd));
+    ctx.effect(() => commands.register(createSkillCommand(config.home)));
+    ctx.section((input) => skillsSection(manager, input.cwd, config.home));
     ctx.hook('session/ready', async (input, next) => {
       await registerProjectSkills(input.commands, input.cwd, skillCommandDefinition).catch(() => undefined);
+      await registerGlobalSkills(input.commands, config.home, skillCommandDefinition).catch(() => undefined);
       await next(input);
     });
     await packageCommands.sync();

@@ -31,7 +31,12 @@ export const findGitRoot = async (start: string): Promise<string> => {
   return resolve(start);
 };
 
-const readProjectSkill = async (skillDir: string): Promise<Skill | null> => {
+/**
+ * Read one skill folder (a directory containing SKILL.md). The id is
+ * `<prefix>:<name>` so project (`project:`) and user-global (`user:`) skills
+ * stay in one command namespace and never collide with package skills.
+ */
+export const readScopedSkill = async (skillDir: string, prefix: string): Promise<Skill | null> => {
   let raw: string;
   try {
     raw = await readFile(join(skillDir, 'SKILL.md'), 'utf8');
@@ -40,29 +45,29 @@ const readProjectSkill = async (skillDir: string): Promise<Skill | null> => {
   }
   const { data } = parseFrontmatter(raw);
   const frontName = typeof data.name === 'string' ? data.name.trim() : '';
+  // `name` keeps the declared value for bare-name lookup; only the id is
+  // normalized to a command-safe slug (matching the historical project scan).
   const name = frontName !== '' ? frontName : basename(skillDir);
   const description = typeof data.description === 'string' ? data.description : '';
   return {
-    // The project: prefix keeps project commands distinct from installed package commands.
-    id: 'project:' + slug(name),
+    id: `${prefix}:${slug(name)}`,
     name,
     description: description.slice(0, MAX_DESCRIPTION),
     dir: resolve(skillDir),
   };
 };
 
-/** Scan one convention directory: a direct SKILL.md or one folder per skill. */
-const scanConvention = async (base: string, entry: string): Promise<Skill[]> => {
+/** Scan one convention directory: a direct SKILL.md or one folder per skill. Symlinked folders are not followed. */
+export const scanSkillConvention = async (base: string, entry: string, prefix: string): Promise<Skill[]> => {
   const dir = resolve(base, entry);
   if (!(await isDir(dir))) return [];
   const out: Skill[] = [];
-  const direct = await readProjectSkill(dir);
+  const direct = await readScopedSkill(dir, prefix);
   if (direct) out.push(direct);
   const children = await readdir(dir, { withFileTypes: true }).catch(() => []);
   for (const child of children) {
-    // Symlinked folders are not followed (Dirent reports them as symlinks), matching package scan.
     if (!child.isDirectory()) continue;
-    const skill = await readProjectSkill(join(dir, child.name));
+    const skill = await readScopedSkill(join(dir, child.name), prefix);
     if (skill) out.push(skill);
   }
   return out;
@@ -83,7 +88,7 @@ export const discoverProjectSkills = async (cwd: string): Promise<Skill[]> => {
   const skills: Skill[] = [];
   for (const base of bases) {
     for (const entry of PROJECT_SKILL_DIRS) {
-      const found = await scanConvention(base, entry);
+      const found = await scanSkillConvention(base, entry, 'project');
       for (const skill of found) {
         if (byDir.has(skill.dir) || byId.has(skill.id)) continue;
         byDir.add(skill.dir);
@@ -95,13 +100,12 @@ export const discoverProjectSkills = async (cwd: string): Promise<Skill[]> => {
   return skills;
 };
 
-/** Register discovered project skills as session commands; per-command failures are skipped. */
-export const registerProjectSkills = async (
+/** Register discovered skills as session commands; per-command failures are skipped. */
+export const registerSkills = async (
   registry: CommandRegistry,
-  cwd: string,
+  skills: readonly Skill[],
   toDefinition: (skill: Skill) => CommandDefinition,
 ): Promise<{ registered: number; skipped: number }> => {
-  const skills = await discoverProjectSkills(cwd);
   let registered = 0;
   let skipped = 0;
   for (const skill of skills) {
@@ -113,4 +117,14 @@ export const registerProjectSkills = async (
     }
   }
   return { registered, skipped };
+};
+
+/** Register discovered project skills as session commands; per-command failures are skipped. */
+export const registerProjectSkills = async (
+  registry: CommandRegistry,
+  cwd: string,
+  toDefinition: (skill: Skill) => CommandDefinition,
+): Promise<{ registered: number; skipped: number }> => {
+  const skills = await discoverProjectSkills(cwd);
+  return registerSkills(registry, skills, toDefinition);
 };

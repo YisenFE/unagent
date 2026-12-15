@@ -91,9 +91,12 @@ approval mode, MCP servers, memory, etc.). On first run it writes a template and
 exits; fill in a model API key, then start `unagent` again. The same home is
 shared by every project, while sessions and project context are scoped per cwd.
 
-Project skills are auto-discovered from `<cwd>/skills`, `<cwd>/.agents/skills`
-and `<cwd>/.claude/skills` (and the Git root) and appear as `project:<name>`
-slash commands in the session.
+User-global skills are auto-discovered from `$UNAGENT_HOME/skills` (default
+`~/.unAgent/skills`) and appear as `user:<name>` commands in every session;
+scaffold one with `/create-skill <name>` (add `--project` to create it under
+the current project). Project skills are auto-discovered from
+`<cwd>/skills`, `<cwd>/.agents/skills` and `<cwd>/.claude/skills` (and the
+Git root) and appear as `project:<name>` slash commands in the session.
 
 ## Local packaging simulation (without publishing)
 

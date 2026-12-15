@@ -265,12 +265,18 @@ export const SETTINGS_REFERENCE_TEMPLATE = `# ==================================
 
 
 # =============================================================================
-# 7) PROJECT SKILLS (no configuration needed)
+# 7) SKILLS (no configuration needed)
 # -----------------------------------------------------------------------------
+# User-global skills are auto-discovered from <unAgent-home>/skills (default
+# ~/.unAgent/skills; override with UNAGENT_HOME). They apply to every project
+# and appear as user:<name> commands. Create one with /create-skill <name>
+# (add --project to scaffold it in the current project instead).
+#
 # Skills shipped in a project are auto-discovered from <project>/skills,
 # <project>/.agents/skills and <project>/.claude/skills (and the Git root).
 # They appear as project:<name> slash commands in that session and in the skill
-# tool / Skills prompt section. No setting is required here.
+# tool / Skills prompt section. Installed plugin-package skills use <pkg>:<name>.
+# No setting is required here.
 # =============================================================================
 `;
 

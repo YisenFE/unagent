@@ -153,8 +153,10 @@ Git-root-to-cwd chain and vendor-neutral `~/.agents/AGENTS.md`. Do not add
 first-class parsers for `CLAUDE.md`, `GEMINI.md`, or other vendor-specific
 instruction files unless the project explicitly changes that compatibility policy.
 
-Installed package Skills use `SKILL.md` plus the `skill` tool. Keep skill file
-reads confined to the skill directory and preserve size/link traversal checks.
+Skills use `SKILL.md` plus the `skill` tool: package (`<pkg>:`), user-global
+`~/.unAgent/skills` (`user:`, `/create-skill` scaffolds one) and project
+(`project:` from Git-root/cwd `skills/`, `.agents/skills/`, `.claude/skills/`)
+scopes. Keep reads confined to the skill directory with size/link-traversal checks.
 
 For knowledge ownership, document templates and size budgets, read
 [`.agents/CONTRIBUTING.md`](.agents/CONTRIBUTING.md) before adding or moving
