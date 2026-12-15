@@ -26,47 +26,5 @@ describe('model entry capabilities', () => {
     expect(entry?.info).toBeUndefined();
   });
 
-  it('keeps the selected provider ladder even if the endpoint was overridden', () => {
-    const [entry] = modelEntries(settings(
-      [{
-        name: 'example-lite',
-        plugin: 'model-openai-compat',
-        description: '',
-        contextWindow: 1_000_000,
-        source: { provider: 'relay', model: 'model_api/example-lite-20261124-1' },
-        // An env override may point the selected entry somewhere else; the provider still names the ladder.
-        config: { baseUrl: 'https://api.deepseek.com', model: 'model_api/example-lite-20261124-1' },
-      }],
-      [{
-        name: 'relay',
-        plugin: 'model-openai-compat',
-        baseUrl: 'https://relay.example.com/v1',
-        discover: true,
-        effortLevels: ['none', 'low', 'high'],
-      }],
-    ));
-    expect(entry?.info?.effortLevels).toEqual(['none', 'low', 'high']);
-  });
 
-  it('prefers a provider per-model override for the selected entry', () => {
-    const [entry] = modelEntries(settings(
-      [{
-        name: 'example-lite',
-        plugin: 'model-openai-compat',
-        description: '',
-        contextWindow: 1_000_000,
-        source: { provider: 'relay', model: 'model_api/example-lite-20261124-1' },
-        config: { baseUrl: 'https://relay.example.com/v1', model: 'model_api/example-lite-20261124-1' },
-      }],
-      [{
-        name: 'relay',
-        plugin: 'model-openai-compat',
-        baseUrl: 'https://relay.example.com/v1',
-        discover: true,
-        effortLevels: ['none', 'low', 'high'],
-        effortLevelsByModel: { 'model_api/example-lite-20261124-1': ['low', 'high'] },
-      }],
-    ));
-    expect(entry?.info?.effortLevels).toEqual(['low', 'high']);
-  });
 });

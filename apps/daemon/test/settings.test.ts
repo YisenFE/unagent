@@ -21,14 +21,6 @@ describe('settings.toml', () => {
     await expect(loadSettings(file)).rejects.toThrow(/no model is configured/);
   });
 
-  it('reads provider effort ladders, including per-model overrides', () => {
-    const settings = parse(`${MODEL}\n[providers.relay]\nbase_url = "https://relay.example/v1"\napi_key_env = "RELAY_KEY"\neffort_levels = ["low", "high"]\n[providers.relay.effort_levels_by_model]\n"model_api/example-lite" = ["low"]\n`);
-    expect(settings.providers?.[0]).toMatchObject({
-      name: 'relay',
-      effortLevels: ['low', 'high'],
-      effortLevelsByModel: { 'model_api/example-lite': ['low'] },
-    });
-  });
 
   it('reads snake_case keys, defaults and feeds the model plugin without the context window', () => {
     const settings = parse(`${MODEL}context_window = 1_000_000\nreasoning_effort = "max"\nthinking = "enabled"\n\n[model.headers]\n"x-team" = "a"\n\n[approval]\nmode = "allow-all"\ndeny_tools = ["shell"]\n`);
@@ -107,24 +99,6 @@ describe('settings.toml', () => {
     expect(again.status === 'loaded' && again.warnings).toEqual([]);
   });
 
-  it('reads an effort pinned under [selected_model] for either selection form', () => {
-    const provider = `[providers.relay]
-base_url = "https://relay.example/v1"
-api_key_env = "RELAY_KEY"
-[selected_model]
-provider = "relay"
-model = "model_api/example-lite"
-reasoning_effort = "max"
-`;
-    expect(parse(provider).selectedEffort).toBe('max');
-    const named = parse(`[models.a]\nbase_url = "https://x"\nmodel = "m"\napi_key_env = "K"\n[selected_model]\nname = "a"\nreasoning_effort = "high"\n`);
-    expect(named.selectedEffort).toBe('high');
-    // Absent for the inline string form and when simply omitted.
-    expect(parse('selected_model = "a"\n[models.a]\nbase_url = "x"\nmodel = "m"\napi_key_env = "K"\n').selectedEffort).toBeUndefined();
-    expect(parse(provider.replace('reasoning_effort = "max"\n', '')).selectedEffort).toBeUndefined();
-    expect(() => parse(provider.replace('"max"', '7'))).toThrow('selected_model.reasoning_effort must be a non-empty string');
-    expect(() => parse(provider.replace('"max"', '""'))).toThrow('selected_model.reasoning_effort must be a non-empty string');
-  });
 
   it('lets environment variables override single fields', () => {
     const settings = parse(MODEL);

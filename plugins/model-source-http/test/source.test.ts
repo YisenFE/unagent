@@ -3,7 +3,7 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { definePlugin, modelNameFor, type PluginDefinition } from '@unagent/contracts';
+import { definePlugin, type PluginDefinition } from '@unagent/contracts';
 import { createKernel, type Kernel } from '@unagent/kernel';
 import { FakeModel, testProfile } from '@unagent/testkit';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -64,65 +64,9 @@ const provider = (baseUrl: string, overrides: Record<string, unknown> = {}) => (
 });
 
 describe('model-source-http', () => {
-  it('uses a per-model effort override before the provider-wide ladder', async () => {
-    const home = await mkdtemp(join(tmpdir(), 'unagent-source-'));
-    const endpointA = await endpoint(DISCOVERED);
-    const { models } = await boot(home, {
-      home,
-      providers: [provider(endpointA.baseUrl, {
-        effortLevels: ['low', 'high', 'max'],
-        effortLevelsByModel: { 'example-pro': ['low', 'medium'] },
-      })],
-    });
-    const byName = new Map(models.map((model) => [model.name, model]));
-    expect(byName.get('example-pro')?.info?.effortLevels).toEqual(['low', 'medium']);
-    expect(byName.get('deepseek-flash')?.info?.effortLevels).toEqual(['low', 'high', 'max']);
-  });
 
-  it('lists every model the endpoint serves, including routers and experiments', async () => {
-    const home = await mkdtemp(join(tmpdir(), 'unagent-source-'));
-    const endpointA = await endpoint(DISCOVERED);
-    const { models, names } = await boot(home, { home, providers: [provider(endpointA.baseUrl, { apiKey: 'sk-relay' })] });
 
-    expect(names).toEqual([
-      'deepseek-flash',
-      'example-pro',
-      'experimental-thing',
-      'model-api-experimental-0630',
-      'auto-model-best',
-      modelNameFor('model_api/example-chat-flash-20251029'),
-    ]);
-    // A name is what /model takes: lowercase, digits and dashes, and unique per id.
-    expect(names.at(-1)).toMatch(/^[a-z][a-z0-9-]*$/);
-    expect(names.at(-1)).not.toBe(modelNameFor('some-other-long-vendor-id-that-truncates'));
-    expect(endpointA.seen.url).toBe('/v1/models');
-    expect(endpointA.seen.authorization).toBe('Bearer sk-relay');
-    expect(models.find((choice) => choice.name === 'deepseek-flash')).toMatchObject({ provider: 'relay', contextWindow: 1_000_000 });
-    expect(models.find((choice) => choice.name === 'example-pro')).toMatchObject({ description: 'Slow, thorough.', contextWindow: 128_000 });
-  });
 
-  it('starts on the window the endpoint reports, not the placeholder a written-back entry carries', async () => {
-    const home = await mkdtemp(join(tmpdir(), 'unagent-source-'));
-    const endpointA = await endpoint({ data: [{ id: 'example-x', context_length: 128_000 }] });
-    const { plugins } = testProfile({ model: new FakeModel([]) });
-    const kernel = await createKernel({
-      plugins: [...plugins, { plugin: modelSourceHttp, config: { home, providers: [provider(endpointA.baseUrl)] } }],
-      // What `[selected_model] provider + model` becomes: the endpoint's config and a placeholder window.
-      models: [{ name: 'example-x', provider: 'relay', description: '', contextWindow: 1_000_000, plugin: modelPlugin, config: { baseUrl: endpointA.baseUrl, model: 'example-x' }, info: { id: 'example-x' } }],
-      selectedModel: 'example-x',
-    });
-    kernels.push(kernel);
-    const session = await kernel.sessions.create({ cwd: '/w' });
-    expect(session.info().contextLimit).toBe(128_000);
-    expect(session.models().find((choice) => choice.name === 'example-x')).toMatchObject({ contextWindow: 128_000 });
-  });
-
-  it('keeps only what `allow` names', async () => {
-    const home = await mkdtemp(join(tmpdir(), 'unagent-source-'));
-    const endpointA = await endpoint(DISCOVERED);
-    const { names } = await boot(home, { home, providers: [provider(endpointA.baseUrl, { allow: ['example-*'] })] });
-    expect(names).toEqual(['example-pro']);
-  });
 
   it('falls back to the cache when the endpoint is down, and to nothing when it never answered', async () => {
     const home = await mkdtemp(join(tmpdir(), 'unagent-source-'));

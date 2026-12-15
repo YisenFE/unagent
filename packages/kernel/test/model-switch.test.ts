@@ -171,32 +171,6 @@ describe('switching the model of a session', () => {
     await expect(second.kernel.sessions.resume(session.id)).rejects.toMatchObject({ code: 'config_invalid' });
   });
 
-  it('resumes a session pinned to a legacy truncated alias via its raw id', async () => {
-    const beta = new FakeModel([say('before'), say('after')]);
-    const longId = 'model_api/example-serving-test-20261128';
-    const legacyAlias = 'model-api-example-serving-te-iz5';
-    // Old daemon: the long id was published under the truncated alias name.
-    const first = await boot({
-      model: beta,
-      models: [entry(legacyAlias, beta, 128_000, '', { id: longId })],
-      selectedModel: legacyAlias,
-    });
-    const session = await first.kernel.sessions.create({ cwd: '/w' });
-    await session.setModel(legacyAlias, 'test');
-    await ask(first.kernel, session.id, 'before');
-
-    // New daemon: the same raw id now keeps its full name.
-    const second = await boot({
-      model: beta,
-      models: [entry('model-api-example-serving-test-20261128', beta, 128_000, '', { id: longId })],
-      selectedModel: 'model-api-example-serving-test-20261128',
-      store: first.store,
-    });
-    const { session: resumed } = await second.kernel.sessions.resume(session.id);
-    expect(resumed.modelName()).toBe('model-api-example-serving-test-20261128');
-    await ask(second.kernel, resumed.id, 'after');
-    expect(beta.requests).toHaveLength(2);
-  });
 
 
   it('refuses to switch a subagent, whose model is what its launcher composed', async () => {

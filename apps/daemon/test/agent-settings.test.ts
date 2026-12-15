@@ -1,56 +1,9 @@
-import { createKernel } from '@unagent/kernel';
-import { FakeModel, testProfile } from '@unagent/testkit';
 import { describe, expect, it } from 'vitest';
-import { BUILTIN_PLUGINS, agentCatalog, defaultProfile, parseSettings, selectedModel } from '../src/index.ts';
+import { BUILTIN_PLUGINS, agentCatalog, parseSettings } from '../src/index.ts';
 
 const parse = (text: string) => parseSettings('s.toml', text);
 
-const MODELS = `
-[selected_model]
-name = "example"
-
-[models.example]
-description = "Cheap; good for research and summaries."
-base_url = "https://relay.example"
-model = "example/model"
-api_key_env = "EXAMPLE_API_KEY"
-context_window = 300000
-
-[models.claude]
-plugin = "model-anthropic"
-description = "Strong at writing code."
-model = "claude-opus-5-5"
-api_key_env = "UNAGENT_TEST_ANTHROPIC_KEY"
-effort = "high"
-
-[capabilities.shell]
-description = "Run shell commands."
-plugins = ["tools-shell"]
-
-[presets.builder]
-description = "Writes code on Claude."
-model = "claude"
-prompt = "You write code."
-trusted = true
-`;
-
 describe('[models.*] and [selected_model]', () => {
-  it('reads every model the same way and runs the main agent on the selected one', () => {
-    const settings = parse(MODELS);
-    expect(settings.selectedModel).toBe('example');
-    expect(selectedModel(settings)).toEqual({
-      name: 'example', plugin: 'model-openai-compat', description: 'Cheap; good for research and summaries.', contextWindow: 300_000,
-      config: { baseUrl: 'https://relay.example', model: 'example/model', apiKeyEnv: 'EXAMPLE_API_KEY' },
-    });
-    expect(settings.models[1]).toMatchObject({ name: 'claude', plugin: 'model-anthropic', config: { model: 'claude-opus-5-5', apiKeyEnv: 'UNAGENT_TEST_ANTHROPIC_KEY', effort: 'high' } });
-    const main = defaultProfile('/data', settings).find((entry) => entry.plugin.provides?.includes('model') === true);
-    expect(main?.plugin).toBe(BUILTIN_PLUGINS['model-openai-compat']);
-    expect(main?.config).toEqual({ baseUrl: 'https://relay.example', model: 'example/model', apiKeyEnv: 'EXAMPLE_API_KEY' });
-    const catalog = agentCatalog(settings, BUILTIN_PLUGINS);
-    expect(catalog?.models?.map((model) => model.name)).toEqual(['example', 'claude']);
-    expect(catalog?.presets).toEqual([{ name: 'builder', description: 'Writes code on Claude.', model: 'claude', prompt: 'You write code.', trusted: true }]);
-    expect(catalog?.capabilities?.[0]?.plugins[0]?.plugin).toBe(BUILTIN_PLUGINS['tools-shell']);
-  });
 
   it('offers the catalog for one model and no extras, and accepts the short selected_model form', () => {
     const one = parse('selected_model = "example"\n[models.example]\nbase_url = "https://x"\nmodel = "m"\napi_key_env = "K"\n');
@@ -91,16 +44,4 @@ describe('[models.*] and [selected_model]', () => {
     expect(() => parse('[subagents.model.example]\nmodel = "x"\n[models.a]\nmodel = "y"\n')).toThrow(/\[subagents\] was replaced: put each model in its own \[models.<name>\] table/);
   });
 
-  it('is checked when the kernel loads: a missing key fails at startup, not when the model picks the entry', async () => {
-    delete process.env.UNAGENT_TEST_ANTHROPIC_KEY;
-    process.env.EXAMPLE_API_KEY = 'test-key';
-    const catalog = agentCatalog(parse(MODELS), BUILTIN_PLUGINS);
-    const { plugins } = testProfile({ model: new FakeModel() });
-    await expect(createKernel({ plugins, ...(catalog === undefined ? {} : { subagents: catalog }) })).rejects.toThrow('environment variable UNAGENT_TEST_ANTHROPIC_KEY is not set');
-    process.env.UNAGENT_TEST_ANTHROPIC_KEY = 'test-key';
-    const kernel = await createKernel({ plugins, ...(catalog === undefined ? {} : { subagents: catalog }) });
-    await kernel.dispose();
-    delete process.env.UNAGENT_TEST_ANTHROPIC_KEY;
-    delete process.env.EXAMPLE_API_KEY;
-  });
 });

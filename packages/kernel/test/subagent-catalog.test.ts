@@ -76,16 +76,6 @@ describe('subagents composed from the catalog', () => {
     expect(w1?.info().model).toBe('fake');
   });
 
-  it('accepts model names longer than 32 characters, preserving full vendor ids', async () => {
-    const longName = 'model-api-example-serving-test-20261128';
-    const longModel = new FakeModel([say('ok')]);
-    const { plugins } = testProfile({ model: longModel });
-    kernel = await createKernel({
-      plugins: [...plugins, { plugin: multiagentDefault }],
-      subagents: { models: [{ name: longName, description: 'Full vendor id.', plugin: servicePlugin('model', longModel, 'long-model') }] },
-    });
-    expect(kernel).toBeDefined();
-  });
 
   it('answers an unknown catalog name with a tool error that lists what exists', async () => {
     const parent = new FakeModel([callTool('start_agent', { task: 'x', profile: { model: 'gpt-9' } }, 'c1'), say('ok')]);

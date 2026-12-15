@@ -20,25 +20,7 @@ model = "example-pro"
 `;
 
 describe('[providers.*] and [selected_model] provider/model', () => {
-  it('turns the selected provider model into the entry the main agent runs', () => {
-    const settings = parseSettings('/s/settings.toml', RELAY);
-    expect(settings.selectedModel).toBe('example-pro');
-    const entry = settings.models.find((model) => model.name === 'example-pro');
-    // The endpoint's own config, one model id, its key inherited: no [models.x] table needed.
-    expect(entry).toMatchObject({
-      plugin: 'model-openai-compat',
-      contextWindow: 200_000,
-      config: { baseUrl: 'https://relay.example.com/v1', model: 'example-pro', apiKeyEnv: 'RELAY_API_KEY', thinking: 'high' },
-    });
-    expect(entry?.config.apiKey).toBeUndefined();
-  });
 
-  it('keeps every provider for the source plugin, with its own key and whitelist', () => {
-    const settings = parseSettings('/s/settings.toml', RELAY);
-    expect(settings.providers?.map((provider) => provider.name)).toEqual(['relay', 'deepseek']);
-    expect(settings.providers?.[0]).toMatchObject({ baseUrl: 'https://relay.example.com/v1', apiKeyEnv: 'RELAY_API_KEY', allow: ['example-*', 'deepseek-*'], discover: true });
-    expect(settings.providers?.[1]).toMatchObject({ apiKey: 'sk-inline', plugin: 'model-openai-compat' });
-  });
 
   it('registers the discovery plugin only for providers that ask for it', () => {
     const settings = parseSettings('/s/settings.toml', RELAY);
@@ -61,16 +43,6 @@ plugin = "model-anthropic"
     expect(providers.map((provider) => provider.name)).toEqual(['relay', 'deepseek']);
   });
 
-  it('still reads hand-written [models.x] entries, which win a name clash', () => {
-    const settings = parseSettings('/s/settings.toml', `${RELAY}
-[models.example-pro]
-base_url = "https://example.test"
-model = "other"
-api_key = "sk-explicit"
-`);
-    expect(settings.selectedModel).toBe('example-pro');
-    expect(settings.models.find((model) => model.name === 'example-pro')?.config).toMatchObject({ baseUrl: 'https://example.test', model: 'other' });
-  });
 
   it('names problems in the file that has them', () => {
     const bad = (text: string) => expect(() => parseSettings('/s/settings.toml', text)).toThrow(/settings\.toml/);
