@@ -188,6 +188,14 @@ keep `AGENTS.md` as the source of truth. The path/keyword router in
 nested package guide and runbook; the harness decision is
 [ADR 0001](.agents/adr/0001-cross-vendor-agent-knowledge-harness.md).
 
+**Docs ship with the code.** When a change alters behavior, file paths, commands,
+RPC shapes or test entry points (including deleting files/tests), update the
+owning doc from section 9 in the same commit; do not leave the knowledge base
+one change behind. Before finishing, run `pnpm check:docs` (links and `vitest run`
+anchors). This is a standing rule for every agent. The checker catches broken
+anchors; deciding that a new subsystem needs a doc remains the author/reviewer
+duty per the core-flow policy in section 5.
+
 ## 7. Files and git workflow
 
 - `docs/` is intentionally gitignored for local design notes and research.
