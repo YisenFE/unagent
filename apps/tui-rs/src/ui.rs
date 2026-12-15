@@ -1083,10 +1083,16 @@ fn render_transcript_rows(
                     tool_nested,
                 );
                 if tool_running {
-                    // The name is the second span of the header line; remember it
-                    // so the per-frame shimmer pass can repaint just this name.
-                    if let Some(name) = lines.first().and_then(|line| line.spans.get(1)) {
-                        shimmer_targets.push((header_index, name.content.to_string()));
+                    // The name is the span right after the `⏺` marker. Nested
+                    // rows (a subagent called inside run_script) have a `  │ `
+                    // prefix inserted at span 0, so a hard-coded index 1 would
+                    // shimmer the marker circle instead of the tool name.
+                    if let Some(name_idx) = lines.first().and_then(header_name_span_index) {
+                        if let Some(name_span) =
+                            lines.first().and_then(|line| line.spans.get(name_idx))
+                        {
+                            shimmer_targets.push((header_index, name_span.content.to_string()));
+                        }
                     }
                 }
                 if let Some(id) = &block_id {
@@ -1505,6 +1511,16 @@ fn shimmer_tool_name(name: &str, tick: usize) -> Vec<Span<'static>> {
     shimmer_text(name, tick, (192, 132, 252), true)
 }
 
+/// Index of the tool-name span in a header line: immediately after the `⏺`
+/// marker. Works for both `[⏺, name]` and nested `[│prefix, ⏺, name]`.
+fn header_name_span_index(line: &Line<'static>) -> Option<usize> {
+    let marker = line
+        .spans
+        .iter()
+        .position(|span| span.content.contains('⏺'))?;
+    Some(marker + 1)
+}
+
 /// Repaint the sweep on running tool names in the visible slice only.
 ///
 /// `targets` are `(line index inside the rendered rows, name)`. The cached
@@ -1527,48 +1543,67 @@ fn apply_tool_shimmer(
         let Some(line) = visible.get_mut(local) else {
             continue;
         };
-        // Header layout is [marker "⏺ ", name, ...optional approval].
-        if line.spans.len() >= 2 {
-            let shimmer = shimmer_tool_name(name, tick);
-            line.spans.splice(1..2, shimmer);
-        }
+        // Locate the name after the marker (nested rows have a leading │ span).
+        let Some(name_idx) = header_name_span_index(line) else {
+            continue;
+        };
+        let shimmer = shimmer_tool_name(name, tick);
+        line.spans.splice(name_idx..name_idx + 1, shimmer);
     }
 }
 
-/// Half-width (in cells) of the soft shimmer ramp; the intensity falls to
-/// zero at exactly this distance from the highlight center.
-const SHIMMER_RAMP_HALF: f32 = 2.2;
-/// Extra distance the center travels past each end of the glyph run. It is
-/// larger than the per-tick step plus the ramp half-width, so both frames
-/// around the loop seam are completely unlit and the wrap never flashes.
-const SHIMMER_EDGE_MARGIN: f32 = SHIMMER_RAMP_HALF + 1.0;
-/// Cells the highlight center advances per tick (~60 ms). Keeping this below
-/// the ramp half-width means adjacent frames interpolate rather than jump.
-const SHIMMER_SPEED: f32 = 0.8;
+/// Largest allowed change of the highlight intensity at one glyph between
+/// two 60 ms frames. The color delta is roughly
+/// `speed / ramp * (255 - base)`; bounding this is what keeps the sweep from
+/// strobing (the previous 0.8 cell/tick step over a 2.2 cell ramp jumped a
+/// channel by ~90 in a single frame).
+const SHIMMER_MAX_INTENSITY_STEP: f32 = 0.1;
+/// Minimum soft-ramp half-width in cells, so short tool names get a crisp
+/// band rather than the whole word lighting at once.
+const SHIMMER_RAMP_MIN: f32 = 2.6;
+
+/// Motion parameters for a run of `char_count` glyphs:
+/// `(cells per tick, ramp half-width in cells, end margin in cells)`.
+///
+/// Speed grows gently with length so a long plan line keeps a bounded sweep
+/// period, while the ramp widens proportionally so the per-frame color step
+/// stays below `SHIMMER_MAX_INTENSITY_STEP` at every length.
+fn shimmer_params(char_count: usize) -> (f32, f32, f32) {
+    let count = char_count.max(1) as f32;
+    let speed = (0.24 + count * 0.012).clamp(0.24, 0.8);
+    let ramp = (speed / SHIMMER_MAX_INTENSITY_STEP).max(SHIMMER_RAMP_MIN);
+    // The margin exceeds the ramp plus one step, so the frames on both sides
+    // of the loop seam are fully unlit and the wrap never flashes.
+    let margin = ramp + 1.0;
+    (speed, ramp, margin)
+}
 
 /// Ticks needed for one highlight sweep across `char_count` glyphs. The cycle
 /// grows with the text length so a long plan line is sampled smoothly instead
 /// of being compressed into a fixed window (which made the peak skip cells).
 fn shimmer_cycle_ticks(char_count: usize) -> usize {
-    let travel = (char_count as f32 - 1.0).max(0.0) + 2.0 * SHIMMER_EDGE_MARGIN;
-    (travel / SHIMMER_SPEED).ceil().max(1.0) as usize
+    let (speed, _, margin) = shimmer_params(char_count);
+    let travel = (char_count as f32 - 1.0).max(0.0) + 2.0 * margin;
+    (travel / speed).ceil().max(1.0) as usize
 }
 
 /// Center column of the highlight at `tick` for a run of `char_count` glyphs.
 fn shimmer_position(char_count: usize, tick: usize) -> f32 {
+    let (speed, _, margin) = shimmer_params(char_count);
     let cycle = shimmer_cycle_ticks(char_count);
-    -SHIMMER_EDGE_MARGIN + (tick % cycle) as f32 * SHIMMER_SPEED
+    -margin + (tick % cycle) as f32 * speed
 }
 
 fn shimmer_text(text: &str, tick: usize, base: (u8, u8, u8), bold: bool) -> Vec<Span<'static>> {
     let chars = text.chars().collect::<Vec<_>>();
+    let (_, ramp, _) = shimmer_params(chars.len());
     let position = shimmer_position(chars.len(), tick);
     chars
         .iter()
         .enumerate()
         .map(|(index, ch)| {
             let distance = (index as f32 - position).abs();
-            let intensity = (1.0 - distance / SHIMMER_RAMP_HALF).clamp(0.0, 1.0);
+            let intensity = (1.0 - distance / ramp).clamp(0.0, 1.0);
             let color = Color::Rgb(
                 (base.0 as f32 + (255.0 - base.0 as f32) * intensity) as u8,
                 (base.1 as f32 + (255.0 - base.1 as f32) * intensity) as u8,
@@ -2147,7 +2182,12 @@ fn draw_composer(frame: &mut Frame, app: &mut App, area: Rect) {
         .y
         .saturating_add(1)
         .saturating_add(u16::try_from(cursor_row).unwrap_or(u16::MAX));
+    // The hardware cursor is the visible blinking block caret and the CJK IME
+    // anchor. CoalescedCursorBackend writes the diff and this final MoveTo in a
+    // single flush (and ratatui's per-frame Show is suppressed), so the cursor
+    // never lingers on a shimmer cell across a flush boundary.
     frame.set_cursor_position((cursor_x, cursor_y));
+    app.cursor_pos = Some((cursor_x, cursor_y));
 }
 
 fn style_for(tone: Tone) -> Style {
@@ -2316,15 +2356,71 @@ mod tests {
             line.spans[1..].iter().map(|s| s.style.fg).collect()
         };
 
-        let tick0 = colors_at(0);
-        let tick_mid = colors_at(3);
         let cycle = super::shimmer_cycle_ticks("shell".chars().count());
+        let tick0 = colors_at(0);
+        // Mid-cycle the highlight center crosses the middle glyph.
+        let tick_mid = colors_at(cycle / 2);
         let tick_cycle = colors_at(cycle);
         assert_eq!(tick0.len(), "shell".chars().count());
         // The sweep moves with the tick...
         assert_ne!(tick0, tick_mid);
         // ...and returns to the identical phase after one length-dependent cycle.
         assert_eq!(tick0, tick_cycle);
+    }
+
+    #[test]
+    fn nested_tool_shimmer_targets_name_not_marker() {
+        // A subagent running inside run_script is rendered nested: render_tool_row
+        // inserts a `  │ ` prefix at span 0, shifting marker/name to 1/2.
+        let (lines, _, _) = super::render_tool_row(
+            "⏺ subagent {\"task\":\"research\"}",
+            120,
+            false,
+            false,
+            true,
+        );
+        let header = &lines[0];
+        assert_eq!(header.spans[0].content, "  │ ");
+        assert_eq!(header.spans[1].content, "⏺ ");
+        let name_idx = super::header_name_span_index(header).expect("name span");
+        assert_eq!(name_idx, 2);
+        assert_eq!(header.spans[name_idx].content, "subagent");
+
+        // The per-frame pass must replace the NAME span, leaving the marker intact.
+        let mut visible = lines.clone();
+        super::apply_tool_shimmer(&mut visible, 0, 0, &[(0, "subagent".to_string())], 4);
+        let line = &visible[0];
+        assert_eq!(
+            line.spans[1].content, "⏺ ",
+            "marker circle must not be shimmered"
+        );
+        let shimmered: String = line.spans[name_idx..]
+            .iter()
+            .map(|s| s.content.as_ref())
+            .collect();
+        assert_eq!(shimmered, "subagent");
+        // The shimmered name carries the sweep color (not the static magenta).
+        assert!(line.spans[name_idx].style.fg.is_some());
+    }
+
+    #[test]
+    fn nested_running_row_captures_real_name_for_shimmer() {
+        use std::collections::HashSet;
+        let rows = vec![Row {
+            text: "⏺ subagent {\"task\":\"x\"}".to_string(),
+            tone: crate::model::Tone::Tool,
+            kind: RowKind::Tool,
+            block_id: Some("child-1".to_string()),
+            duration_ms: None,
+        }];
+        let mut running = HashSet::new();
+        running.insert("child-1".to_string());
+        let mut nested = HashSet::new();
+        nested.insert("child-1".to_string());
+        let rendered =
+            super::render_transcript_rows(&rows, 120, 0, &HashSet::new(), &running, &nested);
+        // Must capture the tool name, not the shifted `⏺ ` marker.
+        assert_eq!(rendered.shimmer, vec![(0, "subagent".to_string())]);
     }
 
     #[test]
@@ -3466,9 +3562,11 @@ mod tests {
     }
 
     fn cursor_cell_is_blank(
+        app: &crate::model::App,
         terminal: &mut ratatui::Terminal<ratatui::backend::TestBackend>,
     ) -> ratatui::layout::Position {
-        let pos = terminal.get_cursor_position().expect("cursor position");
+        let (x, y) = app.cursor_pos.expect("cursor position");
+        let pos = ratatui::layout::Position::new(x, y);
         let symbol = terminal.backend().buffer()[pos].symbol();
         assert_eq!(
             symbol, " ",
@@ -3480,8 +3578,8 @@ mod tests {
     #[test]
     fn composer_cursor_after_wrapped_ascii_sits_after_last_glyph() {
         let input = "a".repeat(50);
-        let (_, mut terminal) = composer_fixture(40, 20, &input, input.chars().count(), None);
-        let pos = cursor_cell_is_blank(&mut terminal);
+        let (app, mut terminal) = composer_fixture(40, 20, &input, input.chars().count(), None);
+        let pos = cursor_cell_is_blank(&app, &mut terminal);
         // First row fits 36 cells; the final 14 land on the continuation row,
         // where the last `a` is at x=16 and the caret belongs at x=17.
         assert_eq!(pos.x, 17);
@@ -3499,8 +3597,8 @@ mod tests {
     #[test]
     fn composer_cursor_after_wrapped_cjk_sits_after_wide_glyph() {
         let input = "中文测试".repeat(12); // 48 CJK = 96 cells -> 3 visual rows
-        let (_, mut terminal) = composer_fixture(40, 20, &input, input.chars().count(), None);
-        let pos = cursor_cell_is_blank(&mut terminal);
+        let (app, mut terminal) = composer_fixture(40, 20, &input, input.chars().count(), None);
+        let pos = cursor_cell_is_blank(&app, &mut terminal);
         // Last row holds 12 wide chars starting at x=3; the final glyph occupies
         // x=25..26, so the caret must be at x=27.
         assert_eq!(pos.x, 27);
@@ -3518,13 +3616,13 @@ mod tests {
     #[test]
     fn composer_cursor_after_shift_enter_lands_on_new_empty_row() {
         // "abc\n" -> the trailing empty logical line is a continuation row.
-        let (_, mut terminal) = composer_fixture(40, 20, "abc\n", 4, None);
-        let pos = cursor_cell_is_blank(&mut terminal);
+        let (app, mut terminal) = composer_fixture(40, 20, "abc\n", 4, None);
+        let pos = cursor_cell_is_blank(&app, &mut terminal);
         assert_eq!(pos.x, 3); // pad(1) + two-column "  " indent
 
         // The caret before the newline stays right after `c` on the first row.
-        let (_, mut terminal) = composer_fixture(40, 20, "abc\n", 3, None);
-        let pos = cursor_cell_is_blank(&mut terminal);
+        let (app, mut terminal) = composer_fixture(40, 20, "abc\n", 3, None);
+        let pos = cursor_cell_is_blank(&app, &mut terminal);
         assert_eq!(pos.x, 6); // pad(1) + "❯ "(2) + "abc"(3)
         let buf = terminal.backend().buffer();
         assert_eq!(
@@ -3543,14 +3641,15 @@ mod tests {
         let input = "a".repeat(19);
         // cursor 18 is the shared boundary: before the 19th char, i.e. the
         // start of the continuation row.
-        let (_, mut terminal) = composer_fixture(22, 20, &input, 18, None);
-        let pos = terminal.get_cursor_position().unwrap();
+        let (app, terminal) = composer_fixture(22, 20, &input, 18, None);
+        let (x, y) = app.cursor_pos.expect("cursor position");
+        let pos = ratatui::layout::Position::new(x, y);
         assert_eq!((pos.x, pos.y), (3, 12));
         assert_eq!(terminal.backend().buffer()[pos].symbol(), "a");
 
         // After the boundary char the caret is one cell to its right.
-        let (_, mut terminal) = composer_fixture(22, 20, &input, 19, None);
-        let pos = cursor_cell_is_blank(&mut terminal);
+        let (app, mut terminal) = composer_fixture(22, 20, &input, 19, None);
+        let pos = cursor_cell_is_blank(&app, &mut terminal);
         assert_eq!(pos.x, 4);
     }
 
@@ -3560,7 +3659,7 @@ mod tests {
         let (app, mut terminal) = composer_fixture(40, 20, &input, input.chars().count(), None);
         assert_eq!(app.composer_cursor_line, 5);
         assert_eq!(app.composer_scroll, 3);
-        let pos = cursor_cell_is_blank(&mut terminal);
+        let pos = cursor_cell_is_blank(&app, &mut terminal);
         assert_eq!(pos.x, 23); // 3 + 20 remaining chars
         assert_eq!(pos.y, app.composer_y + 2); // cursor row is the last visible row
     }
@@ -3571,14 +3670,14 @@ mod tests {
         // wrapped continuation rows, which do not contain the '/'. Doing so
         // pulled the block caret one cell onto the final glyph.
         let ascii_input = format!("/command {}", "a".repeat(42));
-        let (_, mut terminal) = composer_fixture(
+        let (app, mut terminal) = composer_fixture(
             40,
             20,
             &ascii_input,
             ascii_input.chars().count(),
             Some("command"),
         );
-        let pos = cursor_cell_is_blank(&mut terminal);
+        let pos = cursor_cell_is_blank(&app, &mut terminal);
         assert_eq!(pos.x, 18, "continuation caret must be after the last `a`");
         let buf = terminal.backend().buffer();
         assert_eq!(
@@ -3591,9 +3690,9 @@ mod tests {
         );
 
         let cjk_input = format!("/plan {}", "中".repeat(30));
-        let (_, mut terminal) =
+        let (app, mut terminal) =
             composer_fixture(40, 20, &cjk_input, cjk_input.chars().count(), Some("plan"));
-        let pos = cursor_cell_is_blank(&mut terminal);
+        let pos = cursor_cell_is_blank(&app, &mut terminal);
         assert_eq!(
             pos.x, 33,
             "continuation caret must clear the last wide glyph"
@@ -3609,14 +3708,14 @@ mod tests {
 
         // The first visual row still needs the one-column compensation.
         let first_row = "/command hello";
-        let (_, mut terminal) = composer_fixture(
+        let (app, mut terminal) = composer_fixture(
             40,
             20,
             first_row,
             first_row.chars().count(),
             Some("command"),
         );
-        let pos = cursor_cell_is_blank(&mut terminal);
+        let pos = cursor_cell_is_blank(&app, &mut terminal);
         assert_eq!(pos.x, 16); // 3 + 13 visible chars ("command hello")
         assert_eq!(
             terminal.backend().buffer()[ratatui::layout::Position {
@@ -3660,26 +3759,48 @@ mod tests {
         assert_eq!(before_wrap, after_wrap);
         assert!(before_wrap.iter().all(|&rgb| rgb == base));
 
-        // No adjacent frame may hard-jump a channel (old behavior reached ~220).
+        // No adjacent frame may hard-jump a channel. The strobing regression
+        // jumped a channel by ~90 per 60 ms frame on short tool names; keep the
+        // budget tight enough to catch that (a wide ramp bounds the step).
+        let max_step = max_frame_channel_step(&text, base);
+        assert!(
+            max_step <= 30,
+            "shimmer frame-to-frame color jump too large: {max_step}"
+        );
+    }
+
+    #[test]
+    fn shimmer_short_tool_name_does_not_strobe_between_frames() {
+        // The nested-subagent regression used a fast constant step with a narrow
+        // ramp, producing a ~90/255 channel jump per frame on an 8-char name.
+        for text in ["subagent", "shell", "run_script", "grep"] {
+            let step = max_frame_channel_step(text, (192u8, 132u8, 252u8));
+            assert!(step <= 30, "{text} shimmer strobed with step {step}");
+        }
+    }
+
+    fn max_frame_channel_step(text: &str, base: (u8, u8, u8)) -> u8 {
+        let cycle = super::shimmer_cycle_ticks(text.chars().count());
+        let rgb_at = |tick: usize| -> Vec<(u8, u8, u8)> {
+            super::shimmer_text(text, tick, base, true)
+                .into_iter()
+                .map(|span| match span.style.fg {
+                    Some(ratatui::style::Color::Rgb(r, g, b)) => (r, g, b),
+                    other => panic!("expected rgb shimmer color, got {other:?}"),
+                })
+                .collect()
+        };
         let mut max_step = 0u8;
         for tick in 0..cycle {
             let current = rgb_at(tick);
             let next = rgb_at((tick + 1) % cycle);
             for i in 0..current.len() {
-                for channel in 0..3 {
-                    let delta = match channel {
-                        0 => current[i].0.abs_diff(next[i].0),
-                        1 => current[i].1.abs_diff(next[i].1),
-                        _ => current[i].2.abs_diff(next[i].2),
-                    };
-                    max_step = max_step.max(delta);
-                }
+                max_step = max_step.max(current[i].0.abs_diff(next[i].0));
+                max_step = max_step.max(current[i].1.abs_diff(next[i].1));
+                max_step = max_step.max(current[i].2.abs_diff(next[i].2));
             }
         }
-        assert!(
-            max_step <= 110,
-            "shimmer frame-to-frame color jump too large: {max_step}"
-        );
+        max_step
     }
 
     #[test]
@@ -3692,7 +3813,7 @@ mod tests {
                 .map(|span| span.style.fg)
                 .collect::<Vec<_>>()
         };
-        assert_ne!(colors(0), colors(2));
+        assert_ne!(colors(0), colors(cycle / 2));
         assert_eq!(colors(0), colors(cycle));
     }
 

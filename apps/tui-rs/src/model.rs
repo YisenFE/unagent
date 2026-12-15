@@ -355,6 +355,10 @@ pub struct App {
     pub composer_x: u16,
     pub composer_y: u16,
     pub composer_width: u16,
+    /// Final terminal-caret cell computed by the composer layout. The host
+    /// positions/shows the real cursor after the frame flush so the visible
+    /// caret never briefly lands on a diff cell (e.g. the moving shimmer).
+    pub cursor_pos: Option<(u16, u16)>,
     pub composer_scroll: usize,
     pub composer_cursor_line: usize,
     pub composer_line_bounds: Vec<(usize, usize)>,
@@ -451,6 +455,7 @@ impl App {
             composer_x: 0,
             composer_y: 0,
             composer_width: 0,
+            cursor_pos: None,
             composer_scroll: 0,
             composer_cursor_line: 0,
             composer_line_bounds: Vec::new(),

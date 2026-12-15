@@ -1,3 +1,4 @@
+mod cursor_backend;
 mod daemon;
 mod intro;
 mod markdown;
@@ -15,6 +16,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::cursor_backend::CoalescedCursorBackend;
 use crate::transport::Stream;
 use model::App;
 use ratatui::crossterm::event::{
@@ -188,8 +190,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         event::EnableMouseCapture,
         event::EnableBracketedPaste
     )?;
-    let backend = CrosstermBackend::new(stdout);
+    let backend = CoalescedCursorBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
+    // Native blinking block caret with the terminal's default color. The
+    // CoalescedCursorBackend keeps ratatui from emitting Show before the final
+    // MoveTo and coalesces diff + placement into one flush, so animated shimmer
+    // rows never hold the visible/IME-anchored cursor across a flush boundary.
     execute!(
         io::stdout(),
         ratatui::crossterm::cursor::Show,
@@ -229,7 +235,7 @@ fn print_resume_hint(session_id: &str) {
 }
 
 fn run(
-    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    terminal: &mut Terminal<CoalescedCursorBackend<io::Stdout>>,
     app: &mut App,
     rx: &mpsc::Receiver<ConnectionEvent>,
     tx: &mpsc::Sender<ConnectionEvent>,
@@ -289,7 +295,23 @@ fn run(
         }
 
         if dirty {
-            terminal.draw(|frame| ui::draw(frame, app))?;
+            // Synchronized output (mode 2026) makes Ghostty/other supporting
+            // terminals present the whole frame at once; unsupported terminals
+            // ignore the markers. The CoalescedCursorBackend additionally writes
+            // the diff and the final composer MoveTo in one flush, so the
+            // active/IME-anchored cursor never lingers on a shimmer cell.
+            let _ = execute!(
+                terminal.backend_mut(),
+                ratatui::crossterm::terminal::BeginSynchronizedUpdate
+            );
+            // Map to () so the CompletedFrame borrow of terminal is released
+            // before backend_mut() is used for EndSynchronizedUpdate.
+            let draw_result = terminal.draw(|frame| ui::draw(frame, app)).map(|_| ());
+            let _ = execute!(
+                terminal.backend_mut(),
+                ratatui::crossterm::terminal::EndSynchronizedUpdate
+            );
+            draw_result?;
             dirty = false;
         }
 
