@@ -16,7 +16,6 @@
     "daemon": "node apps/daemon/src/main.ts",
     "tui": "cargo run --manifest-path apps/tui-rs/Cargo.toml",
     "cli:pack": "node scripts/cli-pack.ts",
-    "cli:platform": "node scripts/build-platform-pkg.ts",
     "cli:sim": "node scripts/cli-sim.ts"
   },
   "devDependencies": {

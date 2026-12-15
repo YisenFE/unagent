@@ -1,9 +1,10 @@
 # Publish the CLI to npm
 
-Procedure for publishing the `@unagent/cli` package (Node daemon bundles plus
-the platform Rust TUI binary). The first artifacts ship the darwin-arm64 binary;
-Linux and Windows packages are planned, so keep each publish platform-scoped and
-use a beta tag until the platform matrix is complete.
+Procedure for publishing the `@unagent/cli` package as a fat package: the Node
+daemon bundles in `dist/` plus every native TUI binary under
+`vendor/<platform>-<arch>/`. The first artifact ships darwin-arm64 only; the
+GitHub Actions matrix builds the other platforms and aggregates them into the
+same package before publishing. Use a beta tag until the full matrix is present.
 
 ## Preconditions
 
@@ -25,47 +26,38 @@ Verify the binary has no machine path:
 
 The count must be 0 (or only the neutral `/build/...` remapped paths).
 
-## 2. Build the main package and the platform package
+## 2. Place platform binaries and pack the fat package
 
-The launcher and daemon bundles are platform-independent; build them once:
+For each target, build the Rust binary with path remapping and place it at
+packages/cli/vendor/<platform>-<arch>/unagent-tui[.exe] (the local build copies
+the host binary automatically). The CI matrix uploads each binary and the
+release job downloads them into these vendor directories.
+
+Then build the platform-independent JS bundles and pack:
 
     pnpm cli:pack
 
-This writes packages/cli/unagent-cli-<version>.tgz containing only `dist/` and
-README (the native binary is not in the main package).
+This writes packages/cli/unagent-cli-<version>.tgz containing `dist/` and every
+`vendor/<platform>-<arch>/` binary currently present. The launcher selects the
+matching directory at runtime.
 
-Then build the optional platform package for the current host (repeat with
-`--platform/--arch` on each CI runner for the full matrix):
+Inspect the tarball before publishing and confirm the expected platforms:
 
-    pnpm cli:platform
-    # or: node scripts/build-platform-pkg.ts --platform darwin --arch arm64
+    tar -tzf packages/cli/unagent-cli-<version>.tgz | grep vendor
+    grep -raoI -iE "bytedance|bnpm|super-relay|/Users/" <(tar -xzf packages/cli/unagent-cli-<version>.tgz -O) | head
 
-This writes packages/cli/dist-platform/unagent-cli-<platform>-<arch>-<version>.tgz
-containing only the native binary under `bin/`. The main package declares
-optionalDependencies on `@unagent/cli-<platform>-<arch>`; npm installs only the
-matching one.
+Expect the intended vendor directories and no internal host, personal home path
+or token. A darwin-arm64-only package is fine for the first beta; add the other
+targets as CI lands them.
 
-Inspect both tarballs before publishing:
-
-    tar -tzf packages/cli/unagent-cli-<version>.tgz
-    tar -tzf packages/cli/dist-platform/unagent-cli-darwin-arm64-<version>.tgz
-    grep -raoI -iE "bytedance|bnpm|super-relay|/Users/" <(tar -xzf <tgz> -O) | head
-
-Expect no internal host, personal home path or token.
-
-## 3. Publish platform package first, then the main package
-
-Publish the native platform package BEFORE the main package so the optional
-dependency resolves:
+## 3. Publish the single fat package
 
     npm login --registry=https://registry.npmjs.org
-    npm publish packages/cli/dist-platform/unagent-cli-darwin-arm64-<version>.tgz --registry=https://registry.npmjs.org --access public --tag beta
     npm publish packages/cli/unagent-cli-<version>.tgz --registry=https://registry.npmjs.org --access public --tag beta
 
-Add `--otp=......` if the account requires 2FA. Both packages carry
-publishConfig with the public registry/access; passing `--registry` explicitly
-still avoids the machine default internal registry. CI later runs the matrix and
-publishes each `@unagent/cli-<platform>-<arch>` before the main package.
+Add `--otp=......` if the account requires 2FA. The package publishConfig sets
+the public registry/access; passing `--registry` explicitly still avoids the
+machine default internal registry. There is only one package to publish.
 
 ## 4. Verify from a clean directory
 
@@ -85,8 +77,8 @@ After multi-platform binaries and a stable release are ready:
 
 - Bump `version` in packages/cli/package.json before each publish; npm rejects
 republishing the same version.
-- The main npm package does not include tests, source or the native binary;
-its `files` allowlist is `dist` + README. The binary ships in the matching
-optional `@unagent/cli-<platform>-<arch>` package.
+- The npm package includes `dist`, `vendor` and README per the `files`
+allowlist; tests/source are excluded. Every supported platform binary is bundled
+into the same fat package under `vendor/<platform>-<arch>/`.
 - Do not publish from a machine whose default registry is internal without the
 explicit public `--registry`; otherwise the package may go to the internal mirror.

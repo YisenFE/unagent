@@ -9,7 +9,7 @@
 // package's dependencies; only @unagent/* workspace sources are bundled.
 
 import { build } from 'esbuild';
-import { chmodSync, copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,27 +19,6 @@ const cliRoot = resolve(here, '..');
 const repoRoot = resolve(cliRoot, '../..');
 const dist = join(cliRoot, 'dist');
 await mkdir(dist, { recursive: true });
-
-// Keep every @unagent/cli-<platform>-<arch> optional dependency pinned to the
-// main package version, so a release only bumps "version" in package.json.
-const packageJsonPath = join(cliRoot, 'package.json');
-const cliManifest = JSON.parse(readFileSync(packageJsonPath, 'utf8')) as {
-  version: string;
-  optionalDependencies?: Record<string, string>;
-};
-if (cliManifest.optionalDependencies) {
-  let changed = false;
-  for (const [name, range] of Object.entries(cliManifest.optionalDependencies)) {
-    if (name.startsWith('@unagent/cli-') && range !== cliManifest.version) {
-      cliManifest.optionalDependencies[name] = cliManifest.version;
-      changed = true;
-    }
-  }
-  if (changed) {
-    writeFileSync(packageJsonPath, JSON.stringify(cliManifest, null, 2) + '\n');
-    console.log('[cli] aligned optional platform dependency versions to ' + cliManifest.version);
-  }
-}
 
 // Externalize every bare third-party specifier (including subpaths) while
 // bundling the @unagent/* workspace sources and relative imports.

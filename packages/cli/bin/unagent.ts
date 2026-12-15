@@ -11,39 +11,19 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createRequire } from 'node:module';
 
 const packageRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const platform = process.platform;
 const arch = process.arch;
 const exeName = platform === 'win32' ? 'unagent-tui.exe' : 'unagent-tui';
-const platformPackage = `@unagent/cli-${platform}-${arch}`;
+// The fat npm package bundles every supported platform under
+// vendor/<platform>-<arch>/; the CI release job populates all of them.
 const vendorBinary = join(packageRoot, 'vendor', `${platform}-${arch}`, exeName);
-
-// Published installs get the native binary from the matching optional
-// platform package (e.g. @unagent/cli-darwin-arm64). Local self-contained
-// tarballs fall back to vendor/<platform>-<arch>/.
-function resolvePlatformPackageBinary(): string | undefined {
-  try {
-    const require = createRequire(import.meta.url);
-    const packageJson = require.resolve(platformPackage + '/package.json');
-    const candidate = join(dirname(packageJson), 'bin', exeName);
-    return existsSync(candidate) ? candidate : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-const binary =
-  process.env.UNAGENT_TUI_BIN ||
-  resolvePlatformPackageBinary() ||
-  (existsSync(vendorBinary) ? vendorBinary : undefined);
+const binary = process.env.UNAGENT_TUI_BIN || (existsSync(vendorBinary) ? vendorBinary : undefined);
 
 if (!binary) {
-  const hint =
-    'no native TUI binary for ' + platform + '/' + arch + '. Install the optional ' +
-    platformPackage + ' package, or set UNAGENT_TUI_BIN to a built binary. ' +
-    '(looked for the platform package and ' + vendorBinary + ')';
+  const hint = 'no native TUI binary for ' + platform + '/' + arch + ' (looked in ' + vendorBinary + '). '
+    + 'This package may not include this platform yet; set UNAGENT_TUI_BIN to a built binary.';
   console.error('unagent: ' + hint);
   process.exit(1);
 }

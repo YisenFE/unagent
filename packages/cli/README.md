@@ -152,9 +152,9 @@ To install into your real global npm prefix instead, run
 - `dist/` — generated bundles (not committed).
 - `vendor/<platform>-<arch>/` — generated native TUI binary (not committed).
 
-Multi-platform distribution uses optional platform packages
-(`@unagent/cli-darwin-arm64`, `@unagent/cli-linux-x64`, ...). `pnpm cli:platform`
-builds the package for the current host (or a passed `--platform/--arch`); the
-main launcher resolves the matching optional package and falls back to
-`vendor/<platform>-<arch>/` for local tarballs. GitHub Actions will build and
-publish the platform matrix.
+Multi-platform distribution ships one fat `@unagent/cli` package: every native
+binary lives under `vendor/<platform>-<arch>/` and the launcher selects the
+current platform. The local build copies the host binary; GitHub Actions builds
+each target and aggregates the binaries into the release tarball. A separate
+`@unagent/cli-<platform>-<arch>` optional-package split remains a possible future
+optimization if the fat package becomes too large.
