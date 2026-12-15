@@ -66,6 +66,8 @@ Workspace naming: directory `plugins/<kebab-name>` → package `@unagent/plugin-
 | `plugins/store-jsonl` | `store` service: JSONL session event log under the data directory. |
 | `plugins/plugin-store-local` | `pluginStore`: immutable hashed storage of model-written plugins. |
 | `plugins/plugin-runner-node` | `pluginRunner`: executes model-written plugins in a sandboxed child Node process (`src/child.ts`; bundled to `dist/child.mjs` for the npm CLI). |
+| `plugins/memory-local` | Local file-backed cross-session memory: `memory_list/search/read/save/forget/note` tools and `/memory` alias; user + project scopes (project isolated by a realpath Git-root/cwd hash), Markdown index/entries plus extraction/consolidation, proposal review, jobs/leases and a default-off scheduler. Details and on-disk layout in `plugins/memory-local/README.md`. |
+| `plugins/user-input` | `userInput`/`userInputInbox` services and the built-in `ask_human` tool: arrow-selectable questions with a free-text supplement; the Rust TUI renders the `ask_human` layout slot and routes the answer back through the inbox. |
 
 ## Change scenes
 
@@ -78,6 +80,8 @@ Workspace naming: directory `plugins/<kebab-name>` → package `@unagent/plugin-
 | Tool schema/behavior or tool pipeline hooks | the matching `plugins/tools-*` package + `packages/contracts/src/tool.ts` |
 | Workspace escape/symlink/sandbox/background-shell checks | `plugins/workspace-local/src/` |
 | Approval enforcement | `plugins/approval-auto`, `plugins/approval-client` |
+| Cross-session memory, extraction/consolidation, scope isolation | `plugins/memory-local/src/` + `plugins/memory-local/README.md` |
+| `ask_human` questions and the user-input inbox | `plugins/user-input/src/`, `apps/daemon/src/connection.ts`, `apps/tui-rs/src/ui.rs` |
 | Model providers, mapping, SSE, discovery | `plugins/model-anthropic`, `plugins/model-openai-compat`, `plugins/model-source-http` |
 | MCP servers/tools/OAuth | `plugins/mcp-client/src/` |
 | Skills `SKILL.md`, package installs, marketplace sources, project + user-global skill auto-discovery, `/create-skill` scaffolding | `plugins/packages-local/src/skills.ts`, `src/project-skills.ts`, `src/global-skills.ts`, `src/create-skill.ts`, `src/manager.ts` |

@@ -1,0 +1,74 @@
+# TUI (Rust/Ratatui)
+
+Scope: the sole terminal client `apps/tui-rs` (Rust + Ratatui) and its
+boundary with the Node daemon over JSON-RPC. The run/CLI surface is documented
+in `apps/tui-rs/README.md`; this page owns the render/state architecture and
+non-obvious traps.
+
+## Canonical files
+
+| File | Owns |
+| --- | --- |
+| `apps/tui-rs/src/main.rs` | CLI parsing (`parse_args`), terminal setup, the `run` event loop (`run`), input key handling (`handle_key`, `handle_user_input_key`), reader/reconnect threads, clipboard/open-url. |
+| `apps/tui-rs/src/ui.rs` | `draw` and every layout/widget: transcript, composer, plan, approval, ask_human slot, slash palette, command menu, status rows, agent panel/view. |
+| `apps/tui-rs/src/model.rs` | `App` state and event projection: rows, tool/running sets, plans, approvals, agents, composer/input, shimmer targets. Largest module. |
+| `apps/tui-rs/src/markdown.rs` | Markdown parsing/highlighting and width-aware wrapping for transcript rows. |
+| `apps/tui-rs/src/cursor_backend.rs` | `CoalescedCursorBackend`: coalesces diff + final composer `MoveTo` into one flush and suppresses ratatui per-frame `Show`. |
+| `apps/tui-rs/src/rpc.rs` | Typed JSON-RPC client and method/notification handling. |
+| `apps/tui-rs/src/transport.rs` | Unix socket / Windows named-pipe connect and framed streams. |
+| `apps/tui-rs/src/daemon.rs` | Socket-path resolution, daemon ensure/spawn, entry-candidate discovery. |
+| `apps/tui-rs/src/session_picker.rs`, `intro.rs` | Session chooser and first-run intro. |
+
+## Data flow
+
+1. `main::run` polls crossterm events and drains `ConnectionEvent` from the
+reader/reconnect threads into `App` (`model.rs`).
+2. Server events are projected into `App` rows/state; streaming deltas update
+transient text while durable events append rows.
+3. Each dirty frame calls `ui::draw` into a `Terminal<CoalescedCursorBackend>`;
+the diff is rendered, then the cursor is placed at the composer cell.
+4. Input keys mutate `App` and send RPC commands; replies/events flow back
+through the reader. The daemon domain owns the server side.
+
+## Non-obvious rules
+
+- Single hardware cursor. Do not draw a custom block caret in the buffer and
+do not toggle `Show`/`Hide` per frame; both cause flicker. The visible caret is
+the native blinking block with terminal default color.
+- The cursor coordinate at the composer cell also anchors CJK IME candidate
+windows, so keep `frame.set_cursor_position` on the composer geometry and keep
+the final `MoveTo` in the same flush as the diff (see `cursor_backend.rs` and
+the Rendering/caret section of `apps/tui-rs/README.md`).
+- Frames are wrapped in synchronized output (`ESC[?2026h/l`) so supporting
+terminals present the frame atomically; unsupported terminals ignore it.
+- Shimmer is per-character color interpolation over running tool names; the
+highlight target is the name span after the marker (nested rows have a `  | `
+prefix). Keep the ramp wide/slow enough that per-frame channel steps stay small.
+- Width/wrapping must account for CJK wide glyphs and the 2-cell marker.
+- Release binaries should be built with path remapping so build-machine paths
+do not ship (documented in `apps/tui-rs/README.md`).
+
+## Tests
+
+Rust unit/integration tests live alongside modules and are run with
+`cargo test --manifest-path apps/tui-rs/Cargo.toml`; `cargo clippy` and
+`cargo fmt --check` are the TUI gates. Many rendering/caret invariants are
+asserted in `ui.rs`/`cursor_backend.rs` unit tests using `TestBackend`.
+
+## Change scenes
+
+| Scene | Start at |
+| --- | --- |
+| Input/key handling, composer editing, key bindings | `apps/tui-rs/src/main.rs` (`handle_key`) + `model.rs` |
+| Layout, widgets, overlays, approval/ask_human slots | `apps/tui-rs/src/ui.rs` |
+| Event projection, rows, shimmer targets, agent state | `apps/tui-rs/src/model.rs` |
+| Markdown rendering/wrapping/highlight | `apps/tui-rs/src/markdown.rs` |
+| Cursor/flush/IME behavior | `apps/tui-rs/src/cursor_backend.rs` + `ui.rs` (`set_cursor_position`) |
+| RPC methods or reconnect | `apps/tui-rs/src/rpc.rs`, `main.rs` reader/reconnect |
+| Daemon bootstrap/socket path | `apps/tui-rs/src/daemon.rs`, `transport.rs`, `packages/protocol/src/paths.ts` |
+
+## Update triggers
+
+Update this doc when module boundaries, the frame/cursor flush strategy, the
+event-to-state projection, or the set of TUI gates changes; for RPC wire
+changes also update the daemon-rpc domain doc.

@@ -1,6 +1,6 @@
 # Daemon RPC, profile, and process lifecycle
 
-This domain owns the headless daemon (`apps/daemon`), its JSON-RPC contract and transport (`packages/protocol`), `settings.toml`/plugin-profile wiring, and the unix-socket and restart-safety machinery. The TypeScript TUI (`apps/tui`) was removed; the Rust client (`apps/tui-rs`) now owns the boundary client: `src/rpc.rs` (JSON-RPC), `src/transport.rs` (Unix socket / Windows pipe), `src/daemon.rs` (ensure/start the daemon) and `src/session_picker.rs`. The detailed `apps/tui/src/*` references later in this page describe the removed TypeScript implementation as design history. The build/settings stale-probe and TTY confirmation restart flow from `daemon-probe.ts`/`daemon-launcher.ts` is not yet ported: the Rust bootstrap starts a daemon only when none is reachable, so restart a stale daemon manually with `pnpm daemon`.
+This domain owns the headless daemon (`apps/daemon`), its JSON-RPC contract and transport (`packages/protocol`), `settings.toml`/plugin-profile wiring, and the unix-socket and restart-safety machinery. The TypeScript TUI (`apps/tui`) was removed; the Rust client (`apps/tui-rs`) owns the boundary client: `src/rpc.rs` (JSON-RPC), `src/transport.rs` (Unix socket / Windows pipe), `src/daemon.rs` (ensure/start the daemon) and `src/session_picker.rs`; see the TUI domain doc. The build/settings stale-probe and TTY confirmation restart flow is not ported: the Rust bootstrap starts a daemon only when none is reachable, so restart a stale daemon manually with `pnpm daemon`.
 
 ## Capabilities
 
@@ -28,7 +28,7 @@ Supporting settings modules: `settings-template.ts` (TOML template), `settings-w
 
 `packages/protocol/src/paths.ts` defines `unagentHome()` (`$UNAGENT_HOME`, else `~/.unAgent` via `HOME_DIR_NAME`), `settingsPath(home)` = `home/settings.toml`, and `defaultSocketPath(dataDir)` = `dataDir/daemon.sock`.
 
-In `apps/daemon/src/main.ts`: `home = unagentHome()`; `dataDir = resolve(--data-dir ?? home)`; socket = `resolve(--socket ?? defaultSocketPath(dataDir))`; settings file = `resolve(--settings ?? settingsPath(home))`. The settings file always resolves from `home`, while sessions/plugins/socket use `dataDir`. The TUI (`apps/tui/src/main.ts`) computes the same default socket from `unagentHome()`, launches entry `@unagent/daemon/main` with only `--socket <path>`, and appends daemon output to `<home>/daemon.log`.
+In `apps/daemon/src/main.ts`: `home = unagentHome()`; `dataDir = resolve(--data-dir ?? home)`; socket = `resolve(--socket ?? defaultSocketPath(dataDir))`; settings file = `resolve(--settings ?? settingsPath(home))`. The settings file always resolves from `home`, while sessions/plugins/socket use `dataDir`. The Rust TUI (`apps/tui-rs/src/daemon.rs`) computes the same default socket from `unagentHome()`, spawns the daemon entry with `--socket <path>`, and appends daemon output to `<home>/daemon.log`.
 
 ## RPC method vertical slice
 
@@ -59,7 +59,7 @@ Cautions when registering a built-in plugin:
 - **Build hash** — `computeBuildId(repoRoot)` in `packages/protocol/src/build.ts` returns a 16-char sha256 over sorted `.ts` files plus `package.json` under `packages`, `plugins`, `apps/daemon` (skipping `node_modules`, `test`, `.git`) and `pnpm-lock.yaml`. The daemon reports it in `ServerInfo.build`; the TUI computes it from the same checkout and compares in `staleReasons`.
 - **Settings hash** — `hashText` (same file) is a 16-char sha256 of the whole settings file for `ServerInfo.settings.hash`. `restartRequiredSettingsHash(path)` in `apps/daemon/src/settings-policy.ts` hashes `restartRequiredSettingsText`, which deletes the keys in `SESSION_RELOADABLE_SETTING_PATHS` (`agent.max_script_calls`, `agent.script_hint_after`) and stable-stringifies the rest, so TOML comments/order do not affect it. It returns `null` when the file cannot be read/parsed. Other keys, including `agent.max_steps` and approval/model config, stay restart-required.
 - **Session-reloadable script limits** — `main.ts` passes `session: resolveSessionConfig` to `createKernel`; this thunk re-reads settings for each **new** session and maps `max_script_calls` -> `maxScriptCalls` and `script_hint_after` -> `scriptHintEvery`. Already-running sessions keep `startupSessionConfig` (which also carries `maxContextTokens` from the selected model). The values are captured in the `session/created` event's `runtimeConfig`.
-- **Client comparison** — `staleReasons` in `apps/tui/src/daemon-probe.ts` flags build mismatch and settings drift. When a server omits `restartHash` (older daemon), it falls back to re-hashing the whole file against `ServerInfo.settings.hash`, preserving the conservative restart behavior.
+- **Client comparison** — the removed TypeScript TUI had a `staleReasons` build/settings comparison; it is not ported to the Rust client yet. The daemon still reports `build` and `settings.hash` in `ServerInfo`; a client can fall back to re-hashing the settings file against `ServerInfo.settings.hash` when `restartHash` is absent.
 
 ## Attachments and launcher restart safety
 
@@ -70,13 +70,7 @@ Server-side gate in `connection.ts`:
 - `daemon.status` returns `kernel.bus.status(...)` plus `attachedClients: attachments.clientCount`.
 - `daemon.shutdown` without `force: true` declines (`{ accepted: false, activeTurns, attachedClients }`) when `clientCount > 0`. If accepted, it calls `kernel.bus.canShutdown` and runs `control.shutdown` after a `20 ms` delay so the reply reaches the socket first.
 
-TUI orchestration boundary (TUI domain owns UI copy/prompts):
-
-- `apps/tui/src/daemon-probe.ts` `probeDaemon` opens a short JSON-RPC socket, sends `initialize` as client `unagent-launcher`, reads capabilities/`daemon.status`, and resolves a `DaemonProbe` exposing `shutdown(reason, force?)` (plus status/turn readers and `close`); the same module exports the pure `staleReasons(server, expectedBuild)` comparison that `daemon-launcher.ts` imports separately.
-- `apps/tui/src/daemon-launcher.ts` `ensureDaemon` is the single entry: if `canConnect` is false it spawns; otherwise it probes and, only when `staleReasons` is non-empty, plans a stop. `startDaemon` spawns `process.execPath [entry, ...args]` with `detached: true`, `child.unref()`, stdio appended to the log, waits up to `timeoutMs` (`10_000`) for `canConnect`, and on early exit rejects with the new log tail.
-- Stop planning: idle daemons take the RPC path; if `attachedClients > 0`, `confirmAttachedClients` must approve and the request uses `force: true`. Busy daemons wait `busyWaitMs` (`15_000`) for `activeTurns` to reach zero while refreshing client count, then ask `confirmInterrupt` before a signal stop; declining returns `{ status: 'stale', ... }` and leaves the old daemon running.
-- `apps/tui/src/daemon-process.ts` locates the pid via reported `server.pid` or `findDaemonPid` (`lsof -t <socket>` filtered by a `ps` command line containing `apps/daemon/src/main.ts`, so connected clients are not mistaken for the daemon), and `stopDaemonProcess` sends SIGTERM then SIGKILL after `5 s`.
-- `apps/tui/src/main.ts` wires both confirmation callbacks to a TTY `y/N` prompt via `askYesNo`; on non-TTY stdin they resolve false, so piped/scripted launches never interrupt turns or kick attached TUIs. The server-side `daemon.shutdown` check remains the enforcement boundary even if a caller skips the prompt.
+Client orchestration boundary: the Rust TUI (`apps/tui-rs/src/daemon.rs`) ensures a reachable daemon (spawns it detached with output to `daemon.log`) and calls `daemon.shutdown`; it does not implement the removed TypeScript TUI's stale-probe, attached-client/busy restart prompts, or pid/SIGTERM planning. The server-side `daemon.shutdown` check in `connection.ts` remains the enforcement boundary. See the TUI domain doc for the client side.
 
 ## Tests
 
@@ -89,14 +83,14 @@ TUI orchestration boundary (TUI domain owns UI copy/prompts):
 
 | Scene | Read / touch when |
 | --- | --- |
-| Add or change an RPC method or notification | `packages/protocol/src/methods.ts`, then `apps/daemon/src/connection.ts` handler -> `Kernel.bus` / session events, then `apps/tui/src/session-client.ts`; add a `Capability` if old clients must gate on it. |
+| Add or change an RPC method or notification | `packages/protocol/src/methods.ts`, then `apps/daemon/src/connection.ts` handler -> `Kernel.bus` / session events, then `apps/tui-rs/src/rpc.rs` + `model.rs`; add a `Capability` if old clients must gate on it. |
 | Change framing, errors, or protocol version | `packages/protocol/src/peer.ts`, `errors.ts`, `methods.ts` version constants; both daemon and TUI peers share this package. |
-| Change startup flags, `ServerInfo`, or control hooks | `apps/daemon/src/main.ts`, `server.ts`, `connection.ts` (`initialize`/`DaemonControl`), `methods.ts` `ServerInfo`, `apps/tui/src/daemon-probe.ts` and `daemon-launcher.ts`. |
+| Change startup flags, `ServerInfo`, or control hooks | `apps/daemon/src/main.ts`, `server.ts`, `connection.ts` (`initialize`/`DaemonControl`), `methods.ts` `ServerInfo`; client consume side in `apps/tui-rs/src/rpc.rs`. |
 | Add a built-in/default plugin or reorder the profile | `apps/daemon/src/profile.ts` (`BUILTIN_PLUGINS` + `defaultProfile`) and `apps/daemon/package.json`. |
 | Add or validate a `settings.toml` key | `apps/daemon/src/settings.ts` or the matching `settings-*.ts` / `*-settings.ts`, `settings-template.ts`; touch `settings-policy.ts` and `main.ts` `resolveSessionConfig` if the key is session-reloadable. |
-| Change build/settings staleness or restart prompts | `packages/protocol/src/build.ts`, `apps/daemon/src/settings-policy.ts` + `main.ts` info assembly, `apps/tui/src/daemon-probe.ts` `staleReasons`, `daemon-launcher.ts`. |
-| Change attachment counting or shutdown safety | `apps/daemon/src/attachments.ts`, `connection.ts` `daemon.status`/`daemon.shutdown`, `server.ts` wiring, `apps/tui/src/daemon-launcher.ts` / `daemon-process.ts`. |
-| Change home/dataDir/socket/log locations | `packages/protocol/src/paths.ts`, `apps/daemon/src/main.ts`, `apps/tui/src/main.ts`. |
+| Change build/settings staleness or restart prompts | `packages/protocol/src/build.ts`, `apps/daemon/src/settings-policy.ts` + `main.ts` info assembly. The Rust client does not yet implement the stale-probe/restart prompt. |
+| Change attachment counting or shutdown safety | `apps/daemon/src/attachments.ts`, `connection.ts` `daemon.status`/`daemon.shutdown`, `server.ts` wiring; the Rust client calls `daemon.shutdown` through `apps/tui-rs/src/rpc.rs`. |
+| Change home/dataDir/socket/log locations | `packages/protocol/src/paths.ts`, `apps/daemon/src/main.ts`, `apps/tui-rs/src/daemon.rs`. |
 | Change snapshot projection or replay threshold | `packages/kernel/src/session/snapshot.ts`, `connection.ts` `attach` / `RESYNC_THRESHOLD`, `SessionClient` snapshot handling. |
 
 ## Update triggers
