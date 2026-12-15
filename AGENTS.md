@@ -128,14 +128,34 @@ Vitest includes:
 Prefer colocated package tests. Use `@unagent/testkit` (`FakeModel`,
 `say(...)`, `testProfile`) for kernel/plugin flows instead of real models.
 
-When changing behavior:
+**Test policy: protect core flows, not coverage counts.** Unit tests exist to
+keep the core agent loop working; they are not a default requirement for every
+change. Do not add new unit tests for peripheral/plugin-only or low-risk
+changes, and never commit redundant or low-value tests.
 
-- add a regression test that fails without the fix when practical
+Core flows that warrant focused regression tests when touched:
+
+- session/turn lifecycle, the model/tool pipeline and command routing
+- the JSONL event log, resume and crash recovery
+- daemon RPC/session services and protocol/contracts/path handling
+- model provider calls and model-name/switching behavior
+- approval/sandbox and other enforcement boundaries
+- TUI rendering/caret/input paths and root acceptance tests
+
+For a non-core change (one plugin feature, docs, copy, styling or a helper),
+use the smallest verification that proves it works: the relevant existing test
+run, a focused smoke/acceptance check, or manual verification. Add a test only
+when it guards a real regression risk or core behavior. Prefer one high-value
+test over many overlapping cases; remove duplicate tests and tests that only
+encode internal-only fixtures.
+
+When you do add tests:
+
+- use `@unagent/testkit` (`FakeModel`, `say(...)`, `testProfile`) instead of real models
 - test public behavior rather than private implementation details
-- cover invalid input, missing files, denial/interruption, and cleanup where relevant
+- cover invalid input, missing files, denial/interruption and cleanup where relevant
 - for filesystem/process tests, create temp directories and clean them up
-- for TUI changes, add or update view/screen/interaction tests
-- for daemon/protocol changes, update daemon tests and any client/projection tests
+- for core TUI/daemon/protocol changes, update the relevant view/RPC/projection tests
 
 Some TUI/process integration tests are intentionally slow. If a full run reports
 one timeout, rerun that test file in isolation before changing unrelated code;
