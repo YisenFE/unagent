@@ -86,11 +86,12 @@ explicit public `--registry`; otherwise the package may go to the internal mirro
 ## Automated release (GitHub Actions)
 
 `.github/workflows/release.yml` builds the native binary on a matrix of
-`macos-14` (darwin-arm64), `macos-13` (darwin-x64), `ubuntu-latest` (linux-x64),
-`ubuntu-24.04-arm` (linux-arm64) and `windows-latest` (win32-x64), aggregates the
-artifacts into one fat `@unagent/cli` tarball, and uploads it. It builds only on
-`v*` tags or `workflow_dispatch`; the publish job runs only for a tag or when the
-dispatch `publish` input is true.
+`macos-14` (darwin-arm64), `macos-13` (darwin-x64), `ubuntu-latest` (linux-x64)
+and `windows-latest` (win32-x64), aggregates the artifacts into one fat
+`@unagent/cli` tarball, and uploads it. linux-arm64 is intentionally omitted for
+now (add `ubuntu-24.04-arm` or an aarch64 cross compile when needed). It builds only
+on `v*` tags or `workflow_dispatch`; the publish job runs only for a tag or when
+the dispatch `publish` input is true.
 
 One-time setup:
 
@@ -101,5 +102,5 @@ as the GitHub repository secret `NPM_TOKEN`.
 GitHub Release. For a manual beta, run the workflow from the Actions tab with
 `tag=beta` and `publish=true`.
 
-Public repositories get free standard-runner minutes; the arm Linux runner may be
-a larger/billed runner, so replace it with a cross compile if cost matters.
+Public repositories get free standard-runner minutes for the current matrix.
+Add linux-arm64 later via the ARM runner or an aarch64 cross compile.
