@@ -82,3 +82,24 @@ allowlist; tests/source are excluded. Every supported platform binary is bundled
 into the same fat package under `vendor/<platform>-<arch>/`.
 - Do not publish from a machine whose default registry is internal without the
 explicit public `--registry`; otherwise the package may go to the internal mirror.
+
+## Automated release (GitHub Actions)
+
+`.github/workflows/release.yml` builds the native binary on a matrix of
+`macos-14` (darwin-arm64), `macos-13` (darwin-x64), `ubuntu-latest` (linux-x64),
+`ubuntu-24.04-arm` (linux-arm64) and `windows-latest` (win32-x64), aggregates the
+artifacts into one fat `@unagent/cli` tarball, and uploads it. It builds only on
+`v*` tags or `workflow_dispatch`; the publish job runs only for a tag or when the
+dispatch `publish` input is true.
+
+One-time setup:
+
+1. Add an npm Granular Access Token (publish + bypass 2FA, scoped to `@unagent`)
+as the GitHub repository secret `NPM_TOKEN`.
+2. Keep `packages/cli/package.json` `version` aligned with the `v<version>` tag.
+3. Push a tag such as `v0.1.1`; the workflow publishes to `latest` and creates a
+GitHub Release. For a manual beta, run the workflow from the Actions tab with
+`tag=beta` and `publish=true`.
+
+Public repositories get free standard-runner minutes; the arm Linux runner may be
+a larger/billed runner, so replace it with a cross compile if cost matters.
