@@ -118,7 +118,7 @@ export const modelEntries = (settings: Settings, only?: string): ModelEntrySpec[
  */
 export const discoveryPluginEntries = (dataDir: string, settings: Settings): PluginEntry[] => {
   // Only the plugin the session starts on: a model from another plugin cannot resume a
-  // conversation whose history holds that plugin's `message.raw` (see docs/model-switching.md, P4).
+  // conversation whose history holds that plugin's `message.raw` (model-switch resume rule).
   const wanted = selectedModel(settings).plugin;
   const providers = (settings.providers ?? []).filter((entry) => entry.discover && entry.plugin === wanted);
   if (providers.length === 0) return [];

@@ -1,16 +1,19 @@
+# Dependencies and build output
 node_modules/
-.unagent/
-coverage/
-*.log
-.DS_Store
-
-# Local design notes / research; kept on disk but not tracked.
-docs/
-
-# Packaged npm tarballs and build outputs (packages/cli ignores its own too).
-*.tgz
 **/dist/
 **/vendor/
+apps/tui-rs/target/
+coverage/
+
+# Packaged npm tarballs
+*.tgz
+
+# Local runtime state and logs
+.unagent/
+*.log
+
+# Local design notes / research (kept on disk, never tracked)
+docs/
 
 # Local secrets and environment files
 .env
@@ -19,3 +22,13 @@ docs/
 *.pem
 *.key
 settings.toml
+
+# Agent scratch / temporary working directories. Do not commit these unless
+# the user explicitly asks.
+.tmp/
+.tmp-*/
+.scratch/
+scratch/
+
+# OS files
+.DS_Store
