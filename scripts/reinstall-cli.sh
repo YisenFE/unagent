@@ -61,7 +61,9 @@ if [[ "$KILL_RUNNING" -eq 1 ]]; then
 
   # Prefer the precise socket owner for the active home.
   if command -v lsof >/dev/null 2>&1 && [[ -S "$SOCKET" ]]; then
-    PIDS="$(lsof -t -U "$SOCKET" 2>/dev/null | sort -u || true)"
+    # `-a` is required: otherwise `-U` ORs with the path and lists every Unix
+    # socket holder on macOS/Linux instead of only this socket's owner.
+    PIDS="$(lsof -a -t -U "$SOCKET" 2>/dev/null | sort -u || true)"
     if [[ -n "$PIDS" ]]; then
       # shellcheck disable=SC2086
       kill $PIDS 2>/dev/null || true
