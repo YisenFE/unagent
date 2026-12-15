@@ -25,28 +25,47 @@ Verify the binary has no machine path:
 
 The count must be 0 (or only the neutral `/build/...` remapped paths).
 
-## 2. Pack the tarball
+## 2. Build the main package and the platform package
+
+The launcher and daemon bundles are platform-independent; build them once:
 
     pnpm cli:pack
 
-This bundles the daemon/launcher with esbuild, copies the release binary into
-packages/cli/vendor/darwin-arm64 and writes packages/cli/unagent-cli-<version>.tgz.
-Inspect the tarball before publishing:
+This writes packages/cli/unagent-cli-<version>.tgz containing only `dist/` and
+README (the native binary is not in the main package).
+
+Then build the optional platform package for the current host (repeat with
+`--platform/--arch` on each CI runner for the full matrix):
+
+    pnpm cli:platform
+    # or: node scripts/build-platform-pkg.ts --platform darwin --arch arm64
+
+This writes packages/cli/dist-platform/unagent-cli-<platform>-<arch>-<version>.tgz
+containing only the native binary under `bin/`. The main package declares
+optionalDependencies on `@unagent/cli-<platform>-<arch>`; npm installs only the
+matching one.
+
+Inspect both tarballs before publishing:
 
     tar -tzf packages/cli/unagent-cli-<version>.tgz
-    grep -raoI -iE "bytedance|bnpm|super-relay|/Users/" <(tar -xzf packages/cli/unagent-cli-<version>.tgz -O) | head
+    tar -tzf packages/cli/dist-platform/unagent-cli-darwin-arm64-<version>.tgz
+    grep -raoI -iE "bytedance|bnpm|super-relay|/Users/" <(tar -xzf <tgz> -O) | head
 
-Expect no internal host, personal home path or token. `pnpm check:docs` and the
-privacy scans cover the tracked source; the tarball itself must be re-checked.
+Expect no internal host, personal home path or token.
 
-## 3. Publish to the public registry
+## 3. Publish platform package first, then the main package
+
+Publish the native platform package BEFORE the main package so the optional
+dependency resolves:
 
     npm login --registry=https://registry.npmjs.org
+    npm publish packages/cli/dist-platform/unagent-cli-darwin-arm64-<version>.tgz --registry=https://registry.npmjs.org --access public --tag beta
     npm publish packages/cli/unagent-cli-<version>.tgz --registry=https://registry.npmjs.org --access public --tag beta
 
-Add `--otp=......` if the account requires 2FA. The package publishConfig already
-sets the public registry and access, but passing `--registry` explicitly avoids
-the machine default internal registry.
+Add `--otp=......` if the account requires 2FA. Both packages carry
+publishConfig with the public registry/access; passing `--registry` explicitly
+still avoids the machine default internal registry. CI later runs the matrix and
+publishes each `@unagent/cli-<platform>-<arch>` before the main package.
 
 ## 4. Verify from a clean directory
 
@@ -66,7 +85,8 @@ After multi-platform binaries and a stable release are ready:
 
 - Bump `version` in packages/cli/package.json before each publish; npm rejects
 republishing the same version.
-- The npm package does not include tests or source; only `dist`, `vendor`,
-`README.md` per the `files` allowlist.
+- The main npm package does not include tests, source or the native binary;
+its `files` allowlist is `dist` + README. The binary ships in the matching
+optional `@unagent/cli-<platform>-<arch>` package.
 - Do not publish from a machine whose default registry is internal without the
 explicit public `--registry`; otherwise the package may go to the internal mirror.

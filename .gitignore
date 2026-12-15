@@ -7,6 +7,7 @@ coverage/
 
 # Packaged npm tarballs
 *.tgz
+packages/cli/dist-platform/
 
 # Local runtime state and logs
 .unagent/

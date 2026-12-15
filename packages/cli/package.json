@@ -8,9 +8,15 @@
   },
   "files": [
     "dist",
-    "vendor",
     "README.md"
   ],
+  "optionalDependencies": {
+    "@unagent/cli-darwin-arm64": "0.1.0",
+    "@unagent/cli-darwin-x64": "0.1.0",
+    "@unagent/cli-linux-x64": "0.1.0",
+    "@unagent/cli-linux-arm64": "0.1.0",
+    "@unagent/cli-win32-x64": "0.1.0"
+  },
   "engines": {
     "node": ">=20"
   },
