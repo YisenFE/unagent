@@ -131,7 +131,7 @@ export class SessionManager {
     return this.open(options.cwd, options.profile ?? 'default', { depth: 0 });
   }
 
-  /** Creates and starts a child session for a subagent call. See docs/plugin-architecture.md, "multiagent@1". */
+  /** Creates and starts a child session for a subagent call. See .agents/domains/kernel-runtime/index.md (agent tree). */
   private async openChild(parent: Session, callId: CallId, plan: ChildPlan): Promise<Session> {
     const child = await this.open(plan.cwd, plan.kind, {
       parent: { sessionId: parent.id, callId }, name: plan.name, depth: plan.depth, tools: plan.tools, kind: plan.kind, composition: plan.composition,
@@ -183,8 +183,8 @@ export class SessionManager {
 
   /**
    * Loads a session from the store and closes anything a crash left open
-   * (see docs/architecture.md, "Recovery"). A session already loaded in this
-   * process is returned as is.
+   * (recovery boundary; see .agents/domains/kernel-runtime/index.md). A session
+   * already loaded in this process is returned as is.
    */
   async resume(id: SessionId): Promise<{ session: Session; recovery: RecoveryResult | null }> {
     const loaded = this.get(id);
