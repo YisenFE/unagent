@@ -9,7 +9,7 @@ const MODELS = `
 [selected_model]
 name = "example"
 
-[models.seed]
+[models.example]
 description = "Cheap; good for research and summaries."
 base_url = "https://relay.example"
 model = "example/model"
@@ -53,7 +53,7 @@ describe('[models.*] and [selected_model]', () => {
   });
 
   it('offers the catalog for one model and no extras, and accepts the short selected_model form', () => {
-    const one = parse('selected_model = "example"\n[models.seed]\nbase_url = "https://x"\nmodel = "m"\napi_key_env = "K"\n');
+    const one = parse('selected_model = "example"\n[models.example]\nbase_url = "https://x"\nmodel = "m"\napi_key_env = "K"\n');
     expect(one.selectedModel).toBe('example');
     const catalog = agentCatalog(one, BUILTIN_PLUGINS);
     expect(catalog?.models?.map((model) => model.name)).toEqual(['example']);
@@ -88,7 +88,7 @@ describe('[models.*] and [selected_model]', () => {
   });
 
   it('points an old [subagents] table to the new tables instead of ignoring it', () => {
-    expect(() => parse('[subagents.model.seed]\nmodel = "x"\n[models.a]\nmodel = "y"\n')).toThrow(/\[subagents\] was replaced: put each model in its own \[models.<name>\] table/);
+    expect(() => parse('[subagents.model.example]\nmodel = "x"\n[models.a]\nmodel = "y"\n')).toThrow(/\[subagents\] was replaced: put each model in its own \[models.<name>\] table/);
   });
 
   it('is checked when the kernel loads: a missing key fails at startup, not when the model picks the entry', async () => {

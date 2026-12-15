@@ -71,8 +71,12 @@ pub fn daemon_entry_candidates(exe: &Path, cwd: &Path) -> Vec<PathBuf> {
             candidates.push(PathBuf::from(entry));
         }
     }
-    // Most reliable under cargo: CARGO_MANIFEST_DIR is apps/tui-rs, so the
-    // sibling daemon entry is ../daemon/src/main.ts.
+    // Most reliable under cargo run: CARGO_MANIFEST_DIR is apps/tui-rs, so the
+    // sibling daemon entry is ../daemon/src/main.ts. This compile-time absolute
+    // path is only embedded in debug builds; release artifacts rely on the
+    // executable-relative candidates below (and the packaged launcher sets
+    // UNAGENT_DAEMON_ENTRY), so no build-machine path ships in the binary.
+    #[cfg(debug_assertions)]
     candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../daemon/src/main.ts"));
     let exe_dir = exe
         .parent()

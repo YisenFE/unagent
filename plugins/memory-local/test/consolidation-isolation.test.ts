@@ -123,18 +123,18 @@ describe('consolidation redaction', () => {
     await fixture.store.entries.create({
       scope: 'user',
       title: 'Secret setup',
-      body: 'Use api_key: abcdefghijklmnop123456 for the service',
+      body: 'Use api_key: test-dummy-000000000000000000 for the service',
     });
     const outcome = await runConsolidation(fixture.deps, { scope: 'user' }, { force: true, manual: true, createProposals: false });
     expect(outcome).toMatchObject({ status: 'completed', fallback: true });
     const summary = await fixture.store.fs.readText(['USER_SUMMARY.md']);
     expect(summary).toContain('[REDACTED]');
-    expect(summary).not.toContain('abcdefghijklmnop123456');
+    expect(summary).not.toContain('test-dummy-000000000000000000');
   });
 
   it('redacts model-generated summaries and proposal drafts before persistence', async () => {
     const fixture = await setup();
-    const secret = 'sk-abcdefghijklmnop123456';
+    const secret = 'sk-test-dummy-000000000000000000';
     fixture.deps.model = new FakeModel([say(JSON.stringify({
       userSummary: `Remember token ${secret}`,
       proposals: [{

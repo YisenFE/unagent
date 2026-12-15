@@ -20,7 +20,7 @@ describe('modelNameFor', () => {
   });
 
   it('legacyModelNameFor reproduces the old 32-char truncated alias', () => {
-    expect(legacyModelNameFor('model_api/example-serving-test-20261128')).toBe('model-api-example-serving-t-9x4');
+    expect(legacyModelNameFor('model_api/example-serving-test-20261128')).toBe('model-api-example-serving-te-iz5');
     expect(legacyModelNameFor('model_api/example-serving-t-9x4')).toBe('model-api-example-serving-t-9x4');
   });
 });

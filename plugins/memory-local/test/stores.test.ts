@@ -116,7 +116,7 @@ describe('JobStore leases and retries', () => {
 describe('redactSecrets', () => {
   it('redacts common credentials', () => {
     const redacted = redactSecrets([
-      'API_KEY=abcdefghijklmnop123456',
+      'API_KEY=test-dummy-000000000000000000',
       'password: hunter2-secret',
       'Authorization: Bearer abcdefghijklmnopqrstuvwxyz123456',
       'postgres://alice:supersecret@db.example.com/app',
@@ -124,7 +124,7 @@ describe('redactSecrets', () => {
     expect(redacted).toContain('[REDACTED');
     expect(redacted).not.toContain('hunter2-secret');
     expect(redacted).not.toContain('supersecret');
-    expect(redacted).not.toContain('abcdefghijklmnop123456');
+    expect(redacted).not.toContain('test-dummy-000000000000000000');
   });
 });
 

@@ -46,10 +46,9 @@ const normalizeModelId = (id: string): string =>
 
 /**
  * A vendor id as a `/model` name: lowercase letters, digits and dashes. The whole
- * id is preserved; there is no length cap. Truncating long ids used to make
- * distinct models collapse onto one name: `model_api/example-serving-test-20261128`
- * was shortened to `model-api-example-serving-t-9x4`, exactly the name of
- * `model_api/example-serving-t-9x4`.
+ * id is preserved; there is no length cap. The pre-0.1 rule truncated long ids
+ * to a 32-char prefix plus a hash tail, which could make distinct models
+ * collapse onto one name; {@link legacyModelNameFor} still reads those old names.
  */
 export const modelNameFor = (id: string): string => {
   const cleaned = normalizeModelId(id);

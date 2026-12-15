@@ -174,7 +174,7 @@ describe('switching the model of a session', () => {
   it('resumes a session pinned to a legacy truncated alias via its raw id', async () => {
     const beta = new FakeModel([say('before'), say('after')]);
     const longId = 'model_api/example-serving-test-20261128';
-    const legacyAlias = 'model-api-example-serving-t-9x4';
+    const legacyAlias = 'model-api-example-serving-te-iz5';
     // Old daemon: the long id was published under the truncated alias name.
     const first = await boot({
       model: beta,
