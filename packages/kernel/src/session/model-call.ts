@@ -7,6 +7,7 @@ import {
   type AssistantMessage,
   type CompactProgress,
   type ContextCompactor,
+  type FinishReason,
   type PromptSection,
   type ProviderBlocks,
   type SessionApprovalPolicy,
@@ -167,7 +168,7 @@ const buildRequest = async (env: ModelCallEnv): Promise<ModelRequest> => {
 };
 
 type Streamed =
-  | { kind: 'done'; text: string; reasoning: string; toolCalls: ToolCall[]; raw: ProviderBlocks | undefined }
+  | { kind: 'done'; text: string; reasoning: string; toolCalls: ToolCall[]; raw: ProviderBlocks | undefined; finishReason: FinishReason | undefined }
   | { kind: 'interrupted'; text: string; reasoning: string }
   | { kind: 'failed'; error: string; text: string };
 
@@ -177,10 +178,12 @@ const stream = async (env: ModelCallEnv, request: ModelRequest, step: number, si
   const toolCalls: ToolCall[] = [];
   let usage: TokenUsage | undefined;
   let raw: ProviderBlocks | undefined;
+  let finishReason: FinishReason | undefined;
   try {
     for await (const event of env.scope.get('model').stream(request, signal)) {
       if (signal.aborted) break;
       if (event.type === 'usage') usage = toUsage(event);
+      else if (event.type === 'finish') finishReason = event.reason;
       else if (event.type === 'reasoning.delta') {
         reasoning += event.text;
         env.onReasoning(env.turnId, event.text);
@@ -201,7 +204,7 @@ const stream = async (env: ModelCallEnv, request: ModelRequest, step: number, si
     if (usage !== undefined) await env.append({ type: 'model/usage', turnId: env.turnId, step, usage });
   }
   if (signal.aborted) return { kind: 'interrupted', text, reasoning };
-  return { kind: 'done', text, reasoning, toolCalls, raw };
+  return { kind: 'done', text, reasoning, toolCalls, raw, finishReason };
 };
 
 /** Reads the optional compactor without throwing when its contract is wrong. */
@@ -242,6 +245,73 @@ const trySalvage = async (env: ModelCallEnv, estimate: number, signal: AbortSign
 };
 
 /**
+ * Last provider-reported prompt size, i.e. the real tokenizer count of the
+ * previous request. The char estimate can under-count dense code/CJK contexts
+ * by ~10–15%, which would push the ratio trigger past the model's usable
+ * window, so the observed count is the authoritative pressure signal.
+ */
+const latestObservedInput = (events: readonly SessionEvent[]): number | undefined => {
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const event = events[i];
+    if (event?.type === 'model/usage' && typeof event.usage.input === 'number' && event.usage.input > 0) {
+      return event.usage.input;
+    }
+  }
+  return undefined;
+};
+
+/** A terminal reply with neither answer text nor tool calls is a degenerate stop (often a long-context truncation). */
+const isEmptyTerminal = (message: AssistantMessage): boolean =>
+  message.text.trim() === '' && message.toolCalls.length === 0;
+
+interface RecoveryDeps {
+  state: { attempted: boolean };
+  compactor: ContextCompactor | undefined;
+  /** Best available token pressure for this request (estimate or observed usage). */
+  pressure: number;
+}
+
+/**
+ * Runs one step and recovers from a degenerate empty terminal reply exactly
+ * once. An empty reply (reasoning fragment only, no text or tool call) is the
+ * long-context failure mode the manual /compact fixes, so the recovery runs the
+ * same salvage once per turn; when salvage is unavailable or changes nothing it
+ * retries the identical request once for a transient provider stop. A second
+ * empty reply is a failure so the turn never ends silently with only reasoning.
+ */
+const streamWithRecovery = async (
+  env: ModelCallEnv,
+  request: ModelRequest,
+  step: number,
+  signal: AbortSignal,
+  deps: RecoveryDeps,
+): Promise<StepOutcome> => {
+  const outcome = await streamStep(env, request, step, signal);
+  if (outcome.kind !== 'message' || !isEmptyTerminal(outcome.message)) return outcome;
+
+  const { state, compactor, pressure } = deps;
+  if (!state.attempted && compactor !== undefined) {
+    state.attempted = true;
+    // The empty reply's own usage now records the real prompt size, so prefer it for the keep-pressure choice.
+    const salvagePressure = Math.max(pressure, latestObservedInput(env.events()) ?? 0);
+    const salvaged = await trySalvage(env, salvagePressure, signal);
+    if (salvaged) {
+      const rebuilt = await buildRequest(env);
+      if (estimateTokens(rebuilt) <= env.maxContextTokens) {
+        const retry = await streamStep(env, rebuilt, step, signal);
+        if (retry.kind === 'message' && isEmptyTerminal(retry.message)) return failEmptyStep(env, step, retry.message);
+        return retry;
+      }
+      return failStep(env, env.turnId, step, estimateTokens(rebuilt));
+    }
+  }
+
+  const retry = await streamStep(env, request, step, signal);
+  if (retry.kind === 'message' && isEmptyTerminal(retry.message)) return failEmptyStep(env, step, retry.message);
+  return retry;
+};
+
+/**
  * Sends one model request and logs what the step produced: usage, then the
  * message, the partial message of an interrupted stream, or the failed attempt.
  */
@@ -249,29 +319,41 @@ export const runModelStep = async (env: ModelCallEnv, step: number, signal: Abor
   const { turnId } = env;
   const request = await buildRequest(env);
   const estimate = estimateTokens(request);
+  const observedInput = latestObservedInput(env.events());
+  // The char estimate under-counts dense contexts; never trigger later than the real last usage.
+  const pressure = Math.max(estimate, observedInput ?? 0);
   const overLimit = estimate > env.maxContextTokens;
   const compactor = getCompactor(env);
   const ratio = compactor?.triggerRatio ?? 1;
   const highWater = ratio > 0 && ratio <= 1 ? env.maxContextTokens * ratio : env.maxContextTokens;
   // Automatic salvage: once per turn, either over the hard limit or past the compactor's high-water mark.
   const state = env.salvageState ?? { attempted: false };
-  if (!state.attempted && compactor !== undefined && (overLimit || estimate > highWater)) {
+  if (!state.attempted && compactor !== undefined && (overLimit || pressure > highWater)) {
     state.attempted = true;
-    const salvaged = await trySalvage(env, estimate, signal);
+    const salvaged = await trySalvage(env, pressure, signal);
     if (salvaged) {
       const rebuilt = await buildRequest(env);
       const rebuiltEstimate = estimateTokens(rebuilt);
-      if (rebuiltEstimate <= env.maxContextTokens) return streamStep(env, rebuilt, step, signal);
-      return failStep(env, turnId, step, rebuiltEstimate);
+      if (rebuiltEstimate > env.maxContextTokens) return failStep(env, turnId, step, rebuiltEstimate);
+      return streamWithRecovery(env, rebuilt, step, signal, { state, compactor, pressure });
     }
+    if (overLimit) return failStep(env, turnId, step, estimate);
+  } else if (overLimit) {
+    return failStep(env, turnId, step, estimate);
   }
-  if (overLimit) return failStep(env, turnId, step, estimate);
-  return streamStep(env, request, step, signal);
+  return streamWithRecovery(env, request, step, signal, { state, compactor, pressure });
 };
 
 const failStep = async (env: ModelCallEnv, turnId: TurnId, step: number, estimate: number): Promise<StepOutcome> => {
   const error = `request is about ${estimate} tokens, above the ${env.maxContextTokens} token limit`;
   await env.append({ type: 'model/attempt', turnId, step, error, partialText: '' });
+  return { kind: 'failed', error };
+};
+
+const failEmptyStep = async (env: ModelCallEnv, step: number, message: AssistantMessage): Promise<StepOutcome> => {
+  const stopped = message.finishReason === undefined ? '' : ` (finish_reason: ${message.finishReason})`;
+  const error = `model returned no answer or tool call, only reasoning${stopped}; the context may be too large — run /compact and retry`;
+  await env.append({ type: 'model/attempt', turnId: env.turnId, step, error, partialText: '' });
   return { kind: 'failed', error };
 };
 
@@ -290,7 +372,8 @@ const streamStep = async (env: ModelCallEnv, request: ModelRequest, step: number
     await env.append({ type: 'model/attempt', turnId, step, error: result.error, partialText: result.text });
     return { kind: 'failed', error: result.error };
   }
-  const message = withRaw(withReasoning({ text: result.text, toolCalls: result.toolCalls }, result.reasoning), result.raw);
+  const message: AssistantMessage = withRaw(withReasoning({ text: result.text, toolCalls: result.toolCalls }, result.reasoning), result.raw);
+  if (result.finishReason !== undefined) message.finishReason = result.finishReason;
   await env.append({ type: 'model/message', turnId, step, message, partial: false });
   return { kind: 'message', message };
 };

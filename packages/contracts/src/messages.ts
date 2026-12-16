@@ -1,4 +1,5 @@
 import type { CallId, JsonObject, JsonValue } from './ids.ts';
+import type { FinishReason } from './model.ts';
 
 export interface ToolCall {
   id: CallId;
@@ -55,6 +56,12 @@ export interface AssistantMessage {
    */
   reasoning?: string;
   raw?: ProviderBlocks;
+  /**
+   * The provider's stop reason for the completion, when the stream reported
+   * one. Persisted for diagnosis (e.g. `length` cuts a reasoning-only reply);
+   * it is not sent back on later requests.
+   */
+  finishReason?: FinishReason;
 }
 
 /**

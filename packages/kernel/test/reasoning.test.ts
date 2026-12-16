@@ -26,7 +26,7 @@ describe('reasoning (thinking mode)', () => {
     await session.whenIdle();
     expect(streamed).toEqual(['Need ', 'to echo.']);
     expect(eventsOfType(session.log.events, 'model/message')[0]?.message).toEqual({
-      text: '', reasoning: 'Need to echo.', toolCalls: [{ id: 'c1', name: 'echo', args: { text: 'x' } }],
+      text: '', reasoning: 'Need to echo.', toolCalls: [{ id: 'c1', name: 'echo', args: { text: 'x' } }], finishReason: 'tool_use',
     });
     expect(model.requests[1]?.messages[1]).toEqual({
       role: 'assistant', content: '', reasoning: 'Need to echo.', toolCalls: [{ id: 'c1', name: 'echo', args: { text: 'x' } }],
