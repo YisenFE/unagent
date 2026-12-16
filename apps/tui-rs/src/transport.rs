@@ -56,6 +56,14 @@ pub struct NamedPipeStream {
     handle: HANDLE,
 }
 
+// SAFETY: a Win32 pipe handle is a process-wide kernel object and may be used
+// from any thread. Each `NamedPipeStream` owns a distinct handle: `connect`
+// opens one and `try_clone` duplicates it with `DuplicateHandle`, so the
+// buffered reader and the writer never share a handle. Every instance is used
+// by a single thread (the reader loop or the main writer), never concurrently.
+#[cfg(windows)]
+unsafe impl Send for NamedPipeStream {}
+
 #[cfg(windows)]
 impl NamedPipeStream {
     /// Opens an existing named-pipe path (for example

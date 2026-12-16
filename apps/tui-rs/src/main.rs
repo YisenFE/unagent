@@ -11,6 +11,7 @@ mod ui;
 use std::error::Error;
 use std::io::{self, BufRead, BufReader, Write};
 use std::panic;
+#[cfg(target_os = "macos")]
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
