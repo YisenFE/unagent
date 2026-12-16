@@ -25,6 +25,21 @@ Node.js `>=22.18` is required (`engines` in `package.json`). Run
 For a small, single-area change, a targeted test plus `pnpm typecheck` and
 `pnpm lint` is usually sufficient (`AGENTS.md`).
 
+## GitHub Actions CI
+
+`.github/workflows/ci.yml` runs on every pull request and on pushes to
+`main` (it does not run on tags and never publishes). Two parallel jobs:
+
+- `node-checks` on `ubuntu-latest` (Node 22, pnpm 11 via
+  `pnpm/action-setup`): `pnpm install --frozen-lockfile`, `pnpm typecheck`,
+  `pnpm lint`, then `pnpm test` (`vitest run`).
+- `rust-tests` on `ubuntu-latest`: `cargo test --manifest-path
+  apps/tui-rs/Cargo.toml`.
+
+It intentionally does not run `check:deps` or `check:docs`; run
+`pnpm check` locally for the full gate. Release packaging and npm publish are
+a separate workflow — see [publish-cli.md](publish-cli.md#triggering-packaging-and-publishing).
+
 ## Targeted test commands
 
 Vitest includes the globs declared in `vitest.config.ts`:

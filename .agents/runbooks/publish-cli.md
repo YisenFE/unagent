@@ -2,9 +2,67 @@
 
 Procedure for publishing the `@unagent/cli` package as a fat package: the Node
 daemon bundles in `dist/` plus every native TUI binary under
-`vendor/<platform>-<arch>/`. The first artifact ships darwin-arm64 only; the
-GitHub Actions matrix builds the other platforms and aggregates them into the
-same package before publishing. Use a beta tag until the full matrix is present.
+`vendor/<platform>-<arch>/`. The GitHub Actions matrix builds all four supported targets
+(darwin-arm64, darwin-x64, linux-x64, win32-x64) and aggregates them into
+the same package before publishing. The manual steps below are the offline
+fallback; the tag-driven workflow is the supported release path.
+
+## Triggering packaging and publishing
+
+Pushing to `main` does **not** package or publish anything. There are two
+workflows:
+
+- `.github/workflows/ci.yml` runs on pull requests and pushes to `main`:
+  typecheck/lint/Vitest plus `cargo test`. It never builds release binaries
+  or publishes.
+- `.github/workflows/release.yml` builds the four native targets, assembles
+  the fat tarball, and publishes only for a `v*` tag or an explicit
+  `publish=true` dispatch.
+
+| Operation | Build 4 targets + tarball | Publish npm | GitHub Release |
+| --- | --- | --- | --- |
+| Push to `main` / open PR (`ci.yml`) | No | No | No |
+| Push tag `vX.Y.Z` (`release.yml`) | Yes | Yes → `latest` | Yes |
+| Actions **Release CLI → Run workflow**, `publish` unticked | Yes + `cli-tarball` artifact | No | No |
+| `workflow_dispatch` with `publish=true` | Yes | Yes → chosen `beta`/`latest` | No |
+
+### Recommended release: bump version, then push a `v*` tag
+
+Versioning is manual — there is no auto-increment. Bump `version` in
+`packages/cli/package.json`, commit/push `main`, then create the matching
+annotated tag. npm rejects republishing a version that already exists.
+
+```sh
+# edit packages/cli/package.json: "version": "0.1.2"
+git add packages/cli/package.json
+git commit -m "chore: release v0.1.2"
+git push origin main
+
+git tag -a v0.1.2 -m "Release v0.1.2"
+git push origin v0.1.2
+```
+
+The tag run publishes `@unagent/cli@0.1.2` to `latest` and creates a
+GitHub Release with the tarball attached.
+
+### Dry run: build and aggregate only (no npm)
+
+```sh
+gh workflow run release.yml --ref main          # publish defaults to false
+```
+
+Or in the Actions tab: **Release CLI → Run workflow**, leave `publish`
+unticked. The run uploads a `cli-tarball` artifact and changes nothing on npm.
+
+### Manual beta / explicit publish
+
+```sh
+gh workflow run release.yml --ref main -f publish=true -f tag=beta
+```
+
+`tag` is `beta` (default) or `latest`. A dispatch publish does not create a
+GitHub Release; only a `v*` tag does. The repository secret `NPM_TOKEN`
+(granular token with publish scope for `@unagent`) must be set.
 
 ## Preconditions
 
@@ -53,7 +111,9 @@ targets as CI lands them.
 ## 3. Publish the single fat package
 
     npm login --registry=https://registry.npmjs.org
-    npm publish packages/cli/unagent-cli-<version>.tgz --registry=https://registry.npmjs.org --access public --tag beta
+    # The leading ./ is required: a bare `packages/cli/foo.tgz` spec is parsed
+    # by npm as a GitHub `owner/repo` shorthand, not a local tarball.
+    npm publish ./packages/cli/unagent-cli-<version>.tgz --registry=https://registry.npmjs.org --access public --tag beta
 
 Add `--otp=......` if the account requires 2FA. The package publishConfig sets
 the public registry/access; passing `--registry` explicitly still avoids the
