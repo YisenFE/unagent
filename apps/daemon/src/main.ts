@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import type { ModelChoice } from '@unagent/contracts';
+import { isHarnessError, type ModelChoice, type PluginEntry } from '@unagent/contracts';
 import { MEMORY_TOOL_NAMES } from '@unagent/plugin-memory-local';
 import { createKernel, type AgentCatalog, type ModelEntrySpec, type SessionConfig } from '@unagent/kernel';
 import { readFile } from 'node:fs/promises';
@@ -19,6 +19,8 @@ import { createSessionCatalogResolver } from './session-catalog.ts';
 import { resolveCliVersion } from './version.ts';
 import { createModelDiscovery, createSessionModelResolver } from './session-models.ts';
 import { selectedModelTarget, writeSelectedModel } from './settings-write.ts';
+import { createSetupController, type SetupInitialState } from './setup.ts';
+import { setupProfile } from './setup-profile.ts';
 
 const { values } = parseArgs({
   options: {
@@ -90,12 +92,19 @@ const resolveSessionConfig = async (): Promise<Partial<SessionConfig>> => {
   };
 };
 
-const buildPlugins = async () => {
-  if (values.profile !== undefined) return loadProfileFile(values.profile);
+interface DefaultPluginsPreparation {
+  plugins: PluginEntry[];
+  setup?: SetupInitialState;
+}
+
+const buildDefaultPlugins = async (): Promise<DefaultPluginsPreparation> => {
   const file = settingsFile;
   const loaded = await loadSettings(file);
   if (loaded.status === 'created') {
-    return exitWith(`created ${loaded.file} as a fully commented reference. Open it, configure at least one model in section 1 (api_key or api_key_env), then run unagent again`);
+    return {
+      plugins: [],
+      setup: { reason: 'missing', error: 'No model is configured in ' + loaded.file },
+    };
   }
   for (const warning of loaded.warnings) console.warn(`unagent-daemon: warning: ${warning}`);
   loadedSettings = {
@@ -116,38 +125,97 @@ const buildPlugins = async () => {
   selected = chosen.name;
   initialEffort = settings.selectedEffort;
   onModelChange = rememberModel(file, settings);
-  return defaultProfile(dataDir, settings);
+  return { plugins: defaultProfile(dataDir, settings) };
 };
 
-const plugins = await buildPlugins().catch((error: unknown) => exitWith(error instanceof Error ? error.message : String(error)));
-const modelDiscovery = values.profile !== undefined ? undefined : createModelDiscovery(settingsFile, dataDir);
+let setupMode = false;
+let setupController = createSetupController(settingsFile, { reason: 'missing' });
+let plugins: PluginEntry[];
+if (values.profile !== undefined) {
+  plugins = await loadProfileFile(values.profile).catch((error: unknown) => exitWith(error instanceof Error ? error.message : String(error)));
+} else {
+  let preparation: DefaultPluginsPreparation;
+  try {
+    preparation = await buildDefaultPlugins();
+  } catch (error) {
+    if (!isHarnessError(error, 'config_invalid')) {
+      exitWith(error instanceof Error ? error.message : String(error));
+    }
+    preparation = {
+      plugins: [],
+      setup: { reason: 'invalid_settings', error: error instanceof Error ? error.message : String(error) },
+    };
+  }
+  if (preparation.setup !== undefined) {
+    setupMode = true;
+    setupController = createSetupController(settingsFile, preparation.setup);
+    plugins = [...setupProfile(dataDir)];
+    console.warn(`unagent-daemon: model setup required: ${preparation.setup.error ?? 'configuration is incomplete'}`);
+  } else {
+    plugins = preparation.plugins;
+  }
+}
+const modelDiscovery = setupMode || values.profile !== undefined ? undefined : createModelDiscovery(settingsFile, dataDir);
 const resolveSessionModels =
-  values.profile !== undefined || modelDiscovery === undefined
+  setupMode || values.profile !== undefined || modelDiscovery === undefined
     ? undefined
     : createSessionModelResolver(settingsFile, dataDir, modelDiscovery);
-const provideSessionMcp = values.profile !== undefined ? undefined : createSessionMcpHook(settingsFile);
+const provideSessionMcp = setupMode || values.profile !== undefined ? undefined : createSessionMcpHook(settingsFile);
 const resolveSessionCatalog =
-  values.profile !== undefined || modelDiscovery === undefined
+  setupMode || values.profile !== undefined || modelDiscovery === undefined
     ? undefined
     : createSessionCatalogResolver(settingsFile, modelDiscovery);
-const extraBaseToolNames = values.profile !== undefined ? undefined : () => [...MEMORY_TOOL_NAMES];
+const extraBaseToolNames = setupMode || values.profile !== undefined ? undefined : () => [...MEMORY_TOOL_NAMES];
 const provideSessionServices = async (scope: Parameters<typeof provideApprovalSession>[0], config: Parameters<typeof provideApprovalSession>[1]): Promise<void> => {
   await provideApprovalSession(scope, config);
   await provideSessionMcp?.(scope);
 };
-const kernel = await createKernel({ plugins, session: resolveSessionConfig, provideSessionServices, ...(extraBaseToolNames === undefined ? {} : { extraBaseToolNames }), ...(resolveSessionModels === undefined ? {} : { resolveSessionModels }), ...(resolveSessionCatalog === undefined ? {} : { resolveSessionCatalog }), ...(subagents === undefined ? {} : { subagents }), ...(models === undefined ? {} : { models }), ...(selected === undefined ? {} : { selectedModel: selected }), ...(initialEffort === undefined ? {} : { initialEffort }), onModelChange: (choice, effort) => void onModelChange?.(choice, effort) }).catch((error: unknown) => exitWith(error instanceof Error ? error.message : String(error)));
+const kernelOptions = setupMode
+  ? { plugins }
+  : {
+      plugins,
+      session: resolveSessionConfig,
+      provideSessionServices,
+      ...(extraBaseToolNames === undefined ? {} : { extraBaseToolNames }),
+      ...(resolveSessionModels === undefined ? {} : { resolveSessionModels }),
+      ...(resolveSessionCatalog === undefined ? {} : { resolveSessionCatalog }),
+      ...(subagents === undefined ? {} : { subagents }),
+      ...(models === undefined ? {} : { models }),
+      ...(selected === undefined ? {} : { selectedModel: selected }),
+      ...(initialEffort === undefined ? {} : { initialEffort }),
+      onModelChange: (choice: ModelChoice, effort: string | null | undefined) => void onModelChange?.(choice, effort),
+    };
+const kernel = await createKernel(kernelOptions).catch(async (error: unknown) => {
+  // Structurally valid settings can still fail when a model plugin resolves its
+  // environment/key. Fall back to setup mode instead of terminating the daemon.
+  if (!setupMode && values.profile === undefined && isHarnessError(error, 'config_invalid')) {
+    setupMode = true;
+    setupController = createSetupController(settingsFile, { reason: 'invalid_model', error: error.message });
+    console.warn(`unagent-daemon: model setup required: ${error.message}`);
+    try {
+      // Do not reuse kernelOptions: its subagent/model catalog can trial-load
+      // the same broken model config and fail setup kernel construction again.
+      return await createKernel({ plugins: setupProfile(dataDir) });
+    } catch (setupError) {
+      return exitWith(setupError instanceof Error ? setupError.message : String(setupError));
+    }
+  }
+  return exitWith(error instanceof Error ? error.message : String(error));
+});
 const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
 const build = await computeBuildId(repoRoot);
 const version = await resolveCliVersion();
 const control = {
   info: { name: 'unagent-daemon', version, build, pid: process.pid, settings: loadedSettings },
   shutdown: (reason: string) => void shutdown(`client request (${reason})`),
+  mode: setupMode ? ('setup' as const) : ('normal' as const),
+  ...(setupMode ? { setup: setupController } : {}),
 };
 const server = await startServer(kernel, socketPath, control).catch(async (error: unknown) => {
   await kernel.dispose();
   return exitWith(error instanceof Error ? error.message : String(error));
 });
-console.log(`unagent-daemon listening on ${socketPath} (build ${build}, pid ${process.pid})`);
+console.log(`${setupMode ? 'unagent-daemon setup listening' : 'unagent-daemon listening'} on ${socketPath} (build ${build}, pid ${process.pid})`);
 
 let stopping = false;
 const shutdown = async (signal: string): Promise<void> => {

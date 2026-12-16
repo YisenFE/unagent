@@ -15,6 +15,12 @@ The client ensures the daemon is running: if no endpoint accepts connections it 
 start the daemon yourself with `pnpm daemon`. A prebuilt binary can be selected with
 `UNAGENT_RATATUI_BIN=/path/to/unagent-tui`.
 
+If `$UNAGENT_HOME/settings.toml` is missing or has no valid model, the daemon stays
+listening in setup mode and the TUI opens a full-screen first-run wizard. Choose
+DeepSeek/OpenAI-compatible/Custom, edit base URL/model and inline key or `api_key_env`,
+optionally test the connection, then save. The TUI shuts down the setup daemon, restarts
+it, and continues into the normal session UI. Esc/Ctrl-C cancels with exit code 0.
+
 ## CLI
 
     unagent [options] [session-id]
@@ -62,7 +68,7 @@ From this repo use `pnpm avatar status` / `pnpm avatar reset`.
     cargo clippy --manifest-path apps/tui-rs/Cargo.toml --all-targets
     cargo fmt --manifest-path apps/tui-rs/Cargo.toml
 
-Modules: `main` (CLI/run loop), `ui` (rendering/input), `cursor_backend`
+Modules: `main` (CLI/run loop), `setup` (first-run model wizard), `ui` (rendering/input), `cursor_backend`
 (coalesced cursor/flush backend), `model` (state/events), `markdown`
 (rendering/highlight), `rpc` (JSON-RPC), `transport` (Unix socket / Windows pipe),
 `daemon` (bootstrap), `session_picker` (pre-TUI chooser), `intro`.

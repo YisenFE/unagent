@@ -242,7 +242,8 @@ mod tests {
 
     #[test]
     fn server_version_reads_nested_field() {
-        let old = serde_json::json!({ "server": { "name": "unagent-daemon", "build": "abc", "pid": 1 } });
+        let old =
+            serde_json::json!({ "server": { "name": "unagent-daemon", "build": "abc", "pid": 1 } });
         assert_eq!(server_version(&old), None);
         let current = serde_json::json!({ "server": { "version": "0.1.2" } });
         assert_eq!(server_version(&current).as_deref(), Some("0.1.2"));

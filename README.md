@@ -109,9 +109,11 @@ pnpm install
 pnpm tui
 ```
 
-On first launch the daemon writes a settings template to `~/.unAgent`.
-Configure a model provider and API key there (or use an `api_key_env`), then
-run `pnpm tui` again. `pnpm daemon` runs just the daemon.
+On first launch the daemon writes a settings template to `~/.unAgent` and the
+TUI opens a first-run model setup wizard. Choose DeepSeek, OpenAI-compatible, or
+Custom, enter the base URL/model and API key or environment-variable name, and
+test/save the connection; the daemon restarts automatically. You can also edit
+`~/.unAgent/settings.toml` manually. `pnpm daemon` runs just the daemon.
 
 Install the published CLI (Apple Silicon macOS for now):
 

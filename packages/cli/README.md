@@ -87,8 +87,11 @@ Resumed sessions always use the cwd recorded in the session log.
 ## Configuration
 
 The daemon reads `$UNAGENT_HOME/settings.toml` (model providers, API keys,
-approval mode, MCP servers, memory, etc.). On first run it writes a template and
-exits; fill in a model API key, then start `unagent` again. The same home is
+approval mode, MCP servers, memory, etc.). On first run it writes a commented
+template and stays listening in setup mode; the TUI opens a guided wizard for
+DeepSeek/OpenAI-compatible/Custom endpoints, inline keys or `api_key_env`, and
+an optional connection test. Saving restarts the daemon into the normal TUI.
+You can still edit `settings.toml` manually and restart `unagent`. The same home is
 shared by every project, while sessions and project context are scoped per cwd.
 
 User-global skills are auto-discovered from `$UNAGENT_HOME/skills` (default

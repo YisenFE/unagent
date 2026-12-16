@@ -7,6 +7,7 @@ mod markdown;
 mod model;
 mod rpc;
 mod session_picker;
+mod setup;
 mod transport;
 mod ui;
 
@@ -168,6 +169,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     let mut cli = parse_args();
+    // Install before the setup wizard so a panic there also restores the terminal.
+    install_panic_hook();
     let socket_path = cli.socket.clone().unwrap_or_else(daemon::default_socket);
     let cwd = cli
         .cwd
@@ -181,8 +184,57 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     if !cli.no_daemon {
         if let Err(message) = daemon::ensure_daemon(&socket_path) {
-            eprintln!("unagent: {message}");
+            return Err(io::Error::other(message).into());
         }
+    }
+
+    let (mut reader, mut writer) = rpc::connect(&socket_path).map_err(|error| {
+        io::Error::other(format!(
+            "cannot connect to daemon at {socket_path}: {error}"
+        ))
+    })?;
+    let mut init = rpc::initialize(&mut reader, &mut writer).map_err(|error| {
+        io::Error::other(format!(
+            "daemon initialization failed at {socket_path}: {error}"
+        ))
+    })?;
+
+    // A fresh UNAGENT_HOME or an invalid model configuration starts the daemon
+    // in setup mode. Run the full-screen wizard before the session picker and
+    // main TUI; after saving, restart the daemon into its normal profile.
+    while init
+        .get("setupRequired")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        let saved = setup::run_wizard(&mut reader, &mut writer)?;
+        if !saved {
+            println!("unagent: setup cancelled. No model was saved.");
+            return Ok(());
+        }
+        let _ = rpc::request(
+            &mut reader,
+            &mut writer,
+            9002,
+            "daemon.shutdown",
+            serde_json::json!({ "reason": "first-run setup saved" }),
+        );
+        drop(reader);
+        drop(writer);
+        daemon::wait_until_down(&socket_path, Duration::from_secs(8));
+        daemon::ensure_daemon(&socket_path).map_err(|message| {
+            io::Error::other(format!("could not restart daemon after setup: {message}"))
+        })?;
+        (reader, writer) = rpc::connect(&socket_path).map_err(|error| {
+            io::Error::other(format!(
+                "cannot reconnect to restarted daemon at {socket_path}: {error}"
+            ))
+        })?;
+        init = rpc::initialize(&mut reader, &mut writer).map_err(|error| {
+            io::Error::other(format!(
+                "restarted daemon initialization failed at {socket_path}: {error}"
+            ))
+        })?;
     }
 
     if cli.pick_session && cli.session.is_none() {
@@ -190,9 +242,6 @@ fn main() -> Result<(), Box<dyn Error>> {
             cli.session = Some(id);
         }
     }
-
-    let (mut reader, mut writer) = rpc::connect(&socket_path)?;
-    let init = rpc::initialize(&mut reader, &mut writer)?;
 
     // A globally upgraded CLI can still be talking to a long-lived daemon
     // spawned by the previous install on the version-independent socket.
@@ -238,7 +287,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (tx, rx) = mpsc::channel::<ConnectionEvent>();
     spawn_reader(reader, tx.clone());
 
-    install_panic_hook();
     enable_raw_mode()?;
     let mut stdout = io::stdout();
     execute!(

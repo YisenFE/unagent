@@ -1,5 +1,6 @@
 export type HarnessErrorCode =
   | 'config_invalid'
+  | 'setup_required'
   | 'plugin_cycle'
   | 'plugin_missing_dependency'
   | 'plugin_duplicate_service'

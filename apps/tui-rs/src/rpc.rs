@@ -50,7 +50,12 @@ pub fn request(
             continue;
         }
         if let Some(error) = message.get("error") {
-            return Err(format!("RPC {method} failed: {error}").into());
+            let detail = error
+                .get("message")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .unwrap_or_else(|| error.to_string());
+            return Err(format!("RPC {method} failed: {detail}").into());
         }
         let result = message.get("result").cloned().unwrap_or(Value::Null);
         return Ok((result, notifications));
@@ -61,10 +66,7 @@ pub fn connect(socket_path: &str) -> RpcResult<(BufReader<Stream>, Stream)> {
     Ok(transport::connect_endpoint(socket_path)?)
 }
 
-pub fn initialize(
-    reader: &mut BufReader<Stream>,
-    writer: &mut Stream,
-) -> RpcResult<Value> {
+pub fn initialize(reader: &mut BufReader<Stream>, writer: &mut Stream) -> RpcResult<Value> {
     let (result, _notifications) = request(
         reader,
         writer,

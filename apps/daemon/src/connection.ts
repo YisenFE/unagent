@@ -18,6 +18,7 @@ import {
   type RpcPeer,
   type ServerInfo,
 } from '@unagent/protocol';
+import type { SetupController } from './setup.ts';
 
 export const SERVER_CAPABILITIES: Capability[] = ['session.resume', 'session.resync', 'approval.multi-client', 'user-input', 'daemon.control', 'commands', 'agent.send'];
 
@@ -26,9 +27,12 @@ export interface DaemonControl {
   info: ServerInfo;
   /** Called after an accepted daemon.shutdown reply has been sent. */
   shutdown(reason: string): void;
+  /** `setup` serves the first-run wizard and rejects ordinary session methods. */
+  mode?: 'normal' | 'setup';
+  setup?: SetupController;
 }
 
-export const DEFAULT_CONTROL: DaemonControl = { info: { name: 'unagent-daemon' }, shutdown: () => undefined };
+export const DEFAULT_CONTROL: DaemonControl = { info: { name: 'unagent-daemon' }, shutdown: () => undefined, mode: 'normal' };
 
 /** A client further behind than this gets a snapshot instead of an event replay. */
 export const RESYNC_THRESHOLD = 1_000;
@@ -173,6 +177,9 @@ export class ClientConnection {
       ...this.kernel.bus.status(this.principal),
       attachedClients: this.attachments?.clientCount ?? 0,
     }),
+    'setup.status': () => this.requireSetupController().status(),
+    'setup.test': (params) => this.requireSetupController().test(params.draft),
+    'setup.save': (params) => this.requireSetupController().save(params.draft),
     'daemon.shutdown': (params) => {
       const attachedClients = this.attachments?.clientCount ?? 0;
       // A non-forced request from a short-lived launcher must not kick live TUIs.
@@ -237,9 +244,24 @@ export class ClientConnection {
     },
   };
 
+  private requireSetupController(): SetupController {
+    if (this.control.mode !== 'setup' || this.control.setup === undefined) {
+      throw new RpcError('method_not_found', 'setup methods are only available while the daemon is in setup mode');
+    }
+    return this.control.setup;
+  }
+
   protected async handle(method: string, raw: unknown): Promise<unknown> {
     if (method === 'initialize') return this.initialize(paramsObject(raw));
     if (!this.initialized) throw new RpcError('not_initialized', 'call initialize first');
+    if (method.startsWith('setup.')) {
+      const run = Object.hasOwn(this.methods, method) ? this.methods[method] : undefined;
+      if (run === undefined) throw new RpcError('method_not_found', `unknown method ${method}`);
+      return run(paramsObject(raw));
+    }
+    if (this.control.mode === 'setup' && method !== 'daemon.shutdown') {
+      throw new RpcError('setup_required', 'The daemon is waiting for first-run model setup; complete setup and restart');
+    }
     const run = Object.hasOwn(this.methods, method) ? this.methods[method] : undefined;
     if (run === undefined) throw new RpcError('method_not_found', `unknown method ${method}`);
     return run(paramsObject(raw));
@@ -251,6 +273,12 @@ export class ClientConnection {
       throw new RpcError('version_unsupported', `protocol v${version} is not supported; server speaks ${SUPPORTED_VERSIONS.join(', ')}`);
     }
     this.initialized = true;
-    return { protocolVersion: PROTOCOL_VERSION, server: this.control.info, capabilities: SERVER_CAPABILITIES };
+    const setupMode = this.control.mode === 'setup';
+    return {
+      protocolVersion: PROTOCOL_VERSION,
+      server: this.control.info,
+      capabilities: setupMode ? ['setup', 'daemon.control'] : SERVER_CAPABILITIES,
+      ...(setupMode ? { setupRequired: true } : {}),
+    };
   }
 }

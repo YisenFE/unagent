@@ -4,7 +4,7 @@ export const PROTOCOL_VERSION = 1;
 export const SUPPORTED_VERSIONS: readonly number[] = [1];
 
 /** Capabilities a server may announce; clients ignore ones they do not know. */
-export type Capability = 'session.resume' | 'session.resync' | 'approval.multi-client' | 'user-input' | 'daemon.control' | 'commands' | 'agent.send';
+export type Capability = 'session.resume' | 'session.resync' | 'approval.multi-client' | 'user-input' | 'daemon.control' | 'commands' | 'agent.send' | 'setup';
 
 /** What a daemon reports about itself; fields after `name` are optional so older daemons still parse. */
 export interface ServerInfo {
@@ -40,11 +40,58 @@ export interface AttachResult {
   subagents?: AgentStatus[];
 }
 
+export type SetupProviderPreset = 'deepseek' | 'openai' | 'custom';
+export type SetupCredentialMode = 'inline' | 'env';
+export type SetupStatusReason = 'missing' | 'no_model' | 'invalid_model' | 'invalid_settings' | 'configured';
+
+export interface SetupDraft {
+  provider: SetupProviderPreset;
+  baseUrl: string;
+  model: string;
+  credentialMode: SetupCredentialMode;
+  /** Inline secret. Empty means "keep the existing inline key" when one is configured. */
+  apiKey: string;
+  /** Environment variable name when credentialMode is "env". */
+  apiKeyEnv: string;
+}
+
+export interface SetupStatusResult {
+  setupRequired: boolean;
+  reason: SetupStatusReason;
+  settingsPath: string;
+  draft: SetupDraft;
+  hasInlineKey: boolean;
+  hasApiKeyEnv: boolean;
+  /** Non-secret, user-facing configuration error from the current settings file. */
+  error?: string;
+}
+
+export interface SetupTestResult {
+  ok: true;
+  message: string;
+  model: string;
+}
+
+export interface SetupSaveResult {
+  restartRequired: true;
+  setupRequired: false;
+  settingsPath: string;
+}
+
 export interface Methods {
   initialize: {
     params: { protocolVersion: number; client: { name: string }; capabilities: string[] };
-    result: { protocolVersion: number; server: ServerInfo; capabilities: Capability[] };
+    result: {
+      protocolVersion: number;
+      server: ServerInfo;
+      capabilities: Capability[];
+      /** True for a first-run daemon that only serves setup.* and daemon.shutdown. */
+      setupRequired?: boolean;
+    };
   };
+  'setup.status': { params: Record<string, never>; result: SetupStatusResult };
+  'setup.test': { params: { draft: SetupDraft }; result: SetupTestResult };
+  'setup.save': { params: { draft: SetupDraft }; result: SetupSaveResult };
   'session.create': { params: { cwd: string }; result: AttachResult };
   'session.attach': { params: { sessionId: SessionId; afterSeq: number }; result: AttachResult };
   'session.resume': { params: { sessionId: SessionId; afterSeq: number }; result: AttachResult };

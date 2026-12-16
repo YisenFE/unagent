@@ -14,7 +14,8 @@ non-obvious traps.
 | `apps/tui-rs/src/model.rs` | `App` state and event projection: rows, tool/running sets, plans, approvals, agents, composer/input, shimmer targets. Largest module. |
 | `apps/tui-rs/src/markdown.rs` | Markdown parsing/highlighting and width-aware wrapping for transcript rows. |
 | `apps/tui-rs/src/cursor_backend.rs` | `CoalescedCursorBackend`: coalesces diff + final composer `MoveTo` into one flush and suppresses ratatui per-frame `Show`. |
-| `apps/tui-rs/src/rpc.rs` | Typed JSON-RPC client and method/notification handling. |
+| `apps/tui-rs/src/rpc.rs` | Typed JSON-RPC client and method/notification handling; request errors preserve the server `message`. |
+| `apps/tui-rs/src/setup.rs` | Pre-TUI full-screen first-run wizard: provider/credential state, text/selector key handling, masked key display, `setup.status`/`setup.test`/`setup.save`, raw-mode/alternate-screen cleanup, pure state and render tests. |
 | `apps/tui-rs/src/transport.rs` | Unix socket / Windows named-pipe connect and framed streams. |
 | `apps/tui-rs/src/daemon.rs` | Socket-path resolution, daemon ensure/spawn, entry-candidate discovery. |
 | `apps/tui-rs/src/session_picker.rs`, `intro.rs` | Session chooser and first-run intro; `intro.rs` owns the shared half-block header grid renderer used by the built-in mascot and custom avatars. |
@@ -23,6 +24,7 @@ non-obvious traps.
 
 ## Data flow
 
+0. `main.rs` ensures/connects/initializes the daemon before the session picker or main terminal. While `initialize.result.setupRequired` is true, `setup::run_wizard` owns a separate raw-mode/alternate-screen terminal, calls `setup.status`/`setup.test`/`setup.save`, and returns saved/cancelled. On save, `main.rs` sends `daemon.shutdown`, waits for `wait_until_down`, runs `ensure_daemon` again, reinitializes and repeats the check; cancellation exits 0. The normal version-upgrade restart and session picker then run as before.
 1. `main::run` polls crossterm events and drains `ConnectionEvent` from the
 reader/reconnect threads into `App` (`model.rs`).
 2. Server events are projected into `App` rows/state; streaming deltas update
@@ -54,6 +56,8 @@ prefix). Keep the ramp wide/slow enough that per-frame channel steps stay small.
 - Width/wrapping must account for CJK wide glyphs and the 2-cell marker.
 - Release binaries should be built with path remapping so build-machine paths
 do not ship (documented in `apps/tui-rs/README.md`).
+- The setup wizard is a separate pre-`Terminal` loop, not an `App` overlay. A RAII guard plus the early panic hook restore raw mode, leave the alternate screen and show the cursor on success/cancel/error/initialization failure/panic; its blocking RPC test/save calls are performed after drawing the busy state. It must not change `transport.rs` or the Windows named-pipe path.
+- Setup secret input is masked in the buffer; the non-secret status response never contains the saved key. A blank inline key means “keep the existing saved key” on the daemon side.
 
 ## Tests
 
@@ -66,6 +70,7 @@ asserted in `ui.rs`/`cursor_backend.rs` unit tests using `TestBackend`.
 
 | Scene | Start at |
 | --- | --- |
+| First-run setup wizard, fields/key bindings, setup RPC | `apps/tui-rs/src/setup.rs` + `main.rs` bootstrap; daemon contract in `.agents/domains/daemon-rpc/index.md` |
 | Input/key handling, composer editing, key bindings | `apps/tui-rs/src/main.rs` (`handle_key`) + `model.rs` |
 | Layout, widgets, overlays, approval/ask_human slots | `apps/tui-rs/src/ui.rs` |
 | Event projection, rows, shimmer targets, agent state | `apps/tui-rs/src/model.rs` |
