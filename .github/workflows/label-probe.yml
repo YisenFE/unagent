@@ -1,0 +1,12 @@
+name: label-probe
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        label: [macos-14, macos-15, macos-15-intel, macos-26, macos-26-intel, macos-latest, macos-13]
+    runs-on: ${{ matrix.label }}
+    steps:
+      - run: echo "label=${{ matrix.label }} arch=$(uname -m)"
