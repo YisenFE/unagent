@@ -142,6 +142,16 @@ allowlist; tests/source are excluded. Every supported platform binary is bundled
 into the same fat package under `vendor/<platform>-<arch>/`.
 - Do not publish from a machine whose default registry is internal without the
 explicit public `--registry`; otherwise the package may go to the internal mirror.
+- Upgrading the npm package does not kill a long-lived daemon by itself (the
+socket/pipe path is version-independent). From 0.1.2 onward the new TUI compares
+`ServerInfo.version` with its compile-time `UNAGENT_CLI_VERSION` on
+`initialize` and restarts a stale daemon once (non-forced; it keeps the old
+daemon if another TUI is attached). The 0.1.1 daemon has no `version` field, so
+the 0.1.2 client treats it as stale and restarts it automatically. Before 0.1.2,
+restart manually (`lsof -ti ~/.unAgent/daemon.sock | xargs kill` on POSIX, or
+end the old `node.exe` on Windows). CI must keep passing
+`UNAGENT_CLI_VERSION` from `packages/cli/package.json` to the Rust build for
+this gate to match the daemon.
 
 ## Automated release (GitHub Actions)
 

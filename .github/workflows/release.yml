@@ -61,10 +61,16 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: apps/tui-rs
+      - name: Resolve CLI version
+        id: cli-version
+        run: |
+          version=$(node -p "require('./packages/cli/package.json').version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Build release binary
         run: cargo build --release --target ${{ matrix.target }} --manifest-path apps/tui-rs/Cargo.toml
         env:
           RUSTFLAGS: --remap-path-prefix=${{ github.workspace }}=/build
+          UNAGENT_CLI_VERSION: ${{ steps.cli-version.outputs.version }}
       - name: Upload native binary
         uses: actions/upload-artifact@v4
         with:

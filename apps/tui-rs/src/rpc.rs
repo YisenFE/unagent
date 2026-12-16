@@ -61,15 +61,18 @@ pub fn connect(socket_path: &str) -> RpcResult<(BufReader<Stream>, Stream)> {
     Ok(transport::connect_endpoint(socket_path)?)
 }
 
-pub fn initialize(reader: &mut BufReader<Stream>, writer: &mut Stream) -> RpcResult<()> {
-    request(
+pub fn initialize(
+    reader: &mut BufReader<Stream>,
+    writer: &mut Stream,
+) -> RpcResult<Value> {
+    let (result, _notifications) = request(
         reader,
         writer,
         1,
         "initialize",
         json!({"protocolVersion": 1, "client": {"name": "unagent-ratatui"}, "capabilities": []}),
     )?;
-    Ok(())
+    Ok(result)
 }
 
 pub fn attach(

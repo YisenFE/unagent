@@ -16,6 +16,7 @@ import { sessionConfigFromSettings } from './session-settings.ts';
 import { provideApprovalSession } from './session-services.ts';
 import { createSessionMcpHook } from './session-mcp.ts';
 import { createSessionCatalogResolver } from './session-catalog.ts';
+import { resolveCliVersion } from './version.ts';
 import { createModelDiscovery, createSessionModelResolver } from './session-models.ts';
 import { selectedModelTarget, writeSelectedModel } from './settings-write.ts';
 
@@ -137,8 +138,9 @@ const provideSessionServices = async (scope: Parameters<typeof provideApprovalSe
 const kernel = await createKernel({ plugins, session: resolveSessionConfig, provideSessionServices, ...(extraBaseToolNames === undefined ? {} : { extraBaseToolNames }), ...(resolveSessionModels === undefined ? {} : { resolveSessionModels }), ...(resolveSessionCatalog === undefined ? {} : { resolveSessionCatalog }), ...(subagents === undefined ? {} : { subagents }), ...(models === undefined ? {} : { models }), ...(selected === undefined ? {} : { selectedModel: selected }), ...(initialEffort === undefined ? {} : { initialEffort }), onModelChange: (choice, effort) => void onModelChange?.(choice, effort) }).catch((error: unknown) => exitWith(error instanceof Error ? error.message : String(error)));
 const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
 const build = await computeBuildId(repoRoot);
+const version = await resolveCliVersion();
 const control = {
-  info: { name: 'unagent-daemon', build, pid: process.pid, settings: loadedSettings },
+  info: { name: 'unagent-daemon', version, build, pid: process.pid, settings: loadedSettings },
   shutdown: (reason: string) => void shutdown(`client request (${reason})`),
 };
 const server = await startServer(kernel, socketPath, control).catch(async (error: unknown) => {

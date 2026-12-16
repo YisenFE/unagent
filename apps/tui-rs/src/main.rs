@@ -176,7 +176,45 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     let (mut reader, mut writer) = rpc::connect(&socket_path)?;
-    rpc::initialize(&mut reader, &mut writer)?;
+    let init = rpc::initialize(&mut reader, &mut writer)?;
+
+    // A globally upgraded CLI can still be talking to a long-lived daemon
+    // spawned by the previous install on the version-independent socket.
+    // Replace it once with the bundled entry, then reconnect. A daemon
+    // serving another attached TUI declines non-forced shutdown, in which
+    // case we simply keep using it rather than killing a live session.
+    if daemon::needs_upgrade_restart(
+        daemon::CLIENT_VERSION,
+        daemon::server_version(&init).as_deref(),
+    ) {
+        let reported = daemon::server_version(&init).unwrap_or_else(|| "unknown".to_string());
+        eprintln!(
+            "unagent: daemon version {reported} is older than client {}; restarting daemon…",
+            daemon::CLIENT_VERSION.unwrap_or("dev")
+        );
+        let _ = rpc::request(
+            &mut reader,
+            &mut writer,
+            9001,
+            "daemon.shutdown",
+            serde_json::json!({ "reason": "unagent client upgraded" }),
+        );
+        drop(reader);
+        drop(writer);
+        daemon::wait_until_down(&socket_path, Duration::from_secs(6));
+        if let Err(message) = daemon::ensure_daemon(&socket_path) {
+            eprintln!("unagent: could not restart daemon: {message}");
+        }
+        (reader, writer) = rpc::connect(&socket_path)?;
+        let restarted_init = rpc::initialize(&mut reader, &mut writer)?;
+        if daemon::needs_upgrade_restart(
+            daemon::CLIENT_VERSION,
+            daemon::server_version(&restarted_init).as_deref(),
+        ) {
+            eprintln!("unagent: daemon version did not update; continuing with the running daemon.");
+        }
+    }
+
     let (attach, pending) = rpc::attach(&mut reader, &mut writer, &cwd, cli.session.as_deref(), 0)?;
 
     let (tx, rx) = mpsc::channel::<ConnectionEvent>();

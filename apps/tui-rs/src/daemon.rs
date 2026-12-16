@@ -98,6 +98,58 @@ fn find_entry(exe: &Path, cwd: &Path) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// Release version baked into this TUI binary by CI (`UNAGENT_CLI_VERSION`).
+/// `None` for local/cargo builds; those never auto-restart a daemon.
+pub const CLIENT_VERSION: Option<&str> = option_env!("UNAGENT_CLI_VERSION");
+
+/// Extract `server.version` from an `initialize` result. Absent on daemons
+/// built before version-aware restart (e.g. 0.1.1).
+pub fn server_version(init_result: &serde_json::Value) -> Option<String> {
+    init_result
+        .get("server")
+        .and_then(|server| server.get("version"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned)
+}
+
+/// A concrete release version (semver-like, starting with a digit). Dev and
+/// empty markers are not treated as releasable builds.
+pub fn is_release_version(version: &str) -> bool {
+    !version.is_empty() && version != "dev" && version.as_bytes()[0].is_ascii_digit()
+}
+
+/// Whether a release TUI should replace the daemon it just connected to.
+///
+/// Local/dev clients (`client == None` or non-release) never kill a daemon.
+/// A release client restarts when the server has no version field (old
+/// daemon) or reports a different/non-release version. The caller performs
+/// at most one restart per process start to avoid a restart loop.
+#[must_use]
+pub fn needs_upgrade_restart(client_version: Option<&str>, server_version: Option<&str>) -> bool {
+    let Some(client) = client_version else {
+        return false;
+    };
+    if !is_release_version(client) {
+        return false;
+    }
+    match server_version {
+        None => true,
+        Some(server) => !is_release_version(server) || server != client,
+    }
+}
+
+/// Wait until nothing accepts connections on the endpoint (old daemon has
+/// released the socket/pipe) or the timeout elapses.
+pub fn wait_until_down(socket_path: &str, timeout: Duration) {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if !can_connect(socket_path) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 /// Ensure a daemon is listening on socket_path, starting one if needed.
 pub fn ensure_daemon(socket_path: &str) -> Result<(), String> {
     if can_connect(socket_path) {
@@ -168,6 +220,32 @@ mod tests {
         let p = socket_for_data_dir(Path::new("/Users/me/.unAgent"));
         #[cfg(not(windows))]
         assert_eq!(p, "/Users/me/.unAgent/daemon.sock");
+    }
+
+    #[test]
+    fn upgrade_restart_decision() {
+        // Dev/local clients never auto-restart.
+        assert!(!needs_upgrade_restart(None, Some("0.1.1")));
+        assert!(!needs_upgrade_restart(Some("dev"), Some("0.1.1")));
+        assert!(!needs_upgrade_restart(Some("dev"), None));
+
+        // Release client vs matching release daemon: keep it.
+        assert!(!needs_upgrade_restart(Some("0.1.2"), Some("0.1.2")));
+
+        // Older release daemon, or a pre-version daemon (0.1.1): restart.
+        assert!(needs_upgrade_restart(Some("0.1.2"), Some("0.1.1")));
+        assert!(needs_upgrade_restart(Some("0.1.2"), None));
+
+        // A dev/source daemon under a release client is stale too.
+        assert!(needs_upgrade_restart(Some("0.1.2"), Some("dev")));
+    }
+
+    #[test]
+    fn server_version_reads_nested_field() {
+        let old = serde_json::json!({ "server": { "name": "unagent-daemon", "build": "abc", "pid": 1 } });
+        assert_eq!(server_version(&old), None);
+        let current = serde_json::json!({ "server": { "version": "0.1.2" } });
+        assert_eq!(server_version(&current).as_deref(), Some("0.1.2"));
     }
 
     #[test]

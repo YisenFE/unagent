@@ -9,6 +9,13 @@ export type Capability = 'session.resume' | 'session.resync' | 'approval.multi-c
 /** What a daemon reports about itself; fields after `name` are optional so older daemons still parse. */
 export interface ServerInfo {
   name: string;
+  /**
+   * Release version of the bundled `@unagent/cli` this daemon ships with
+   * (e.g. `0.1.2`). Absent on daemons built before version-aware restart;
+   * the TUI treats a missing/different version as stale and restarts once.
+   * Source/dev daemons report `dev`.
+   */
+  version?: string;
   /** Source fingerprint (see computeBuildId); a mismatch means the daemon runs older code. */
   build?: string;
   pid?: number;
