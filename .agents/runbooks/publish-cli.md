@@ -86,12 +86,16 @@ explicit public `--registry`; otherwise the package may go to the internal mirro
 ## Automated release (GitHub Actions)
 
 `.github/workflows/release.yml` builds the native binary on a matrix of
-`macos-14` (darwin-arm64), `macos-13` (darwin-x64), `ubuntu-latest` (linux-x64)
+`macos-15` (darwin-arm64), `macos-15-intel` (darwin-x64), `ubuntu-latest` (linux-x64)
 and `windows-latest` (win32-x64), aggregates the artifacts into one fat
-`@unagent/cli` tarball, and uploads it. linux-arm64 is intentionally omitted for
-now (add `ubuntu-24.04-arm` or an aarch64 cross compile when needed). It builds only
-on `v*` tags or `workflow_dispatch`; the publish job runs only for a tag or when
-the dispatch `publish` input is true.
+`@unagent/cli` tarball, and uploads it. The retired `macos-14` image fails at
+provisioning with `The configuration 'macos-14-arm64-us-default' is not supported`;
+use `macos-15` / `macos-15-intel` (or newer current labels). linux-arm64 is
+intentionally omitted for now (add `ubuntu-24.04-arm` or an aarch64 cross compile
+when needed). The TUI uses syntect's pure-Rust `fancy-regex` backend (not Oniguruma)
+so no C toolchain is required on Windows. It builds only on `v*` tags or
+`workflow_dispatch`; the publish job runs only for a tag or when the dispatch
+`publish` input is true.
 
 One-time setup:
 

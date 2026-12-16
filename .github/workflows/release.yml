@@ -26,12 +26,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14
+          # macos-14 was retired and its arm64 config no longer provisions.
+          - os: macos-15
             platform: darwin
             arch: arm64
             target: aarch64-apple-darwin
             exe: unagent-tui
-          - os: macos-13
+          # Native Intel runner for the x86_64 macOS binary.
+          - os: macos-15-intel
             platform: darwin
             arch: x64
             target: x86_64-apple-darwin
@@ -152,7 +154,8 @@ jobs:
       - name: Publish to npm
         shell: bash
         run: |
-          tgz=$(ls dist-npm/unagent-cli-*.tgz | head -1)
+          tgz=$(find dist-npm -type f -name 'unagent-cli-*.tgz' | head -1)
+          test -n "$tgz"
           npm publish "$tgz" --access public --tag "${{ steps.tag.outputs.tag }}" --provenance
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
@@ -160,4 +163,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release create "${GITHUB_REF_NAME}" dist-npm/*.tgz --title "${GITHUB_REF_NAME}" --generate-notes
+        run: |
+          mapfile -t tgzs < <(find dist-npm -type f -name '*.tgz')
+          test "${#tgzs[@]}" -gt 0
+          gh release create "${GITHUB_REF_NAME}" "${tgzs[@]}" --title "${GITHUB_REF_NAME}" --generate-notes
