@@ -63,6 +63,7 @@ jobs:
           workspaces: apps/tui-rs
       - name: Resolve CLI version
         id: cli-version
+        shell: bash
         run: |
           version=$(node -p "require('./packages/cli/package.json').version")
           echo "version=$version" >> "$GITHUB_OUTPUT"
