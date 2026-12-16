@@ -1,6 +1,8 @@
+mod avatar;
 mod cursor_backend;
 mod daemon;
 mod intro;
+mod kitty_img;
 mod markdown;
 mod model;
 mod rpc;
@@ -151,6 +153,20 @@ fn install_panic_hook() {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
+    // Off-TUI utility subcommands (image → avatar conversion/preview) run
+    // before any daemon/terminal setup.
+    let mut raw_args = std::env::args().skip(1);
+    if let Some(first) = raw_args.next() {
+        if first == "avatar" {
+            let rest: Vec<String> = raw_args.collect();
+            if let Err(error) = avatar::run_cli(&rest) {
+                eprintln!("unagent avatar: {error}");
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
+    }
+
     let mut cli = parse_args();
     let socket_path = cli.socket.clone().unwrap_or_else(daemon::default_socket);
     let cwd = cli
@@ -211,7 +227,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             daemon::CLIENT_VERSION,
             daemon::server_version(&restarted_init).as_deref(),
         ) {
-            eprintln!("unagent: daemon version did not update; continuing with the running daemon.");
+            eprintln!(
+                "unagent: daemon version did not update; continuing with the running daemon."
+            );
         }
     }
 
@@ -242,11 +260,21 @@ fn main() -> Result<(), Box<dyn Error>> {
     )?;
 
     let mut app = App::new(cwd, writer, attach);
+    app.avatar = avatar::load_installed();
+    if kitty_img::supported() {
+        app.avatar_kitty = avatar::load_kitty();
+    }
     for message in pending {
         app.handle_server_message(message);
     }
     app.refresh_commands();
     let result = run(&mut terminal, &mut app, &rx, &tx, &socket_path);
+
+    // Remove the Kitty overlay before leaving the alternate screen.
+    if app.kitty_sent.is_some() && kitty_img::supported() {
+        let mut out = io::stdout();
+        let _ = kitty_img::delete_image(&mut out, kitty_img::AVATAR_IMAGE_ID);
+    }
 
     disable_raw_mode()?;
     execute!(
@@ -351,6 +379,7 @@ fn run(
                 ratatui::crossterm::terminal::EndSynchronizedUpdate
             );
             draw_result?;
+            sync_kitty_avatar(app);
             dirty = false;
         }
 
@@ -516,7 +545,8 @@ fn run(
                     .any(|step| step.status == crate::model::PlanStatus::InProgress);
             // Avoid periodic full redraws while idle; continuous redraws can
             // interfere with terminal IME composition and waste input latency.
-            if animation_active {
+            // A custom avatar redraws only on its frame boundaries while visible.
+            if animation_active || app.avatar_frame_changed() {
                 dirty = true;
             }
             // Schedule from the current time so a burst of input events cannot
@@ -525,6 +555,53 @@ fn run(
         }
     }
     Ok(())
+}
+
+/// Send/delete the Kitty HD avatar overlay to match the latest UI placement.
+/// Emits only when the placement key changes; restores the hardware cursor to
+/// the composer cell afterwards so IME anchoring is unaffected.
+fn sync_kitty_avatar(app: &mut App) {
+    let Some(asset) = app.avatar_kitty.clone() else {
+        return;
+    };
+    if !kitty_img::supported() {
+        return;
+    }
+    let rect = app.kitty_rect;
+    let mut out = io::stdout();
+
+    if let Some(key) = rect {
+        if app.kitty_sent != Some(key) {
+            let (x, y, cols, rows) = key;
+            let frames: Vec<kitty_img::KittyFrame<'_>> = asset
+                .frames
+                .iter()
+                .map(|f| kitty_img::KittyFrame {
+                    png: &f.png,
+                    gap_ms: f.gap_ms,
+                })
+                .collect();
+            if kitty_img::write_animation(
+                &mut out,
+                &frames,
+                kitty_img::AVATAR_IMAGE_ID,
+                x,
+                y,
+                cols,
+                rows,
+            )
+            .is_ok()
+            {
+                app.kitty_sent = Some(key);
+            }
+            if let Some((cx, cy)) = app.cursor_pos {
+                let _ = kitty_img::move_cursor(&mut out, cx, cy);
+            }
+        }
+    } else if app.kitty_sent.is_some() {
+        let _ = kitty_img::delete_image(&mut out, kitty_img::AVATAR_IMAGE_ID);
+        app.kitty_sent = None;
+    }
 }
 
 fn copy_to_clipboard(text: &str) {
@@ -698,10 +775,12 @@ fn handle_key(app: &mut App, key: KeyEvent) {
             KeyCode::Char('y') => app.respond_approval("allow", "once"),
             KeyCode::Char('a') => app.respond_approval("allow", "session"),
             KeyCode::Char('n') | KeyCode::Esc => app.respond_approval("deny", "once"),
-            KeyCode::Char(c) if c.is_ascii_digit() && c != '0' => {
-                if app.choose_approval_digit(c.to_digit(10).unwrap_or(0) as usize) {
-                    app.confirm_approval_selection();
-                }
+            KeyCode::Char(c)
+                if c.is_ascii_digit()
+                    && c != '0'
+                    && app.choose_approval_digit(c.to_digit(10).unwrap_or(0) as usize) =>
+            {
+                app.confirm_approval_selection();
             }
             _ => {}
         }

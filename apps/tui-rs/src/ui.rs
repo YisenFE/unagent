@@ -1186,13 +1186,45 @@ fn draw_transcript(frame: &mut Frame, app: &mut App, area: Rect) {
     let width = usize::from(area.width.max(1));
     let height = usize::from(area.height.max(1));
 
-    let header_frame = app.intro_frame().unwrap_or(0);
-    let mut content = crate::intro::lines(
-        header_frame,
-        app.model.as_deref(),
-        short_session(&app.session_id),
-        &app.cwd,
-    );
+    let session_label = short_session(&app.session_id);
+    let kitty_active = app.avatar_kitty.is_some();
+    let (kitty_cols, kitty_rows) = app
+        .avatar_kitty
+        .as_ref()
+        .map(|asset| (asset.cols as usize, asset.rows as usize))
+        .unwrap_or((
+            crate::kitty_img::AVATAR_COLS as usize,
+            crate::kitty_img::AVATAR_ROWS as usize,
+        ));
+    let custom_avatar = app.avatar.is_some();
+    let avatar_index = app.avatar_frame_index();
+    let mut content = if kitty_active {
+        // Reserve the cell footprint as blank, unstyled cells so the Kitty PNG
+        // overlays cleanly without glyph bleed; facts stay aligned to the right.
+        let grid = crate::intro::PixelGrid {
+            width: kitty_cols,
+            height: kitty_rows * 2,
+            pixels: vec![None; kitty_cols * kitty_rows * 2],
+        };
+        crate::intro::lines_for_grid(&grid, app.model.as_deref(), session_label, &app.cwd)
+    } else if let Some(asset) = &app.avatar {
+        let index = avatar_index.unwrap_or(0);
+        let pixels = asset.colors_at(index);
+        let grid = crate::intro::PixelGrid {
+            width: asset.width as usize,
+            height: asset.height as usize,
+            pixels,
+        };
+        crate::intro::lines_for_grid(&grid, app.model.as_deref(), session_label, &app.cwd)
+    } else {
+        let header_frame = app.intro_frame().unwrap_or(0);
+        crate::intro::lines(header_frame, app.model.as_deref(), session_label, &app.cwd)
+    };
+    if custom_avatar {
+        app.avatar_drawn_frame = avatar_index;
+    }
+    // Number of rows occupied by the avatar/facts header (before the blank).
+    let header_height = content.len();
     content.push(Line::from(""));
     // Intro/header rows and the trailing blank are all hard line breaks.
     let mut content_meta = vec![crate::markdown::TranscriptLineMeta::default(); content.len()];
@@ -1306,6 +1338,19 @@ fn draw_transcript(frame: &mut Frame, app: &mut App, area: Rect) {
     apply_copy_feedback(&mut content, &copy_targets, app.copy_feedback);
     app.backlog = clamp_backlog(app.backlog, content.len(), height);
     let range = visible_window(content.len(), height, app.backlog);
+    // The avatar is only worth animating/repainting while its header rows are
+    // inside the visible window (it scrolls away as the transcript grows).
+    app.avatar_visible = range.start < header_height;
+    // Kitty image anchors to the header top-left only while the very first
+    // header row is in the window; once the transcript scrolls the avatar away,
+    // the run loop deletes the placement.
+    if app.avatar_kitty.is_some() {
+        app.kitty_rect = if range.start == 0 {
+            Some((area.x, area.y, kitty_cols as u16, kitty_rows as u16))
+        } else {
+            None
+        };
+    }
     app.transcript_origin_x = area.x;
     app.transcript_origin_y = area.y;
     app.transcript_rect = area;
@@ -2449,6 +2494,88 @@ mod tests {
         let third = super::transcript_fingerprint(&app, 120, 4);
         assert_eq!(first, second);
         assert_eq!(first, third);
+    }
+
+    #[test]
+    fn draw_transcript_renders_installed_custom_avatar() {
+        use std::os::unix::net::UnixStream;
+
+        use ratatui::{backend::TestBackend, style::Color, Terminal};
+        use serde_json::json;
+
+        use crate::avatar::{AvatarAsset, StoredFrame, ASSET_VERSION};
+        use crate::model::App;
+
+        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let mut app = App::new("/tmp".to_string(), writer, json!({}));
+        let rgba = [255u8, 0, 0, 255].repeat(16 * 12);
+        app.avatar = Some(AvatarAsset {
+            version: ASSET_VERSION,
+            width: 16,
+            height: 12,
+            source: "t.gif".to_string(),
+            frames: vec![StoredFrame {
+                delay_ms: 100,
+                rgba,
+            }],
+        });
+
+        let mut terminal = Terminal::new(TestBackend::new(120, 40)).expect("terminal");
+        terminal
+            .draw(|frame| super::draw_transcript(frame, &mut app, frame.area()))
+            .expect("draw custom avatar");
+
+        assert_eq!(app.avatar_drawn_frame, Some(0));
+        assert!(app.avatar_visible);
+        let red = Color::Rgb(255, 0, 0);
+        let buffer = terminal.backend().buffer();
+        let mut has_red = false;
+        for y in 0..6u16 {
+            for x in 0..16u16 {
+                let cell = &buffer[ratatui::layout::Position { x, y }];
+                if cell.fg == red || cell.bg == red {
+                    has_red = true;
+                }
+            }
+        }
+        assert!(has_red, "custom avatar color should reach the buffer");
+    }
+
+    #[test]
+    fn draw_transcript_kitty_mode_reserves_blank_region_and_sets_rect() {
+        use std::os::unix::net::UnixStream;
+
+        use ratatui::{backend::TestBackend, Terminal};
+        use serde_json::json;
+
+        use crate::model::App;
+
+        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let mut app = App::new("/tmp".to_string(), writer, json!({}));
+        app.avatar_kitty = Some(crate::avatar::KittyAsset {
+            cols: crate::kitty_img::AVATAR_COLS,
+            rows: crate::kitty_img::AVATAR_ROWS,
+            frames: vec![crate::avatar::KittyFrameAsset {
+                png: vec![0x89, b'P', b'N', b'G'],
+                gap_ms: 0,
+            }],
+        });
+
+        let mut terminal = Terminal::new(TestBackend::new(120, 40)).expect("terminal");
+        terminal
+            .draw(|frame| super::draw_transcript(frame, &mut app, frame.area()))
+            .expect("draw kitty placeholder");
+
+        assert_eq!(
+            app.kitty_rect,
+            Some((
+                0,
+                0,
+                crate::kitty_img::AVATAR_COLS,
+                crate::kitty_img::AVATAR_ROWS
+            ))
+        );
+        assert!(app.avatar_visible);
     }
 
     #[test]

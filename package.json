@@ -15,6 +15,7 @@
     "check": "pnpm typecheck && pnpm lint && pnpm check:deps && pnpm check:docs && pnpm test",
     "daemon": "node apps/daemon/src/main.ts",
     "tui": "cargo run --manifest-path apps/tui-rs/Cargo.toml",
+    "avatar": "cargo run --manifest-path apps/tui-rs/Cargo.toml -- avatar",
     "cli:pack": "node scripts/cli-pack.ts",
     "cli:sim": "node scripts/cli-sim.ts"
   },

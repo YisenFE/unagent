@@ -17,7 +17,9 @@ non-obvious traps.
 | `apps/tui-rs/src/rpc.rs` | Typed JSON-RPC client and method/notification handling. |
 | `apps/tui-rs/src/transport.rs` | Unix socket / Windows named-pipe connect and framed streams. |
 | `apps/tui-rs/src/daemon.rs` | Socket-path resolution, daemon ensure/spawn, entry-candidate discovery. |
-| `apps/tui-rs/src/session_picker.rs`, `intro.rs` | Session chooser and first-run intro. |
+| `apps/tui-rs/src/session_picker.rs`, `intro.rs` | Session chooser and first-run intro; `intro.rs` owns the shared half-block header grid renderer used by the built-in mascot and custom avatars. |
+| `apps/tui-rs/src/avatar.rs` | Replacement-avatar loading/validation and the `avatar status/reset` CLI: `avatar.json` half-block frames plus the `kitty.json`/`avatar.png` HD asset. No image conversion. |
+| `apps/tui-rs/src/kitty_img.rs` | Kitty graphics-protocol encoder: static PNG placement and native looping animation frames (`a=T`/`a=f` + `z` gaps + `a=a,s=3`), base64/chunking, Ghostty/Kitty capability detection. |
 
 ## Data flow
 
@@ -44,6 +46,11 @@ terminals present the frame atomically; unsupported terminals ignore it.
 - Shimmer is per-character color interpolation over running tool names; the
 highlight target is the name span after the marker (nested rows have a `  | `
 prefix). Keep the ramp wide/slow enough that per-frame channel steps stay small.
+- Custom avatars loop from `avatar.json` frame delays. Do not turn the idle
+  60 ms tick into a continuous redraw: `App::avatar_frame_changed` marks a
+  frame dirty only on a boundary while `avatar_visible` (set from the
+  transcript window) is true, so an avatar scrolled out of view stops
+  repainting. The built-in mascot keeps its one-shot 1.8 s timeline.
 - Width/wrapping must account for CJK wide glyphs and the 2-cell marker.
 - Release binaries should be built with path remapping so build-machine paths
 do not ship (documented in `apps/tui-rs/README.md`).
@@ -66,6 +73,7 @@ asserted in `ui.rs`/`cursor_backend.rs` unit tests using `TestBackend`.
 | Cursor/flush/IME behavior | `apps/tui-rs/src/cursor_backend.rs` + `ui.rs` (`set_cursor_position`) |
 | RPC methods or reconnect | `apps/tui-rs/src/rpc.rs`, `main.rs` reader/reconnect |
 | Daemon bootstrap/socket path | `apps/tui-rs/src/daemon.rs`, `transport.rs`, `packages/protocol/src/paths.ts` |
+| Custom avatar replacement/playback | [`replace-tui-avatar` runbook](../../runbooks/replace-tui-avatar.md); `avatar.rs` (asset loading + status/reset), `kitty_img.rs` (HD overlay), `intro.rs` (grid compositor), `ui.rs` (header + visibility), `main.rs` (load + frame tick) |
 
 ## Update triggers
 

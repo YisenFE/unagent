@@ -411,6 +411,18 @@ pub struct App {
     last_click_at: Option<Instant>,
     last_click_position: (u16, u16),
     click_count: u8,
+    /// Installed custom avatar; `None` means the built-in pixel mascot.
+    pub avatar: Option<crate::avatar::AvatarAsset>,
+    /// High-resolution Kitty animation/PNG for the graphics overlay (if present).
+    pub avatar_kitty: Option<crate::avatar::KittyAsset>,
+    /// Desired Kitty placement (x, y, cols, rows) computed by the UI draw.
+    pub kitty_rect: Option<(u16, u16, u16, u16)>,
+    /// Last placement actually emitted (drives send/delete dedupe).
+    pub kitty_sent: Option<(u16, u16, u16, u16)>,
+    /// Whether the avatar header intersects the current transcript window.
+    pub avatar_visible: bool,
+    /// Frame index painted in the most recent draw (drives on-demand redraw).
+    pub avatar_drawn_frame: Option<usize>,
     writer: Stream,
     next_rpc_id: u64,
 }
@@ -501,6 +513,12 @@ impl App {
             last_click_at: None,
             last_click_position: (0, 0),
             click_count: 0,
+            avatar: None,
+            avatar_kitty: None,
+            kitty_rect: None,
+            kitty_sent: None,
+            avatar_visible: true,
+            avatar_drawn_frame: None,
             writer,
             next_rpc_id: 100,
         };
@@ -2285,6 +2303,28 @@ impl App {
         } else {
             Some((elapsed_ms / 75) as usize)
         }
+    }
+
+    /// Current looping frame index for an installed custom avatar.
+    pub fn avatar_frame_index(&self) -> Option<usize> {
+        let asset = self.avatar.as_ref()?;
+        let elapsed_ms = self.started_at.elapsed().as_millis();
+        Some(asset.frame_index_at(elapsed_ms))
+    }
+
+    /// True when a custom avatar is visible and its frame advanced since the
+    /// last paint. The tick loop uses this to redraw only on frame boundaries
+    /// instead of redrawing continuously while idle (which would perturb IME).
+    pub fn avatar_frame_changed(&self) -> bool {
+        // The Kitty HD overlay is a static image; the half-block timeline is
+        // not painted in that mode, so don't schedule frame redraws for it.
+        if self.avatar_kitty.is_some() || self.avatar.is_none() || !self.avatar_visible {
+            return false;
+        }
+        let Some(index) = self.avatar_frame_index() else {
+            return false;
+        };
+        self.avatar_drawn_frame != Some(index)
     }
 
     /// Returns true when Ctrl-C should exit because it is the second idle press.

@@ -26,6 +26,36 @@ Options: `--cwd <path>` (defaults to the current directory), `--socket <path>`,
 The default endpoint is `$UNAGENT_HOME/daemon.sock` (or `~/.unAgent/daemon.sock`); on
 Windows x64 it is the named pipe matching `packages/protocol/src/paths.ts`.
 
+## Custom avatar (replacement only)
+
+The TUI replaces the built-in robot with an asset you place under
+`$UNAGENT_HOME/avatar` (default `~/.unAgent/avatar`). unAgent does **not**
+convert images itself: prepare the asset externally and drop it in that
+directory. The first valid contract wins, in this order:
+
+1. `kitty.json` plus `kitty/f*.png` — a native looping HD animation on
+   terminals supporting the Kitty graphics protocol (Ghostty, Kitty, WezTerm,
+   …). The manifest lists `{ "file": "kitty/f0.png", "gap_ms": 2100 }`
+   frames; they are transmitted once and looped by the terminal at an ~18×9
+   cell footprint.
+2. `avatar.png` — one static HD Kitty image.
+3. `avatar.json` — true-color half-block frames (`▀▄█`) for terminals without
+   the Kitty protocol: `{"version":1,"width":N,"height":M /* even */,
+   "frames":[{"delay_ms":120,"rgba":[row-major RGBA bytes]}]}`.
+
+If no valid asset is present, the built-in robot is used.
+
+    unagent avatar status     # show the installed replacement
+    unagent avatar reset      # remove all replacement assets -> robot
+
+From this repo use `pnpm avatar status` / `pnpm avatar reset`.
+
+- Force the renderer: `UNAGENT_AVATAR_RENDER=kitty pnpm tui` or
+  `UNAGENT_AVATAR_RENDER=halfblock pnpm tui`.
+- The Kitty overlay is removed when the header scrolls out of view and on exit.
+- `reset` removes `avatar.json`, `avatar.png`, `kitty.json` and the `kitty/`
+  directory.
+
 ## Develop
 
     cargo test --manifest-path apps/tui-rs/Cargo.toml
