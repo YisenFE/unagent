@@ -154,8 +154,10 @@ jobs:
       - name: Publish to npm
         shell: bash
         run: |
-          tgz=$(find dist-npm -type f -name 'unagent-cli-*.tgz' | head -1)
-          test -n "$tgz"
+          # npm treats a bare relative spec like `dir/pkg.tgz` as a GitHub
+          # shorthand (`owner/repo`); pass an absolute path so it is a tarball.
+          tgz=$(find "$GITHUB_WORKSPACE/dist-npm" -type f -name 'unagent-cli-*.tgz' | head -1)
+          test -f "$tgz"
           npm publish "$tgz" --access public --tag "${{ steps.tag.outputs.tag }}" --provenance
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
@@ -164,6 +166,6 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          mapfile -t tgzs < <(find dist-npm -type f -name '*.tgz')
+          mapfile -t tgzs < <(find "$GITHUB_WORKSPACE/dist-npm" -type f -name '*.tgz')
           test "${#tgzs[@]}" -gt 0
           gh release create "${GITHUB_REF_NAME}" "${tgzs[@]}" --title "${GITHUB_REF_NAME}" --generate-notes
