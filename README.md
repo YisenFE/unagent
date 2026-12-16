@@ -8,10 +8,7 @@ A fast Rust/Ratatui TUI front-end, a Node.js daemon, and an event-sourced
 kernel — composed entirely from plugins. Your sessions are logged to JSONL,
 survive crashes, and can be resumed exactly where they stopped.
 
-[![CI](https://github.com/unagent-dev/unagent/actions/workflows/ci.yml/badge.svg)](https://github.com/unagent-dev/unagent/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Node](https://img.shields.io/badge/node-%3E%3D22.18-339933?logo=node.js&logoColor=white)](https://nodejs.org)
-[![Rust](https://img.shields.io/badge/rust-stable-orange?logo=rust&logoColor=white)](https://www.rust-lang.org)
+[![CI](https://github.com/unagent-dev/unagent/actions/workflows/ci.yml/badge.svg)](https://github.com/unagent-dev/unagent/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) [![Node](https://img.shields.io/badge/node-%3E%3D22.18-339933?logo=node.js&logoColor=white)](https://nodejs.org) [![Rust](https://img.shields.io/badge/rust-stable-orange?logo=rust&logoColor=white)](https://www.rust-lang.org)
 
 </div>
 
@@ -42,35 +39,17 @@ survive crashes, and can be resumed exactly where they stopped.
 
 ## ✨ Why unAgent
 
-- **🧠 Event-sourced kernel** — every session is an append-only `events.jsonl`
-  log. Interrupt, resume, replay and crash-recover are first-class, not an
-  afterthought.
 - **🧩 Everything is a plugin** — models, tools, approval, memory, storage,
-  MCP, prompts, the agent loop and even the TUI boundary are registered
-  capabilities wired through typed `Services` / `PluginContext`.
-- **🔌 Bring your own model** — OpenAI-compatible providers and Anthropic are
-  built in; point it at DeepSeek, local gateways, relays or any compatible
-  endpoint. Switch models from the TUI without restarting.
+  MCP, prompts, the agent loop and the daemon profile are all registered
+  capabilities wired through typed `Services` / `PluginContext`. Compose the
+  agent you want instead of forking a monolith.
 - **🛡️ Safety at the boundary** — approval modes (`ask` / `read-only` /
-  `allow-all`), workspace path checks, symlink escapes and a sandboxed shell
-  tool. Prompt text is never the enforcement boundary.
-- **🛠️ Real tools, real control** — filesystem, shell, web and plan tools,
-  plus **MCP** servers, subagents/team trees, and a code-mode script runtime.
-- **🤝 Multi-agent** — spawn and supervise child sessions as a tree; each is
-  an actor with its own log and grant-checked command bus.
-- **🧠 Memory & compaction** — local cross-session memory with consolidation
-  and context compaction so long runs stay fast and cheap.
-- **📚 Skills & `AGENTS.md`** — vendor-neutral instruction loading from the
-  Git-root-to-cwd chain and `~/.agents/AGENTS.md`, plus package/user/project
-  skills.
-- **🖥️ A native-feeling Rust TUI** — streaming markdown + syntax
-  highlighting, tool shimmer, approval/ask overlays, slash palette, session
-  picker, mouse, clipboard, wheel scroll and CJK/IME-aware caret handling.
-- **🎨 Replaceable HD avatar** — drop a Kitty-protocol animation/PNG into
-  `~/.unAgent/avatar` and the startup robot becomes yours; half-block frames
-  are the universal fallback.
-- **🔒 Local-first** — your code, keys and session logs stay on your machine;
-  the daemon listens on a Unix socket / Windows named pipe.
+  `allow-all`), workspace path checks, symlink-escape guards and a sandboxed
+  shell tool. Prompt text such as `AGENTS.md` is never the enforcement
+  boundary.
+- **🤝 Multi-agent by default** — spawn and supervise child sessions as a
+  tree of actors, each with its own event log and grant-checked command bus,
+  so parallel work stays isolated and recoverable.
 
 ---
 
