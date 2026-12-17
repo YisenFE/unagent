@@ -34,8 +34,16 @@ jobs:
         run: pnpm test
 
   rust-tests:
-    name: Rust TUI tests
-    runs-on: ubuntu-latest
+    name: Rust TUI tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Windows must run the full test target too: the Windows-only pipe
+        # transport and the cross-platform test_pair helpers live behind
+        # cfg(windows) and otherwise only compile (and can deadlock) without
+        # ever being tested.
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - name: Setup Rust
@@ -46,6 +54,9 @@ jobs:
           workspaces: apps/tui-rs
       - name: Run TUI tests
         run: cargo test --manifest-path apps/tui-rs/Cargo.toml
+      - name: Smoke version flag (Windows)
+        if: runner.os == 'Windows'
+        run: cargo run --quiet --manifest-path apps/tui-rs/Cargo.toml -- --version
 
   cli-runtime-smoke:
     name: Packaged daemon smoke (Node ${{ matrix.node }})

@@ -28,7 +28,12 @@ export class BackgroundTable {
     for (const [id, entry] of this.processes) if (!entry.running && entry.read().output === '') this.processes.delete(id);
     if (this.processes.size >= MAX_BACKGROUND) throw new Error(`at most ${MAX_BACKGROUND} background commands; stop one with shell_kill first`);
     const launch = launchFor(this.root, command, wanted === 'off' ? { ...this.sandbox, mode: 'off' } : this.sandbox);
-    const child = spawn(launch.file, launch.args, { cwd: this.root, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(launch.file, launch.args, {
+      cwd: this.root,
+      detached: true,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
     let buffer = '';
     let dropped = 0;
     let exit: number | null | undefined;

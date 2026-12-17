@@ -240,7 +240,12 @@ class PluginProcess implements RunningPlugin {
 /** Only PATH-free basics reach the child; API keys and other secrets in the daemon's environment do not. */
 const spawnChild = (limits: RunnerLimits): ChildProcess => {
   const { file, args } = launchArgs(limits);
-  const child = spawn(file, args, { stdio: ['ignore', 'ignore', 'pipe', 'ipc'], env: { NODE_OPTIONS: '' }, serialization: 'advanced' });
+  const child = spawn(file, args, {
+    stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+    env: { NODE_OPTIONS: '' },
+    serialization: 'advanced',
+    windowsHide: true,
+  });
   child.stderr?.resume();
   return child;
 };

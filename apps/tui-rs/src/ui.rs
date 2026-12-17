@@ -2470,13 +2470,11 @@ mod tests {
 
     #[test]
     fn transcript_fingerprint_is_independent_of_tick_for_shimmer() {
-        use std::os::unix::net::UnixStream;
-
         use serde_json::json;
 
         use crate::model::{App, Tone};
 
-        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let (writer, _peer) = crate::transport::test_pair().expect("unix socket pair");
         let mut app = App::new("/tmp".to_string(), writer, json!({}));
         app.running_tools.insert("tool-1".to_string());
         app.rows.push(Row {
@@ -2498,15 +2496,13 @@ mod tests {
 
     #[test]
     fn draw_transcript_renders_installed_custom_avatar() {
-        use std::os::unix::net::UnixStream;
-
         use ratatui::{backend::TestBackend, style::Color, Terminal};
         use serde_json::json;
 
         use crate::avatar::{AvatarAsset, StoredFrame, ASSET_VERSION};
         use crate::model::App;
 
-        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let (writer, _peer) = crate::transport::test_pair().expect("unix socket pair");
         let mut app = App::new("/tmp".to_string(), writer, json!({}));
         let rgba = [255u8, 0, 0, 255].repeat(16 * 12);
         app.avatar = Some(AvatarAsset {
@@ -2543,14 +2539,12 @@ mod tests {
 
     #[test]
     fn draw_transcript_kitty_mode_reserves_blank_region_and_sets_rect() {
-        use std::os::unix::net::UnixStream;
-
         use ratatui::{backend::TestBackend, Terminal};
         use serde_json::json;
 
         use crate::model::App;
 
-        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let (writer, _peer) = crate::transport::test_pair().expect("unix socket pair");
         let mut app = App::new("/tmp".to_string(), writer, json!({}));
         app.avatar_kitty = Some(crate::avatar::KittyAsset {
             cols: crate::kitty_img::AVATAR_COLS,
@@ -2580,14 +2574,12 @@ mod tests {
 
     #[test]
     fn draw_transcript_keeps_running_tool_name_and_advances_shimmer_every_tick() {
-        use std::os::unix::net::UnixStream;
-
         use ratatui::{backend::TestBackend, Terminal};
         use serde_json::json;
 
         use crate::model::{App, Tone};
 
-        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let (writer, _peer) = crate::transport::test_pair().expect("unix socket pair");
         let mut app = App::new("/tmp".to_string(), writer, json!({}));
         app.running_tools.insert("tool-1".to_string());
         app.rows.push(Row {
@@ -2621,14 +2613,12 @@ mod tests {
 
     #[test]
     fn long_cjk_markdown_is_wrapped_inside_transcript_buffer() {
-        use std::os::unix::net::UnixStream;
-
         use ratatui::{backend::TestBackend, Terminal};
         use serde_json::json;
 
         use crate::model::{App, Row, RowKind, Tone};
 
-        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let (writer, _peer) = crate::transport::test_pair().expect("unix socket pair");
         let mut app = App::new("/tmp".to_string(), writer, json!({}));
         let long = format!("{} 结尾标记TAIL", "架构边界严格".repeat(24));
         app.rows.push(Row {
@@ -2716,13 +2706,11 @@ mod tests {
 
     #[test]
     fn reasoning_timer_does_not_survive_turn_completion() {
-        use std::os::unix::net::UnixStream;
-
         use serde_json::json;
 
         use crate::model::App;
 
-        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let (writer, _peer) = crate::transport::test_pair().expect("unix socket pair");
         let mut app = App::new("/tmp".to_string(), writer, json!({}));
 
         app.handle_server_message(json!({
@@ -2745,7 +2733,6 @@ mod tests {
 
     #[test]
     fn streaming_reasoning_shows_live_elapsed_label() {
-        use std::os::unix::net::UnixStream;
         use std::time::{Duration, Instant};
 
         use ratatui::{backend::TestBackend, Terminal};
@@ -2753,7 +2740,7 @@ mod tests {
 
         use crate::model::App;
 
-        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let (writer, _peer) = crate::transport::test_pair().expect("unix socket pair");
         let mut app = App::new("/tmp".to_string(), writer, json!({}));
         app.stream_reasoning = "pondering".to_string();
         app.reasoning_started_at = Some(
@@ -2779,14 +2766,12 @@ mod tests {
 
     #[test]
     fn drawing_releases_stale_backlog_after_content_shrinks() {
-        use std::os::unix::net::UnixStream;
-
         use ratatui::{backend::TestBackend, Terminal};
         use serde_json::json;
 
         use crate::model::{App, Tone};
 
-        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let (writer, _peer) = crate::transport::test_pair().expect("unix socket pair");
         let mut app = App::new("/tmp".to_string(), writer, json!({}));
         for index in 0..80 {
             app.rows.push(Row {
@@ -2842,13 +2827,11 @@ mod tests {
 
     #[test]
     fn backspace_deletes_cjk_and_full_grapheme_clusters() {
-        use std::os::unix::net::UnixStream;
-
         use serde_json::json;
 
         use crate::model::App;
 
-        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let (writer, _peer) = crate::transport::test_pair().expect("unix socket pair");
         let mut app = App::new("/tmp".to_string(), writer, json!({}));
 
         app.input = "你好a".to_string();
@@ -2871,13 +2854,11 @@ mod tests {
 
     #[test]
     fn arrow_keys_move_by_grapheme() {
-        use std::os::unix::net::UnixStream;
-
         use serde_json::json;
 
         use crate::model::App;
 
-        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let (writer, _peer) = crate::transport::test_pair().expect("unix socket pair");
         let mut app = App::new("/tmp".to_string(), writer, json!({}));
         app.input = "你好".to_string();
         app.cursor = app.input.chars().count();
@@ -2892,14 +2873,12 @@ mod tests {
 
     #[test]
     fn agent_panel_supports_tabs_selection_history_and_close() {
-        use std::os::unix::net::UnixStream;
-
         use ratatui::{backend::TestBackend, Terminal};
         use serde_json::json;
 
         use crate::model::App;
 
-        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let (writer, _peer) = crate::transport::test_pair().expect("unix socket pair");
         let attach = json!({
             "sessionId": "root",
             "subagents": [
@@ -3013,13 +2992,11 @@ mod tests {
 
     #[test]
     fn attach_events_replay_tool_rows() {
-        use std::os::unix::net::UnixStream;
-
         use serde_json::json;
 
         use crate::model::App;
 
-        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let (writer, _peer) = crate::transport::test_pair().expect("unix socket pair");
         let attach = json!({
             "sessionId": "replay-session",
             "lastSeq": 3,
@@ -3044,13 +3021,11 @@ mod tests {
 
     #[test]
     fn resumes_long_snapshot_with_a_hard_recent_limit() {
-        use std::os::unix::net::UnixStream;
-
         use serde_json::json;
 
         use crate::model::App;
 
-        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let (writer, _peer) = crate::transport::test_pair().expect("unix socket pair");
         let items = (0..500)
             .map(|index| json!({ "kind": "user", "text": format!("m{index}") }))
             .collect::<Vec<_>>();
@@ -3069,13 +3044,11 @@ mod tests {
 
     #[test]
     fn slash_command_optimistic_row_suppresses_daemon_input_echo() {
-        use std::os::unix::net::UnixStream;
-
         use serde_json::json;
 
         use crate::model::App;
 
-        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let (writer, _peer) = crate::transport::test_pair().expect("unix socket pair");
         let attach = json!({ "sessionId": "workflow-session", "lastSeq": 0 });
         let mut app = App::new("/tmp".to_string(), writer, attach);
         let initial_rows = app.rows.len();
@@ -3111,13 +3084,11 @@ mod tests {
 
     #[test]
     fn snapshot_tool_details_load_by_call_id() {
-        use std::os::unix::net::UnixStream;
-
         use serde_json::json;
 
         use crate::model::App;
 
-        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let (writer, _peer) = crate::transport::test_pair().expect("unix socket pair");
         let attach = json!({
             "sessionId": "snapshot-session",
             "lastSeq": 4_096,
@@ -3221,14 +3192,12 @@ mod tests {
 
     #[test]
     fn presentation_badge_stays_visible_when_plan_is_active() {
-        use std::os::unix::net::UnixStream;
-
         use ratatui::{backend::TestBackend, Terminal};
         use serde_json::json;
 
         use crate::model::{App, PlanStatus, PlanStep};
 
-        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let (writer, _peer) = crate::transport::test_pair().expect("unix socket pair");
         let mut app = App::new("/tmp".to_string(), writer, json!({}));
         app.presentation = Some("code".to_string());
         app.plan_steps = vec![PlanStep {
@@ -3264,14 +3233,12 @@ mod tests {
 
     #[test]
     fn markdown_copy_button_registers_a_clickable_screen_region() {
-        use std::os::unix::net::UnixStream;
-
         use ratatui::{backend::TestBackend, Terminal};
         use serde_json::json;
 
         use crate::model::{App, Tone};
 
-        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let (writer, _peer) = crate::transport::test_pair().expect("unix socket pair");
         let mut app = App::new("/tmp".to_string(), writer, json!({}));
         let source = "| A | B |\n| --- | --- |\n| 1 | 2 |";
         app.rows.push(Row {
@@ -3317,14 +3284,12 @@ mod tests {
 
     #[test]
     fn transcript_selection_highlights_full_width_of_wide_lines() {
-        use std::os::unix::net::UnixStream;
-
         use ratatui::{backend::TestBackend, Terminal};
         use serde_json::json;
 
         use crate::model::{App, Tone};
 
-        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let (writer, _peer) = crate::transport::test_pair().expect("unix socket pair");
         let mut app = App::new("/tmp".to_string(), writer, json!({}));
         for text in ["中文第一行内容", "中文第二行内容测试", "中文第三行结尾"]
         {
@@ -3381,14 +3346,12 @@ mod tests {
 
     #[test]
     fn transcript_copy_reconstructs_wrapped_prose_and_code() {
-        use std::os::unix::net::UnixStream;
-
         use ratatui::{backend::TestBackend, Terminal};
         use serde_json::json;
 
         use crate::model::{App, Tone};
 
-        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let (writer, _peer) = crate::transport::test_pair().expect("unix socket pair");
         let mut app = App::new("/tmp".to_string(), writer, json!({}));
         let prose = "This is a fairly long English paragraph used to exercise soft wrapping across several terminal rows in a narrow viewport.";
         app.rows.push(Row {
@@ -3499,8 +3462,7 @@ mod tests {
 
     fn ask_app(with_prompt: bool) -> crate::model::App {
         use crate::model::{App, Tone, UserInputOption, UserInputState};
-        use std::os::unix::net::UnixStream;
-        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let (writer, _peer) = crate::transport::test_pair().expect("unix socket pair");
         let mut app = App::new("/tmp".to_string(), writer, serde_json::json!({}));
         app.presentation = Some("code".to_string());
         for index in 0..24 {
@@ -3624,11 +3586,10 @@ mod tests {
     fn markdown_link_records_clickable_region() {
         use ratatui::{backend::TestBackend, Terminal};
         use serde_json::json;
-        use std::os::unix::net::UnixStream;
 
         use crate::model::{App, Tone};
 
-        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let (writer, _peer) = crate::transport::test_pair().expect("unix socket pair");
         let mut app = App::new("/tmp".to_string(), writer, json!({}));
         app.rows.push(Row {
             text: "Read [the docs](https://example.com/docs) for details.".to_string(),
@@ -3669,12 +3630,10 @@ mod tests {
         crate::model::App,
         ratatui::Terminal<ratatui::backend::TestBackend>,
     ) {
-        use std::os::unix::net::UnixStream;
-
         use ratatui::{backend::TestBackend, Terminal};
         use serde_json::json;
 
-        let (writer, _peer) = UnixStream::pair().expect("unix socket pair");
+        let (writer, _peer) = crate::transport::test_pair().expect("unix socket pair");
         let mut app = crate::model::App::new("/tmp".to_string(), writer, json!({}));
         app.input = input.to_string();
         app.cursor = cursor.min(input.chars().count());

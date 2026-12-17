@@ -1,10 +1,11 @@
-import { chmod, mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { basename, dirname, join } from 'node:path';
-import { HarnessError } from '@unagent/contracts';
-import type { SetupSaveResult, SetupTestResult } from '@unagent/protocol';
+import { HarnessError, renameWithRetry } from '@unagent/contracts';
+import type { SetupDraft, SetupSaveResult, SetupTestResult } from '@unagent/protocol';
 import { stringify } from 'smol-toml';
 import { parseSettings } from './settings.ts';
+import { SETTINGS_REFERENCE_TEMPLATE } from './settings-reference.ts';
 import { PLACEHOLDER_KEY } from './model-settings.ts';
 import {
   asRecord,
@@ -20,6 +21,29 @@ const redactSecret = (value: string, secret?: string): string => {
   if (secret === undefined || secret === '') return value;
   return value.split(secret).join('[REDACTED]');
 };
+
+/** Marker heading for the commented manual appended after wizard-written config. */
+const SETUP_MANUAL_HEADING = '# FULL SETTINGS REFERENCE';
+
+/**
+ * The wizard persists only the one endpoint/model it collects, while the saved
+ * file should still act as the settings manual. Append the canonical, fully
+ * commented reference after the live TOML. `stringify(root)` emits no comments,
+ * so every save regenerates exactly one appendix: re-saving cannot stack copies.
+ */
+const withReferenceManual = (liveToml: string): string =>
+  [
+    liveToml.trimEnd(),
+    '',
+    '# -----------------------------------------------------------------------------',
+    `${SETUP_MANUAL_HEADING} — every option below is documented but commented out.`,
+    '# The uncommented lines above are the active settings. Copy a block out,',
+    '# uncomment it and change its values to configure the rest of unAgent.',
+    '# -----------------------------------------------------------------------------',
+    '',
+    SETTINGS_REFERENCE_TEMPLATE,
+    '',
+  ].join('\n');
 
 export interface SetupTestOptions {
   env?: NodeJS.ProcessEnv;
@@ -102,7 +126,47 @@ const resolveSaveCredential = async (draft: ReturnType<typeof parseSetupDraft>, 
   return { apiKey };
 };
 
-/** Structured TOML update: replaces only the wizard-owned model selection and preserves other tables. */
+type ResolvedCredential = { apiKey?: string; apiKeyEnv?: string };
+
+const applyCredential = (table: Record<string, unknown>, credential: ResolvedCredential): void => {
+  if (credential.apiKeyEnv !== undefined) table.api_key_env = credential.apiKeyEnv;
+  if (credential.apiKey !== undefined) table.api_key = credential.apiKey;
+};
+
+/** Remove the wizard-owned "setup" table from the other shape so the two never coexist. */
+const dropWizardTwin = (root: Record<string, unknown>, key: 'models' | 'providers'): void => {
+  const table = asRecord(root[key]);
+  if (table === undefined || !('setup' in table)) return;
+  delete table.setup;
+  if (Object.keys(table).length === 0) delete root[key];
+};
+
+/**
+ * Write the chosen configuration shape into the parsed TOML root. "model" writes
+ * [models.setup] + selected_model = "setup"; "provider" writes [providers.setup]
+ * plus [selected_model] provider/model. Other tables are preserved.
+ */
+const applySelectionShape = (root: Record<string, unknown>, draft: SetupDraft, credential: ResolvedCredential): void => {
+  if (draft.kind === 'provider') {
+    const providers = asRecord(root.providers) ?? {};
+    const providerTable: Record<string, unknown> = { base_url: draft.baseUrl };
+    applyCredential(providerTable, credential);
+    providers.setup = providerTable;
+    root.providers = providers;
+    dropWizardTwin(root, 'models');
+    root.selected_model = { provider: 'setup', model: draft.model };
+    return;
+  }
+  const models = asRecord(root.models) ?? {};
+  const setupTable: Record<string, unknown> = { base_url: draft.baseUrl, model: draft.model };
+  applyCredential(setupTable, credential);
+  models.setup = setupTable;
+  root.models = models;
+  dropWizardTwin(root, 'providers');
+  root.selected_model = 'setup';
+};
+
+/** Structured TOML update: replaces only the wizard-owned selection and preserves other tables. */
 export const saveSetupDraft = async (file: string, rawDraft: unknown): Promise<SetupSaveResult> => {
   const draft = parseSetupDraft(rawDraft);
   validateEndpoint(draft);
@@ -111,21 +175,13 @@ export const saveSetupDraft = async (file: string, rawDraft: unknown): Promise<S
   await mkdir(dirname(file), { recursive: true, mode: 0o700 });
   const text = (await readSettingsText(file)) ?? '';
   const root = parseTomlRoot(text, file);
-  const models = asRecord(root.models) ?? {};
-  const setupTable: Record<string, unknown> = {
-    base_url: draft.baseUrl,
-    model: draft.model,
-  };
-  if (credential.apiKeyEnv !== undefined) setupTable.api_key_env = credential.apiKeyEnv;
-  if (credential.apiKey !== undefined) setupTable.api_key = credential.apiKey;
-  models.setup = setupTable;
-  root.models = models;
-  // The wizard owns the active model. Remove the legacy table so its placeholder
-  // or stale credentials cannot make parseSettings reject the saved file.
+  // The wizard owns the active selection. Remove the legacy [model] table so
+  // its placeholder or stale credentials cannot make parseSettings reject the file.
   delete root.model;
-  root.selected_model = 'setup';
 
-  const nextText = stringify(root);
+  applySelectionShape(root, draft, credential);
+
+  const nextText = withReferenceManual(stringify(root));
   // Validate the exact bytes that will be renamed into place so an invalid
   // preserved section never leaves a half-configured file.
   parseSettings(file, nextText, process.env);
@@ -134,7 +190,7 @@ export const saveSetupDraft = async (file: string, rawDraft: unknown): Promise<S
   try {
     await writeFile(tempFile, nextText, { mode: 0o600 });
     await chmod(tempFile, 0o600);
-    await rename(tempFile, file);
+    await renameWithRetry(tempFile, file);
     await chmod(file, 0o600);
   } catch (error) {
     await rm(tempFile, { force: true }).catch(() => undefined);

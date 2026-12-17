@@ -13,7 +13,8 @@ describe('settings.toml', () => {
   it('creates a commented 0600 reference template on first run and asks for a model', async () => {
     const file = join(await tempDir(), 'settings.toml');
     expect(await loadSettings(file)).toEqual({ status: 'created', file });
-    expect((await stat(file)).mode & 0o777).toBe(0o600);
+    // POSIX permission bits are enforced; Windows maps ACLs to a permissive mode.
+    if (process.platform !== 'win32') expect((await stat(file)).mode & 0o777).toBe(0o600);
     expect(await readFile(file, 'utf8')).toBe(SETTINGS_TEMPLATE);
     expect(SETTINGS_TEMPLATE).toContain('# context_window = 1000000');
     expect(SETTINGS_TEMPLATE).not.toMatch(/^context_window = /m);
@@ -72,7 +73,12 @@ describe('settings.toml', () => {
     await writeFile(file, MODEL);
     await chmod(file, 0o644);
     const loaded = await loadSettings(file);
-    expect(loaded.status === 'loaded' && loaded.warnings).toEqual([expect.stringContaining('chmod 600')]);
+    // The chmod warning is POSIX-only (Windows uses ACLs and emulated modes).
+    if (process.platform !== 'win32') {
+      expect(loaded.status === 'loaded' && loaded.warnings).toEqual([expect.stringContaining('chmod 600')]);
+    } else {
+      expect(loaded.status).toBe('loaded');
+    }
     expect(JSON.stringify(loaded)).not.toMatch(/warnings.*sk-secret/);
     expect(() => parse(`${MODEL}[approval]\nmode = 1\n`)).not.toThrow(/sk-secret/);
   });
@@ -94,7 +100,7 @@ describe('settings.toml', () => {
       approval: { mode: 'ask', allowTools: [], denyTools: ['shell'] },
       memory: DEFAULT_MEMORY_SETTINGS,
     });
-    expect((await stat(file)).mode & 0o777).toBe(0o600);
+    if (process.platform !== 'win32') expect((await stat(file)).mode & 0o777).toBe(0o600);
     const again = await loadSettings(file);
     expect(again.status === 'loaded' && again.warnings).toEqual([]);
   });

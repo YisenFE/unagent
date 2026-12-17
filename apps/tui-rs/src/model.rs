@@ -3,9 +3,6 @@ use std::io::Write;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::transport::Stream;
-#[cfg(unix)]
-#[allow(unused_imports)]
-use std::os::unix::net::UnixStream;
 
 use serde_json::{json, Value};
 use unicode_segmentation::UnicodeSegmentation;
@@ -2654,7 +2651,10 @@ impl App {
             }
             Some("open-url") => {
                 if let Some(url) = action.get("url").and_then(Value::as_str) {
-                    let _ = std::process::Command::new("open").arg(url).spawn();
+                    // Route through the cross-platform opener (macOS `open`,
+                    // Windows `cmd /C start`, Linux xdg-open) instead of always
+                    // invoking the macOS-only `open` binary.
+                    crate::open_url(url);
                 }
             }
             _ => {}
@@ -3139,7 +3139,7 @@ mod user_input_tests {
 
     #[test]
     fn parallel_approvals_queue_instead_of_overwriting() {
-        let (writer, _reader) = UnixStream::pair().expect("unix socket pair");
+        let (writer, _reader) = crate::transport::test_pair().expect("unix socket pair");
         let mut app = App::new("/tmp".to_string(), writer, json!({}));
 
         app.enqueue_approval(approval("a"));
@@ -3169,7 +3169,7 @@ mod user_input_tests {
 
     #[test]
     fn simultaneous_user_inputs_also_queue() {
-        let (writer, _reader) = UnixStream::pair().expect("unix socket pair");
+        let (writer, _reader) = crate::transport::test_pair().expect("unix socket pair");
         let mut app = App::new("/tmp".to_string(), writer, json!({}));
         let mut first = state();
         first.request_id = "ui-a".to_string();
@@ -3197,7 +3197,7 @@ mod plan_tests {
     use super::*;
 
     fn test_app() -> App {
-        let (writer, _reader) = UnixStream::pair().expect("unix socket pair");
+        let (writer, _reader) = crate::transport::test_pair().expect("unix socket pair");
         App::new("/tmp".to_string(), writer, json!({}))
     }
 
@@ -3265,7 +3265,7 @@ mod resume_duration_tests {
     use super::*;
 
     fn test_app() -> App {
-        let (writer, _reader) = UnixStream::pair().expect("unix socket pair");
+        let (writer, _reader) = crate::transport::test_pair().expect("unix socket pair");
         App::new("/tmp".to_string(), writer, json!({}))
     }
 
@@ -3308,10 +3308,9 @@ mod resume_duration_tests {
 #[cfg(test)]
 mod transcript_selection_tests {
     use super::*;
-    use std::os::unix::net::UnixStream;
 
     fn app_with_lines(lines: Vec<&str>) -> App {
-        let (writer, _reader) = UnixStream::pair().expect("unix socket pair");
+        let (writer, _reader) = crate::transport::test_pair().expect("unix socket pair");
         let mut app = App::new("/tmp".to_string(), writer, json!({}));
         app.transcript_origin_x = 0;
         app.transcript_origin_y = 0;
@@ -3456,10 +3455,9 @@ mod transcript_selection_tests {
 mod agent_send_tests {
     use super::*;
     use std::io::BufRead;
-    use std::os::unix::net::UnixStream;
 
-    fn app_with_reader() -> (App, UnixStream) {
-        let (writer, reader) = UnixStream::pair().expect("socket pair");
+    fn app_with_reader() -> (App, crate::transport::Stream) {
+        let (writer, reader) = crate::transport::test_pair().expect("stream pair");
         let mut app = App::new("/tmp".to_string(), writer, serde_json::json!({}));
         app.session_id = "root-session".to_string();
         (app, reader)

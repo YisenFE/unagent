@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { renameWithRetry } from '@unagent/contracts';
 import type { MarketplaceSource } from './sources.ts';
 
 export interface MarketRecord {
@@ -45,7 +46,7 @@ export const loadInstalled = async (file: string): Promise<Installed> => {
 export const saveInstalled = async (file: string, state: Installed): Promise<void> => {
   const temp = `${file}.${randomUUID()}.tmp`;
   await writeFile(temp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
-  await rename(temp, file);
+  await renameWithRetry(temp, file);
 };
 
 /** Makes an installed package read-only: files lose write bits (scripts keep exec), directories become 0555. */

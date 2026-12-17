@@ -57,6 +57,7 @@ const baseStatus = (file: string, initial: SetupInitialState): SetupStatusResult
 const applySemanticStatus = (status: SetupStatusResult, semantic: SemanticStatus | undefined, root: Record<string, unknown>): void => {
   if (semantic !== undefined) {
     status.draft = semantic.draft;
+    status.draft.kind = tableAt(root, 'providers', 'setup') !== undefined ? 'provider' : 'model';
     status.hasInlineKey = semantic.hasInlineKey;
     status.hasApiKeyEnv = semantic.hasApiKeyEnv;
     status.reason = semantic.hasInlineKey || semantic.hasApiKeyEnv ? 'configured' : 'invalid_model';

@@ -1,5 +1,5 @@
-import { readFile, rename, writeFile } from 'node:fs/promises';
-import type { ModelChoice } from '@unagent/contracts';
+import { readFile, writeFile } from 'node:fs/promises';
+import { renameWithRetry, type ModelChoice } from '@unagent/contracts';
 
 /** What `[selected_model]` should say: a `[models.x]` name, or a provider and the id it serves. */
 export type SelectedModelWrite = { name: string } | { provider: string; model: string };
@@ -79,5 +79,5 @@ const atomicWrite = async (file: string, content: string): Promise<void> => {
   // Written next to the file and renamed: a half-written settings.toml would stop the daemon.
   const temp = `${file}.tmp-${process.pid}`;
   await writeFile(temp, content, { encoding: 'utf8', mode: 0o600 });
-  await rename(temp, file);
+  await renameWithRetry(temp, file);
 };

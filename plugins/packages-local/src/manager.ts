@@ -1,5 +1,6 @@
-import { mkdir, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, rm, stat } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve } from 'node:path';
+import { renameWithRetry } from '@unagent/contracts';
 import { cloneAt, git } from './git.ts';
 import { freeze, loadInstalled, removeFrozen, saveInstalled, scratch, type Installed, type MarketRecord, type PackageRecord } from './installed.ts';
 import { scanPackage, type Components } from './scan.ts';
@@ -105,7 +106,7 @@ export class PackageManager {
         if (state.marketplaces.some((entry) => entry.name === read.name)) throw new Error(`a marketplace named "${read.name}" is already added`);
         const dir = join(root, read.name);
         await rm(dir, { recursive: true, force: true });
-        await rename(join(work, 'repo'), dir);
+        await renameWithRetry(join(work, 'repo'), dir);
         const record: MarketRecord = { name: read.name, source, dir, commit, updatedAt: now() };
         state.marketplaces.push(record);
         this.markets.set(read.name, read);
@@ -128,7 +129,7 @@ export class PackageManager {
           record.commit = await cloneAt(record.source.url, join(work, 'repo'), record.source.ref === undefined ? {} : { ref: record.source.ref });
           await readMarketplace(join(work, 'repo'));
           await rm(record.dir, { recursive: true, force: true });
-          await rename(join(work, 'repo'), record.dir);
+          await renameWithRetry(join(work, 'repo'), record.dir);
         } finally {
           await rm(work, { recursive: true, force: true });
         }
@@ -190,7 +191,7 @@ export class PackageManager {
           const commit = await fetchPackage(entry, market.dir, market.commit, join(work, 'files'), join(work, 'git'));
           const dir = join(root, `${entry.name}@${commit.slice(0, 12)}`);
           if (!(await exists(dir))) {
-            await rename(join(work, 'files'), dir);
+            await renameWithRetry(join(work, 'files'), dir);
             await freeze(dir);
           }
           const record: PackageRecord = { id, name: entry.name, marketplace: entry.marketplace, commit, dir, enabled: true, installedAt: now() };

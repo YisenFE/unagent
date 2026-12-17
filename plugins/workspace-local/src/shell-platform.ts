@@ -30,6 +30,11 @@ export const pathDirs = (envPath: string | undefined, platform: NodeJS.Platform 
  * the tool guidance assume /bin/sh semantics, so Git for Windows' sh/bash is
  * preferred when installed. Paths are normalized to forward slashes, which
  * Node and the Windows APIs accept and which keep the source unambiguous.
+ *
+ * The bare `bash.exe` entries in `System32`/`WindowsApps` are the WSL launcher
+ * stubs, not a POSIX shell reachable with Windows paths; selecting them would
+ * run commands inside WSL while the cwd stays a `D:\...` path. They are
+ * filtered out unless a real Git Bash was found earlier.
  */
 export const windowsPosixShellCandidates = (env: NodeJS.ProcessEnv = process.env): string[] => {
   const programFiles = env.ProgramFiles ?? 'C:/Program Files';
@@ -40,9 +45,17 @@ export const windowsPosixShellCandidates = (env: NodeJS.ProcessEnv = process.env
     join(programFilesX86, 'Git', 'bin', 'sh.exe'),
   ];
   if (env.LOCALAPPDATA) candidates.push(join(env.LOCALAPPDATA, 'Programs', 'Git', 'bin', 'sh.exe'));
+  const systemRoot = env.SystemRoot ?? 'C:/Windows';
+  const wslStubs = new Set([
+    normalizeSlashes(join(systemRoot, 'System32', 'bash.exe')).toLowerCase(),
+    normalizeSlashes(join(env.LOCALAPPDATA ?? '', 'Microsoft', 'WindowsApps', 'bash.exe')).toLowerCase(),
+  ]);
   for (const dir of pathDirs(env.PATH, 'win32')) {
-    candidates.push(join(dir, 'sh.exe'));
-    candidates.push(join(dir, 'bash.exe'));
+    for (const name of ['sh.exe', 'bash.exe']) {
+      const candidate = normalizeSlashes(join(dir, name));
+      if (wslStubs.has(candidate.toLowerCase())) continue;
+      candidates.push(candidate);
+    }
   }
   return candidates.map(normalizeSlashes);
 };

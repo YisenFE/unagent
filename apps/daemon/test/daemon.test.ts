@@ -1,4 +1,5 @@
 import { stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import type { AgentRef, SessionId } from '@unagent/contracts';
 import { multiagentDefault } from '@unagent/plugin-multiagent-default';
 import { FakeModel, callTool, echoTool, hang, say } from '@unagent/testkit';
@@ -7,6 +8,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { startTestDaemon, type TestDaemon } from '../../../test/support/daemon.ts';
 
 let daemon: TestDaemon | undefined;
+// A real existing directory so workspace opening works on Windows (where
+// `/tmp` is not a usable absolute path).
+const testCwd = tmpdir();
 afterEach(async () => {
   await daemon?.stop();
   daemon = undefined;
@@ -22,9 +26,13 @@ const writeTool = { ...echoTool, name: 'write', annotations: { destructive: true
 describe('daemon protocol', () => {
   it('creates the socket with mode 0600 and requires initialize first', async () => {
     daemon = await startTestDaemon({ model: new FakeModel() });
-    expect((await stat(daemon.server.socketPath)).mode & 0o777).toBe(0o600);
+    // POSIX permission bits are enforced for the Unix socket file; Windows
+    // uses a named pipe whose security is governed by the pipe ACL.
+    if (process.platform !== 'win32') {
+      expect((await stat(daemon.server.socketPath)).mode & 0o777).toBe(0o600);
+    }
     const raw = await daemon.connect();
-    const error = await raw.client.call('session.create', { cwd: '/tmp' }).catch((cause: unknown) => cause);
+    const error = await raw.client.call('session.create', { cwd: testCwd }).catch((cause: unknown) => cause);
     expect(error).toBeInstanceOf(RemoteError);
     expect((error as RemoteError).data).toEqual({ kind: 'not_initialized', retryable: false });
   });
@@ -36,7 +44,7 @@ describe('daemon protocol', () => {
     expect((bad as RemoteError).data?.kind).toBe('version_unsupported');
     const ok = await raw.peer.request('initialize', { protocolVersion: 1, client: { name: 't', future: true }, capabilities: ['x'], extra: 1 });
     expect(ok).toMatchObject({ protocolVersion: 1, capabilities: ['session.resume', 'session.resync', 'approval.multi-client', 'user-input', 'daemon.control', 'commands', 'agent.send'] });
-    const created = await raw.peer.request('session.create', { cwd: '/tmp', someNewOption: 'ignored' });
+    const created = await raw.peer.request('session.create', { cwd: testCwd, someNewOption: 'ignored' });
     expect(created).toMatchObject({ state: 'idle', lastSeq: 1 });
   });
 
@@ -46,7 +54,7 @@ describe('daemon protocol', () => {
     await a.initialize();
     await expect(a.client.call('daemon.status', {})).resolves.toMatchObject({ attachedClients: 0 });
 
-    const created = await a.client.call('session.create', { cwd: '/tmp' });
+    const created = await a.client.call('session.create', { cwd: testCwd });
     const sessionId = created.sessionId;
     expect(created.events[0]).toMatchObject({
       type: 'session/created',
@@ -78,7 +86,7 @@ describe('daemon protocol', () => {
     daemon = await startTestDaemon({ model });
     const raw = await daemon.connect();
     await raw.initialize();
-    const { sessionId } = await raw.client.call('session.create', { cwd: '/tmp' });
+    const { sessionId } = await raw.client.call('session.create', { cwd: testCwd });
     const hanging = model.hanging();
     await raw.client.call('turn.submit', { sessionId, text: 'go' });
     await hanging;
@@ -93,7 +101,7 @@ describe('daemon protocol', () => {
     daemon = await startTestDaemon({ model, tools: [writeTool] });
     const first = await daemon.connect();
     await first.initialize();
-    const { sessionId } = await first.client.call('session.create', { cwd: '/tmp' });
+    const { sessionId } = await first.client.call('session.create', { cwd: testCwd });
     await first.client.call('turn.submit', { sessionId, text: 'go' });
     const approval = await first.waitFor('approval/requested');
     const seenSeq = approval.seq;
@@ -117,7 +125,7 @@ describe('daemon protocol', () => {
     daemon = await startTestDaemon({ model, tools: [echoTool] });
     const raw = await daemon.connect();
     await raw.initialize();
-    const { sessionId } = await raw.client.call('session.create', { cwd: '/tmp' });
+    const { sessionId } = await raw.client.call('session.create', { cwd: testCwd });
 
     await raw.client.call('turn.submit', { sessionId, text: 'echo it' });
     await raw.waitFor('turn/completed');
@@ -143,7 +151,7 @@ describe('daemon protocol', () => {
     const a = await daemon.connect();
     const b = await daemon.connect();
     await Promise.all([a.initialize(), b.initialize()]);
-    const { sessionId } = await a.client.call('session.create', { cwd: '/tmp' });
+    const { sessionId } = await a.client.call('session.create', { cwd: testCwd });
     await b.client.call('session.attach', { sessionId, afterSeq: 0 });
     await a.client.call('turn.submit', { sessionId, text: 'go' });
     const approval = await b.waitFor('approval/requested');
@@ -173,7 +181,7 @@ describe('daemon protocol', () => {
     await raw.initialize();
     const changes: { change: 'opened' | 'closed'; subagent: AgentRef }[] = [];
     raw.client.on('agent.changed', (change) => changes.push(change));
-    const { sessionId } = await raw.client.call('session.create', { cwd: '/tmp' });
+    const { sessionId } = await raw.client.call('session.create', { cwd: testCwd });
     await raw.client.call('turn.submit', { sessionId, text: 'delegate it' });
     await raw.waitFor('turn/completed');
     await until(() => changes.length >= 1);
@@ -199,7 +207,7 @@ describe('daemon protocol', () => {
     daemon = await startTestDaemon({ model, extra: [{ plugin: multiagentDefault }] });
     const raw = await daemon.connect();
     await raw.initialize();
-    const { sessionId } = await raw.client.call('session.create', { cwd: '/tmp' });
+    const { sessionId } = await raw.client.call('session.create', { cwd: testCwd });
     await raw.client.call('turn.submit', { sessionId, text: 'delegate it' });
     await raw.waitFor('turn/completed');
     const agent = daemon.kernel.sessions.tree.descendants(sessionId)[0];
@@ -228,7 +236,7 @@ describe('daemon protocol', () => {
     daemon = await startTestDaemon({ model });
     const raw = await daemon.connect();
     await raw.initialize();
-    const { sessionId } = await raw.client.call('session.create', { cwd: '/tmp' });
+    const { sessionId } = await raw.client.call('session.create', { cwd: testCwd });
     await raw.client.call('turn.submit', { sessionId, text: 'hello' });
     await raw.waitFor('turn/completed');
     await daemon.kernel.sessions.require(sessionId).log.flush();

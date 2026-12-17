@@ -20,7 +20,12 @@ export const localShell = (root: string, sandbox: SandboxConfig = DEFAULT_SANDBO
     exec(command, { timeoutMs, signal, sandbox: wanted }) {
       return new Promise<ShellResult>((resolve, reject) => {
         const launch = launchFor(root, command, wanted === 'off' ? { ...sandbox, mode: 'off' } : sandbox);
-        const child = spawn(launch.file, launch.args, { cwd: root, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+        const child = spawn(launch.file, launch.args, {
+          cwd: root,
+          detached: true,
+          windowsHide: true,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
         let stdout = '';
         let stderr = '';
         let timedOut = false;

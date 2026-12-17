@@ -11,7 +11,7 @@ import { startServer, type DaemonServer } from '@unagent/daemon';
 import { createKernel, type Kernel } from '@unagent/kernel';
 import { approvalClient } from '@unagent/plugin-approval-client';
 import { userInput } from '@unagent/plugin-user-input';
-import { LineDecoder, PROTOCOL_VERSION, RpcPeer, typedClient, type TypedClient } from '@unagent/protocol';
+import { LineDecoder, PROTOCOL_VERSION, RpcPeer, socketEndpoint, typedClient, type TypedClient } from '@unagent/protocol';
 import { MemorySessionStore, acceptAllValidator, servicePlugin, toolsPlugin, type FakeModel } from '@unagent/testkit';
 
 export interface TestDaemon {
@@ -34,7 +34,12 @@ export interface RawClient {
   close(): void;
 }
 
-export const startTestDaemon = async (options: { model: FakeModel; tools?: ToolDefinition[]; extra?: PluginEntry[]; store?: MemorySessionStore }): Promise<TestDaemon> => {
+export const startTestDaemon = async (options: {
+  model: FakeModel;
+  tools?: ToolDefinition[];
+  extra?: PluginEntry[];
+  store?: MemorySessionStore;
+}): Promise<TestDaemon> => {
   const store = options.store ?? new MemorySessionStore();
   const kernel = await createKernel({
     plugins: [
@@ -52,7 +57,10 @@ export const startTestDaemon = async (options: { model: FakeModel; tools?: ToolD
     ],
   });
   const dir = await mkdtemp(join(tmpdir(), 'unagent-sock-'));
-  const server = await startServer(kernel, join(dir, 'daemon.sock'));
+  // socketEndpoint selects a Unix socket path on POSIX and a named pipe on
+  // Windows x64; a literal `daemon.sock` path is not listenable by Node on
+  // Windows the way the production endpoint is.
+  const server = await startServer(kernel, socketEndpoint(dir));
   const clients: RawClient[] = [];
   return {
     kernel,

@@ -54,7 +54,11 @@ fn parse_args() -> Cli {
             "--pick-session" => cli.pick_session = true,
             "--no-daemon" => cli.no_daemon = true,
             "--help" | "-h" => {
-                println!("unagent (Ratatui TUI)\n\nUsage: unagent [options] [session-id]\n       unagent resume [session-id]\n\nOptions:\n  --cwd <path>     working directory for a new session (default: current dir)\n  --socket <path>  daemon socket/pipe endpoint\n  --session <id>   resume a specific session\n  --pick-session   choose a session from a list\n  --no-daemon      do not auto-start the daemon\n  -h, --help       show this help");
+                println!("unagent (Ratatui TUI)\n\nUsage: unagent [options] [session-id]\n       unagent resume [session-id]\n\nOptions:\n  --cwd <path>     working directory for a new session (default: current dir)\n  --socket <path>  daemon socket/pipe endpoint\n  --session <id>   resume a specific session\n  --pick-session   choose a session from a list\n  --no-daemon      do not auto-start the daemon\n  --version, -V    show version\n  -h, --help       show this help");
+                std::process::exit(0);
+            }
+            "--version" | "-V" => {
+                println!("unagent {}", daemon::CLIENT_VERSION.unwrap_or("dev"));
                 std::process::exit(0);
             }
             other if !other.starts_with('-') => positionals.push(other.to_string()),
@@ -153,7 +157,28 @@ fn install_panic_hook() {
     }));
 }
 
+/// Switch the Windows console input/output code pages to UTF-8. Best effort:
+/// failures are non-fatal because Windows Terminal and redirected output do
+/// not need this, and the TUI still runs.
+#[cfg(windows)]
+fn enable_utf8_console() {
+    use windows_sys::Win32::System::Console::{SetConsoleCP, SetConsoleOutputCP};
+    const CP_UTF8: u32 = 65001;
+    // SAFETY: these take a code page id and return a BOOL; no handles involved.
+    unsafe {
+        let _ = SetConsoleOutputCP(CP_UTF8);
+        let _ = SetConsoleCP(CP_UTF8);
+    }
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
+    // Windows consoles default to the OEM code page (e.g. 936/949/932); the
+    // TUI writes UTF-8. Switch both code pages before any output so CJK and
+    // box-drawing glyphs decode correctly in classic conhost. Windows
+    // Terminal already speaks UTF-8 and ignores these harmlessly.
+    #[cfg(windows)]
+    enable_utf8_console();
+
     // Off-TUI utility subcommands (image → avatar conversion/preview) run
     // before any daemon/terminal setup.
     let mut raw_args = std::env::args().skip(1);
@@ -475,7 +500,7 @@ fn run(
                                 if let Ok(mut file) = std::fs::OpenOptions::new()
                                     .create(true)
                                     .append(true)
-                                    .open("/tmp/unagent-rust-keys.log")
+                                    .open(debug_keys_log_path())
                                 {
                                     let _ = writeln!(file, "{key:?}");
                                 }
@@ -486,7 +511,7 @@ fn run(
                                 if let Ok(mut file) = std::fs::OpenOptions::new()
                                     .create(true)
                                     .append(true)
-                                    .open("/tmp/unagent-rust-keys.log")
+                                    .open(debug_keys_log_path())
                                 {
                                     let _ = writeln!(
                                         file,
@@ -503,7 +528,7 @@ fn run(
                             if let Ok(mut file) = std::fs::OpenOptions::new()
                                 .create(true)
                                 .append(true)
-                                .open("/tmp/unagent-rust-keys.log")
+                                .open(debug_keys_log_path())
                             {
                                 let _ = writeln!(file, "Paste({text:?})");
                             }
@@ -661,12 +686,89 @@ fn copy_to_clipboard(text: &str) {
         let _ = child.wait();
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    copy_to_windows_clipboard(text);
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         // Terminal-native selection remains available through F2; platform clipboard integration
         // can use wl-copy/xclip/OSC52 when the Rust client is packaged for those systems.
         let _ = text;
     }
+}
+
+/// Sets the Win32 clipboard to `CF_UNICODETEXT`. The caller already has the
+/// text; failure is non-fatal because terminal selection still works.
+#[cfg(target_os = "windows")]
+fn copy_to_windows_clipboard(text: &str) {
+    use windows_sys::Win32::Foundation::{GlobalFree, HGLOBAL};
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+    };
+    use windows_sys::Win32::System::Memory::{
+        GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE,
+    };
+
+    const CF_UNICODETEXT: u32 = 13;
+    // UTF-16 code units plus a NUL terminator.
+    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    let bytes = wide.len() * std::mem::size_of::<u16>();
+
+    // SAFETY: GlobalAlloc with GMEM_MOVEABLE and the exact byte size; a zero
+    // return means allocation failure.
+    let handle: HGLOBAL = unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes) };
+    if handle.is_null() {
+        return;
+    }
+    // SAFETY: the handle is valid and the lock yields a writable pointer.
+    let pointer = unsafe { GlobalLock(handle) };
+    if pointer.is_null() {
+        unsafe {
+            let _ = GlobalFree(handle);
+        }
+        return;
+    }
+    // SAFETY: `pointer` is valid for `bytes` and `wide` contains exactly that
+    // many bytes.
+    unsafe {
+        std::ptr::copy_nonoverlapping(wide.as_ptr() as *const u8, pointer as *mut u8, bytes);
+        let _ = GlobalUnlock(handle);
+    }
+
+    // SAFETY: OpenClipboard(NULL) associates with the current task; the call
+    // is retried briefly because another process can hold the clipboard.
+    let mut opened = false;
+    for _ in 0..10 {
+        if unsafe { OpenClipboard(std::ptr::null_mut()) } != 0 {
+            opened = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    if !opened {
+        // We still own the global memory because SetClipboardData was not called.
+        unsafe {
+            let _ = GlobalFree(handle);
+        }
+        return;
+    }
+
+    // SAFETY: EmptyClipboard/SetClipboardData operate on the open clipboard.
+    // On success ownership of `handle` transfers to the system; do not free it.
+    unsafe {
+        let _ = EmptyClipboard();
+        let result = SetClipboardData(CF_UNICODETEXT, handle);
+        let _ = CloseClipboard();
+        if result.is_null() {
+            let _ = GlobalFree(handle);
+        }
+    }
+}
+
+/// Log file for `UNAGENT_DEBUG_KEYS`, in the platform temp directory so the
+/// path works on Windows as well as Unix.
+fn debug_keys_log_path() -> std::path::PathBuf {
+    std::env::temp_dir().join("unagent-rust-keys.log")
 }
 
 /// Opens a Markdown link in the system browser/handler. Model-provided URLs are

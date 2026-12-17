@@ -15,8 +15,8 @@ non-obvious traps.
 | `apps/tui-rs/src/markdown.rs` | Markdown parsing/highlighting and width-aware wrapping for transcript rows. |
 | `apps/tui-rs/src/cursor_backend.rs` | `CoalescedCursorBackend`: coalesces diff + final composer `MoveTo` into one flush and suppresses ratatui per-frame `Show`. |
 | `apps/tui-rs/src/rpc.rs` | Typed JSON-RPC client and method/notification handling; request errors preserve the server `message`. |
-| `apps/tui-rs/src/setup.rs` | Pre-TUI full-screen first-run wizard: provider/credential state, text/selector key handling, masked key display, `setup.status`/`setup.test`/`setup.save`, raw-mode/alternate-screen cleanup, pure state and render tests. |
-| `apps/tui-rs/src/transport.rs` | Unix socket / Windows named-pipe connect and framed streams. |
+| `apps/tui-rs/src/setup.rs` | Pre-TUI full-screen first-run wizard: `Config as` toggle (`Model entry` writes `[models.x]`, `Provider endpoint` writes `[providers.x]` + `[selected_model] provider/model`), vendor `Preset`/credential state, text/selector key handling, masked key display, `setup.status`/`setup.test`/`setup.save`, raw-mode/alternate-screen cleanup, pure state and render tests. |
+| `apps/tui-rs/src/transport.rs` | Unix socket / Windows named-pipe connect and framed streams. On Windows the handle is opened `FILE_FLAG_OVERLAPPED` and each read/write completes through an event + `GetOverlappedResult`; never switch it back to synchronous I/O (see Windows trap below). Exports `test_pair()` for cross-platform in-process stream tests. |
 | `apps/tui-rs/src/daemon.rs` | Socket-path resolution, daemon ensure/spawn, entry-candidate discovery. |
 | `apps/tui-rs/src/session_picker.rs`, `intro.rs` | Session chooser and first-run intro; `intro.rs` owns the shared half-block header grid renderer used by the built-in mascot and custom avatars. |
 | `apps/tui-rs/src/avatar.rs` | Replacement-avatar loading/validation and the `avatar status/reset` CLI: `avatar.json` half-block frames plus the `kitty.json`/`avatar.png` HD asset. No image conversion. |
@@ -57,6 +57,8 @@ prefix). Keep the ramp wide/slow enough that per-frame channel steps stay small.
 - Release binaries should be built with path remapping so build-machine paths
 do not ship (documented in `apps/tui-rs/README.md`).
 - The setup wizard is a separate pre-`Terminal` loop, not an `App` overlay. A RAII guard plus the early panic hook restore raw mode, leave the alternate screen and show the cursor on success/cancel/error/initialization failure/panic; its blocking RPC test/save calls are performed after drawing the busy state. It must not change `transport.rs` or the Windows named-pipe path.
+- **Windows named-pipe I/O must stay overlapped.** The reader thread blocks on a duplicate handle while the main thread writes on the original; handles without `FILE_FLAG_OVERLAPPED` serialize synchronous I/O on the same kernel object and deadlock before the first frame (`command.list` is the write that blocks). The `transport::windows_concurrency_tests` regression covers this topology and runs on the `windows-latest` CI job.
+- Windows startup calls `SetConsoleOutputCP/SetConsoleCP(CP_UTF8)` before writing UTF-8; clipboard copy uses `CF_UNICODETEXT` (the non-macOS branch is not a no-op on Windows); the debug keys log goes to `std::env::temp_dir()`.
 - Setup secret input is masked in the buffer; the non-secret status response never contains the saved key. A blank inline key means “keep the existing saved key” on the daemon side.
 
 ## Tests
@@ -64,7 +66,10 @@ do not ship (documented in `apps/tui-rs/README.md`).
 Rust unit/integration tests live alongside modules and are run with
 `cargo test --manifest-path apps/tui-rs/Cargo.toml`; `cargo clippy` and
 `cargo fmt --check` are the TUI gates. Many rendering/caret invariants are
-asserted in `ui.rs`/`cursor_backend.rs` unit tests using `TestBackend`.
+asserted in `ui.rs`/`cursor_backend.rs` unit tests using `TestBackend`. The CI
+`rust-tests` matrix runs the full suite on both `ubuntu-latest` and
+`windows-latest`; Unix-only tests must be `#[cfg(unix)]`-gated or use
+`transport::test_pair()` so the Windows compile stays green.
 
 ## Change scenes
 

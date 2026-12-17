@@ -16,13 +16,29 @@ use sha2::{Digest, Sha256};
 use crate::transport;
 
 /// Per-user data directory, matching the TypeScript unagentHome:
-/// UNAGENT_HOME when set, otherwise home/.unAgent.
+/// UNAGENT_HOME when set, otherwise home/.unAgent. A relative UNAGENT_HOME is
+/// resolved against the current directory so the pipe hash matches the
+/// TypeScript `resolve(UNAGENT_HOME)` on every platform.
 pub fn home_dir() -> PathBuf {
-    if let Ok(home) = std::env::var("UNAGENT_HOME") {
+    let raw = if let Ok(home) = std::env::var("UNAGENT_HOME") {
         if !home.trim().is_empty() {
-            return PathBuf::from(home);
+            PathBuf::from(home)
+        } else {
+            default_home()
         }
+    } else {
+        default_home()
+    };
+    if raw.is_absolute() {
+        raw
+    } else {
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .join(raw)
     }
+}
+
+fn default_home() -> PathBuf {
     #[cfg(windows)]
     let base = std::env::var("USERPROFILE").ok();
     #[cfg(not(windows))]
@@ -82,6 +98,11 @@ pub fn daemon_entry_candidates(exe: &Path, cwd: &Path) -> Vec<PathBuf> {
         .parent()
         .map(Path::to_path_buf)
         .unwrap_or_else(|| PathBuf::from("."));
+    // Packaged npm layout: <pkg>/vendor/<platform>-<arch>/unagent-tui(.exe),
+    // so the bundled daemon is <pkg>/dist/daemon.mjs (two levels up). This is
+    // what lets the native binary run directly without the Node launcher.
+    candidates.push(exe_dir.join("../../dist/daemon.mjs"));
+    candidates.push(exe_dir.join("../dist/daemon.mjs"));
     // target/{debug,release}/unagent-tui -> <repo>/apps/daemon/src/main.ts
     candidates.push(exe_dir.join("../../../daemon/src/main.ts"));
     candidates.push(exe_dir.join("../../daemon/src/main.ts"));
@@ -186,7 +207,9 @@ pub fn ensure_daemon(socket_path: &str) -> Result<(), String> {
         cmd.process_group(0);
     }
     let mut child = cmd.spawn().map_err(|e| {
-        format!("failed to start daemon via node (is Node >=22.18 installed?): {e}")
+        format!(
+            "failed to start daemon via node (is Node installed? the source checkout needs Node >=22.18; the packaged CLI supports Node >=20): {e}"
+        )
     })?;
 
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -216,9 +239,9 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(not(windows))]
     fn unix_socket_is_inside_data_dir() {
         let p = socket_for_data_dir(Path::new("/Users/me/.unAgent"));
-        #[cfg(not(windows))]
         assert_eq!(p, "/Users/me/.unAgent/daemon.sock");
     }
 

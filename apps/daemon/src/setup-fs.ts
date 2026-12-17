@@ -14,5 +14,7 @@ export const readExistingInlineKey = async (file: string): Promise<string | unde
   const text = await readSettingsText(file);
   if (text === null) return undefined;
   const root = parseTomlRoot(text, file);
-  return credentialFromTable(tableAt(root, 'models', 'setup') ?? tableAt(root, 'model')).inline;
+  return credentialFromTable(
+    tableAt(root, 'providers', 'setup') ?? tableAt(root, 'models', 'setup') ?? tableAt(root, 'model'),
+  ).inline;
 };

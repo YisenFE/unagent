@@ -304,9 +304,15 @@ export const loadSettings = async (file: string): Promise<LoadResult> => {
   if (settings.approval.mode === 'allow-all') {
     warnings.push('approval.mode is "allow-all": every tool call (including shell and write_file) runs without asking');
   }
-  const mode = (await stat(file)).mode & 0o777;
-  if (hasInlineKey(settings.models) && (mode & 0o077) !== 0) {
-    warnings.push(`${file} contains an API key and is readable by other users (mode ${mode.toString(8)}); run: chmod 600 ${file}`);
+  // POSIX permission bits are meaningful and enforced here. On Windows the
+  // mode bits are emulated from the read-only attribute and always look
+  // permissive (0666); file access is governed by ACLs, so the chmod warning
+  // would be a false positive for every file.
+  if (process.platform !== 'win32') {
+    const mode = (await stat(file)).mode & 0o777;
+    if (hasInlineKey(settings.models) && (mode & 0o077) !== 0) {
+      warnings.push(`${file} contains an API key and is readable by other users (mode ${mode.toString(8)}); run: chmod 600 ${file}`);
+    }
   }
   return { status: 'loaded', settings, warnings };
 };

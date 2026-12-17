@@ -1,5 +1,5 @@
 import { HarnessError } from '@unagent/contracts';
-import { RpcError, type SetupCredentialMode, type SetupDraft, type SetupProviderPreset } from '@unagent/protocol';
+import { RpcError, type SetupConfigKind, type SetupCredentialMode, type SetupDraft, type SetupProviderPreset } from '@unagent/protocol';
 import { parse } from 'smol-toml';
 import { PLACEHOLDER_KEY } from './model-settings.ts';
 
@@ -25,6 +25,7 @@ export const defaultSetupDraft = (): SetupDraft => ({
   credentialMode: 'inline',
   apiKey: '',
   apiKeyEnv: SETUP_PRESETS.deepseek.apiKeyEnv,
+  kind: 'model',
 });
 
 export const inferSetupProvider = (baseUrl: string): SetupProviderPreset => {
@@ -34,6 +35,13 @@ export const inferSetupProvider = (baseUrl: string): SetupProviderPreset => {
   return 'custom';
 };
 
+/** Older clients omit kind; unknown values are a boundary validation error. */
+const parseKind = (value: unknown): SetupConfigKind => {
+  if (value === undefined) return 'model';
+  if (value === 'model' || value === 'provider') return value;
+  throw new RpcError('invalid_params', 'kind must be "model" or "provider"');
+};
+
 /** Boundary validation for setup.* params; clients may send unknown/partial fields. */
 export const parseSetupDraft = (raw: unknown): SetupDraft => {
   if (!isRecord(raw)) throw new RpcError('invalid_params', 'setup draft must be an object');
@@ -41,6 +49,7 @@ export const parseSetupDraft = (raw: unknown): SetupDraft => {
   if (provider !== 'deepseek' && provider !== 'openai' && provider !== 'custom') {
     throw new RpcError('invalid_params', 'provider must be "deepseek", "openai", or "custom"');
   }
+  const kind = parseKind(raw.kind);
   const credentialMode = raw.credentialMode;
   if (credentialMode !== 'inline' && credentialMode !== 'env') {
     throw new RpcError('invalid_params', 'credentialMode must be "inline" or "env"');
@@ -54,7 +63,7 @@ export const parseSetupDraft = (raw: unknown): SetupDraft => {
   if (credentialMode === 'env' && apiKeyEnv === '') {
     throw new RpcError('invalid_params', 'apiKeyEnv must be a non-empty environment variable name');
   }
-  return { provider, baseUrl, model, credentialMode, apiKey, apiKeyEnv };
+  return { provider, kind, baseUrl, model, credentialMode, apiKey, apiKeyEnv };
 };
 
 export const validateEndpoint = (draft: SetupDraft): URL => {
@@ -108,11 +117,16 @@ export const credentialFromTable = (table: Record<string, unknown> | undefined):
 };
 
 export const draftFromRawRoot = (root: Record<string, unknown>): SetupDraft => {
-  const setupTable = tableAt(root, 'models', 'setup') ?? tableAt(root, 'model');
+  const modelTable = tableAt(root, 'models', 'setup') ?? tableAt(root, 'model');
+  const providerTable = tableAt(root, 'providers', 'setup');
   const draft = defaultSetupDraft();
+  const setupTable = modelTable ?? providerTable;
   if (setupTable === undefined) return draft;
+  draft.kind = providerTable !== undefined && modelTable === undefined ? 'provider' : 'model';
   const baseUrl = nonEmptyString(setupTable.base_url);
-  const model = nonEmptyString(setupTable.model);
+  const model =
+    nonEmptyString(setupTable.model) ??
+    (providerTable !== undefined ? nonEmptyString(tableAt(root, 'selected_model')?.model) : undefined);
   const credentials = credentialFromTable(setupTable);
   if (baseUrl !== undefined) draft.baseUrl = baseUrl;
   if (model !== undefined) draft.model = model;

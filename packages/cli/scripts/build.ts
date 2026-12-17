@@ -11,7 +11,7 @@
 import { build } from 'esbuild';
 import { chmodSync, copyFileSync, existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -26,6 +26,10 @@ const externalThirdParty = {
   name: 'external-third-party',
   setup(build: { onResolve: (filter: RegExp, cb: (args: { path: string }) => { path: string; external?: boolean } | undefined) => void }) {
     build.onResolve({ filter: /^[^./]/ }, (args) => {
+      // On Windows an absolute path like D:\... starts with a drive letter and
+      // passes the bare-specifier filter; never externalize files (including
+      // the entry point) — let esbuild resolve them normally.
+      if (isAbsolute(args.path) || /^[a-zA-Z]:[\\/]/.test(args.path)) return undefined;
       if (args.path.startsWith('@unagent/')) return undefined;
       return { path: args.path, external: true };
     });
@@ -82,7 +86,9 @@ if (sourceBinary) {
   const target = join(vendorDir, binName);
   copyFileSync(sourceBinary, target);
   if (platform !== 'win32') chmodSync(target, 0o755);
-  console.log('[cli] bundled TUI binary (' + (sourceBinary.includes('/release/') ? 'release' : 'debug') + ') -> ' + target);
+  // Match either separator; a naive `/release/` test misses Windows paths.
+  const isRelease = sourceBinary.split(/[\\/]/).includes('release');
+  console.log('[cli] bundled TUI binary (' + (isRelease ? 'release' : 'debug') + ') -> ' + target);
 } else {
   console.warn('[cli] WARNING: no built Rust TUI binary found; run cargo build --release in apps/tui-rs');
 }

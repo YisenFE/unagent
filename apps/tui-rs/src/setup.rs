@@ -66,6 +66,45 @@ impl Provider {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConfigKind {
+    Model,
+    Provider,
+}
+
+impl ConfigKind {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Model => "Model entry",
+            Self::Provider => "Provider endpoint",
+        }
+    }
+
+    fn wire(self) -> &'static str {
+        match self {
+            Self::Model => "model",
+            Self::Provider => "provider",
+        }
+    }
+
+    fn from_wire(value: &str) -> Self {
+        if value == "provider" {
+            Self::Provider
+        } else {
+            Self::Model
+        }
+    }
+
+    fn offset(self, delta: i32) -> Self {
+        let index = match self {
+            Self::Model => 0,
+            Self::Provider => 1,
+        };
+        let next = (index + delta).rem_euclid(2) as usize;
+        [Self::Model, Self::Provider][next]
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CredentialMode {
     Inline,
     Env,
@@ -97,6 +136,7 @@ impl CredentialMode {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Focus {
+    Kind,
     Provider,
     BaseUrl,
     Model,
@@ -116,6 +156,7 @@ enum Action {
 
 #[derive(Debug, Clone)]
 pub struct SetupState {
+    pub kind: ConfigKind,
     pub provider: Provider,
     pub base_url: String,
     pub model: String,
@@ -136,13 +177,14 @@ pub struct SetupState {
 impl SetupState {
     fn new() -> Self {
         Self {
+            kind: ConfigKind::Model,
             provider: Provider::DeepSeek,
             base_url: "https://api.deepseek.com".to_string(),
             model: "deepseek-flash".to_string(),
             credential: CredentialMode::Inline,
             secret: String::new(),
             env_name: "DEEPSEEK_API_KEY".to_string(),
-            focus: Focus::Provider,
+            focus: Focus::Kind,
             cursor: 0,
             error: None,
             notice: None,
@@ -185,6 +227,9 @@ impl SetupState {
             .to_string();
         let mut state = Self::new();
         state.provider = provider;
+        state.kind = ConfigKind::from_wire(
+            draft.get("kind").and_then(Value::as_str).unwrap_or("model"),
+        );
         state.credential = credential;
         state.base_url = base_url;
         state.model = model;
@@ -237,6 +282,10 @@ impl SetupState {
         self.set_provider(provider);
     }
 
+    fn cycle_kind(&mut self, delta: i32) {
+        self.kind = self.kind.offset(delta);
+    }
+
     fn toggle_credential(&mut self) {
         self.credential = self.credential.toggle();
         if self.credential == CredentialMode::Env && self.env_name.trim().is_empty() {
@@ -247,20 +296,22 @@ impl SetupState {
 
     fn focus_next(&mut self) {
         self.focus = match self.focus {
+            Focus::Kind => Focus::Provider,
             Focus::Provider => Focus::BaseUrl,
             Focus::BaseUrl => Focus::Model,
             Focus::Model => Focus::Credential,
             Focus::Credential => Focus::Secret,
             Focus::Secret => Focus::Test,
             Focus::Test => Focus::Save,
-            Focus::Save => Focus::Provider,
+            Focus::Save => Focus::Kind,
         };
         self.sync_cursor();
     }
 
     fn focus_previous(&mut self) {
         self.focus = match self.focus {
-            Focus::Provider => Focus::Save,
+            Focus::Kind => Focus::Save,
+            Focus::Provider => Focus::Kind,
             Focus::BaseUrl => Focus::Provider,
             Focus::Model => Focus::BaseUrl,
             Focus::Credential => Focus::Model,
@@ -375,6 +426,7 @@ impl SetupState {
             }
             KeyCode::Left => {
                 match self.focus {
+                    Focus::Kind => self.cycle_kind(-1),
                     Focus::Provider => self.cycle_provider(-1),
                     Focus::Credential => self.toggle_credential(),
                     _ => {
@@ -385,6 +437,7 @@ impl SetupState {
             }
             KeyCode::Right => {
                 match self.focus {
+                    Focus::Kind => self.cycle_kind(1),
                     Focus::Provider => self.cycle_provider(1),
                     Focus::Credential => self.toggle_credential(),
                     _ => {
@@ -433,6 +486,7 @@ impl SetupState {
 
     fn draft_json(&self) -> Value {
         json!({
+            "kind": self.kind.wire(),
             "provider": self.provider.wire(),
             "baseUrl": self.base_url.trim(),
             "model": self.model.trim(),
@@ -609,7 +663,7 @@ const LABEL_WIDTH: u16 = 14;
 
 fn draw(frame: &mut Frame<'_>, state: &SetupState) {
     let area = frame.area();
-    let box_rect = centered_rect(area, 96, 23);
+    let box_rect = centered_rect(area, 96, 24);
     let block = Block::default()
         .title(" unAgent · first-run model setup ")
         .title_alignment(Alignment::Center)
@@ -628,6 +682,7 @@ fn draw(frame: &mut Frame<'_>, state: &SetupState) {
         Constraint::Length(2),
         Constraint::Length(2),
         Constraint::Length(2),
+        Constraint::Length(2),
         Constraint::Min(2),
         Constraint::Length(1),
         Constraint::Length(2),
@@ -635,12 +690,34 @@ fn draw(frame: &mut Frame<'_>, state: &SetupState) {
     .split(inner);
 
     let intro = Paragraph::new(
-        "No valid model is configured yet. Choose a provider and enter credentials. \
-         The test sends a one-token chat request; the key is never displayed.",
+        "Choose a Model entry ([models.x]) or a Provider endpoint ([providers.x]), then fill the \
+         endpoint, model and credentials. The one-token test never prints the key.",
     )
     .wrap(ratatui::widgets::Wrap { trim: true })
     .style(Style::default().fg(Color::Gray));
     frame.render_widget(intro, chunks[0]);
+
+    let kind_spans = |kind: ConfigKind| {
+        let selected = state.kind == kind;
+        Span::styled(
+            format!(" [ {} ] ", kind.label()),
+            if selected {
+                Style::default().fg(Color::Black).bg(Color::Cyan).bold()
+            } else {
+                Style::default().fg(Color::DarkGray)
+            },
+        )
+    };
+    let kind_line = Line::from(vec![
+        Span::styled(
+            format!("{:<width$}", "Config as", width = LABEL_WIDTH as usize),
+            label_style(state.focus == Focus::Kind),
+        ),
+        kind_spans(ConfigKind::Model),
+        Span::raw(" "),
+        kind_spans(ConfigKind::Provider),
+    ]);
+    frame.render_widget(Paragraph::new(kind_line), chunks[1]);
 
     let provider_spans = |provider: Provider| {
         let selected = state.provider == provider;
@@ -655,7 +732,7 @@ fn draw(frame: &mut Frame<'_>, state: &SetupState) {
     };
     let provider_line = Line::from(vec![
         Span::styled(
-            format!("{:<width$}", "Provider", width = LABEL_WIDTH as usize),
+            format!("{:<width$}", "Preset", width = LABEL_WIDTH as usize),
             label_style(state.focus == Focus::Provider),
         ),
         provider_spans(Provider::DeepSeek),
@@ -664,18 +741,18 @@ fn draw(frame: &mut Frame<'_>, state: &SetupState) {
         Span::raw(" "),
         provider_spans(Provider::Custom),
     ]);
-    frame.render_widget(Paragraph::new(provider_line), chunks[1]);
+    frame.render_widget(Paragraph::new(provider_line), chunks[2]);
 
     render_text_row(
         frame,
-        chunks[2],
+        chunks[3],
         "Base URL",
         &state.base_url,
         state.focus == Focus::BaseUrl,
     );
     render_text_row(
         frame,
-        chunks[3],
+        chunks[4],
         "Model",
         &state.model,
         state.focus == Focus::Model,
@@ -690,7 +767,7 @@ fn draw(frame: &mut Frame<'_>, state: &SetupState) {
         Span::raw(" "),
         credential_span(CredentialMode::Env, "Env variable", state),
     ]);
-    frame.render_widget(Paragraph::new(credential_line), chunks[4]);
+    frame.render_widget(Paragraph::new(credential_line), chunks[5]);
 
     let secret_label = if state.credential == CredentialMode::Env {
         "Env var"
@@ -699,7 +776,7 @@ fn draw(frame: &mut Frame<'_>, state: &SetupState) {
     };
     render_text_row(
         frame,
-        chunks[5],
+        chunks[6],
         secret_label,
         &state.secret_display(),
         state.focus == Focus::Secret,
@@ -732,7 +809,7 @@ fn draw(frame: &mut Frame<'_>, state: &SetupState) {
         Paragraph::new(status_text)
             .wrap(ratatui::widgets::Wrap { trim: true })
             .style(status_style),
-        chunks[6],
+        chunks[7],
     );
 
     let test_label = if state.busy && state.focus == Focus::Test {
@@ -750,13 +827,13 @@ fn draw(frame: &mut Frame<'_>, state: &SetupState) {
         Span::raw("   "),
         Span::styled(save_label, button_style(state.focus == Focus::Save)),
     ]);
-    frame.render_widget(Paragraph::new(buttons), chunks[7]);
+    frame.render_widget(Paragraph::new(buttons), chunks[8]);
 
     let hints = Paragraph::new(
         "Tab/↑↓ move · ←→ change selection/edit · Enter activate\nEsc or Ctrl-C cancel",
     )
     .style(Style::default().fg(Color::DarkGray));
-    frame.render_widget(hints, chunks[8]);
+    frame.render_widget(hints, chunks[9]);
 
     if let Some((row, cursor)) = cursor_geometry(state) {
         let x = inner.x + LABEL_WIDTH + cursor as u16;
@@ -815,9 +892,9 @@ fn render_text_row(frame: &mut Frame<'_>, area: Rect, label: &str, value: &str, 
 
 fn cursor_geometry(state: &SetupState) -> Option<(usize, usize)> {
     let row = match state.focus {
-        Focus::BaseUrl => 2,
-        Focus::Model => 3,
-        Focus::Secret => 5,
+        Focus::BaseUrl => 3,
+        Focus::Model => 4,
+        Focus::Secret => 6,
         _ => return None,
     };
     let cursor = if state.focus == Focus::Secret && state.credential == CredentialMode::Inline {
@@ -929,6 +1006,29 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect();
         assert!(content.contains("first-run model setup"));
+        assert!(content.contains("Config as"));
+        assert!(content.contains("Provider endpoint"));
         assert!(content.contains("OLLAMA_KEY"));
+    }
+
+    #[test]
+    fn kind_toggles_and_wires_into_draft() {
+        let mut state = SetupState::new();
+        assert_eq!(state.kind, ConfigKind::Model);
+        assert_eq!(state.draft_json()["kind"], "model");
+
+        state.cycle_kind(1);
+        assert_eq!(state.kind, ConfigKind::Provider);
+        assert_eq!(state.draft_json()["kind"], "provider");
+
+        state.kind = ConfigKind::Model;
+        state.focus = Focus::Kind;
+        let action = state.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        assert_eq!(action, Action::None);
+        assert_eq!(state.kind, ConfigKind::Provider);
+
+        let action = state.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(action, Action::None);
+        assert_eq!(state.focus, Focus::Provider);
     }
 }

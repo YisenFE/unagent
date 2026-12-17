@@ -5,12 +5,6 @@ use serde_json::{json, Value};
 
 use crate::transport::{self, Stream};
 
-// The Unix socket-pair test below names `UnixStream` through `super::*`.
-// Production code is platform-agnostic and uses `crate::transport::Stream`.
-#[cfg(unix)]
-#[allow(unused_imports)]
-use std::os::unix::net::UnixStream;
-
 pub type RpcResult<T> = Result<T, Box<dyn Error>>;
 
 /// Performs one newline-delimited JSON-RPC request and waits for its response.
@@ -104,7 +98,7 @@ mod tests {
 
     #[test]
     fn attach_resumes_after_seq_and_buffers_notifications_before_response() {
-        let (client, mut server) = UnixStream::pair().expect("unix socket pair");
+        let (client, mut server) = crate::transport::test_pair().expect("unix socket pair");
         let server_thread = thread::spawn(move || {
             let mut reader = BufReader::new(server.try_clone().expect("server clone"));
             let mut line = String::new();

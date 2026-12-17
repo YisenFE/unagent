@@ -42,10 +42,13 @@ export interface AttachResult {
 
 export type SetupProviderPreset = 'deepseek' | 'openai' | 'custom';
 export type SetupCredentialMode = 'inline' | 'env';
+export type SetupConfigKind = 'model' | 'provider';
 export type SetupStatusReason = 'missing' | 'no_model' | 'invalid_model' | 'invalid_settings' | 'configured';
 
 export interface SetupDraft {
   provider: SetupProviderPreset;
+  /** Which TOML shape to write: a [models.x] entry or a [providers.x] endpoint. Older clients omit this and get "model". */
+  kind?: SetupConfigKind;
   baseUrl: string;
   model: string;
   credentialMode: SetupCredentialMode;

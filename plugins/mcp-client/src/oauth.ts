@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
+import { renameWithRetry } from '@unagent/contracts';
 import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
 import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
 
@@ -65,7 +66,7 @@ export class StoredOAuth implements OAuthClientProvider {
     await mkdir(dirname(this.file), { recursive: true, mode: 0o700 });
     const temp = `${this.file}.${randomBytes(6).toString('hex')}.tmp`;
     await writeFile(temp, JSON.stringify(next), { mode: 0o600 });
-    await rename(temp, this.file);
+    await renameWithRetry(temp, this.file);
   }
 
   async clientInformation(): Promise<OAuthClientInformationMixed | undefined> {

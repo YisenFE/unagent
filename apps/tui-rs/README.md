@@ -13,7 +13,7 @@ The client ensures the daemon is running: if no endpoint accepts connections it 
 `node apps/daemon/src/main.ts --socket <endpoint>` detached, appends output to
 `~/.unAgent/daemon.log`, and waits for the endpoint. Pass `--no-daemon` to skip this and
 start the daemon yourself with `pnpm daemon`. A prebuilt binary can be selected with
-`UNAGENT_RATATUI_BIN=/path/to/unagent-tui`.
+`UNAGENT_TUI_BIN=/path/to/unagent-tui`.
 
 If `$UNAGENT_HOME/settings.toml` is missing or has no valid model, the daemon stays
 listening in setup mode and the TUI opens a full-screen first-run wizard. Choose
@@ -27,10 +27,23 @@ it, and continues into the normal session UI. Esc/Ctrl-C cancels with exit code 
     unagent resume [session-id]
 
 Options: `--cwd <path>` (defaults to the current directory), `--socket <path>`,
-`--session <id>`, `--pick-session` (numbered chooser), `--no-daemon`, `-h`.
+`--session <id>`, `--pick-session` (numbered chooser), `--no-daemon`,
+`--version`/`-V`, `-h`/`--help`.
 
 The default endpoint is `$UNAGENT_HOME/daemon.sock` (or `~/.unAgent/daemon.sock`); on
 Windows x64 it is the named pipe matching `packages/protocol/src/paths.ts`.
+
+### Windows
+
+The Windows client uses overlapped named-pipe I/O: the reader thread blocks on a
+duplicated handle while the main thread writes, and synchronous (non-overlapped)
+handles serialize those operations and deadlock before the first frame. When
+changing `transport.rs`, keep `FILE_FLAG_OVERLAPPED` plus an `OVERLAPPED` event
+for both directions; the `windows-latest` CI job runs `cargo test`, including the
+concurrency regression. Startup sets the console code page to UTF-8 and the copy
+shortcut writes `CF_UNICODETEXT` to the clipboard. Building from source requires
+the MSVC toolchain (Visual Studio Build Tools with the C++ workload); the
+published npm package ships the prebuilt `win32-x64` binary.
 
 ## Custom avatar (replacement only)
 

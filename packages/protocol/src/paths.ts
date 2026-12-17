@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { posix as posixPath, resolve, win32 as win32Path, join } from 'node:path';
 
 export const HOME_DIR_NAME = '.unAgent';
 
@@ -10,6 +10,16 @@ export const unagentHome = (env: NodeJS.ProcessEnv = process.env): string => res
 export const settingsPath = (home: string): string => join(home, 'settings.toml');
 
 export const defaultSocketPath = (dataDir: string): string => join(dataDir, 'daemon.sock');
+
+/**
+ * Join with the separator convention of the injected platform. The runtime
+ * callers omit `platform` and get the host path module; tests can pass an
+ * explicit target platform and still get platform-correct strings.
+ */
+const joinForPlatform = (dataDir: string, platform: NodeJS.Platform): string =>
+  platform === 'win32'
+    ? win32Path.join(dataDir, 'daemon.sock')
+    : posixPath.join(dataDir, 'daemon.sock');
 
 /** Windows compatibility targets 64-bit x86_64 only; 32-bit and ARM64 are out of scope. */
 export const isWindowsX64 = (
@@ -37,7 +47,7 @@ export const socketEndpoint = (
   platform: NodeJS.Platform = process.platform,
   arch: string = process.arch,
 ): string => {
-  if (!isWindowsX64(platform, arch)) return defaultSocketPath(dataDir);
+  if (!isWindowsX64(platform, arch)) return joinForPlatform(dataDir, platform);
   const suffix = createHash('sha256').update(resolve(dataDir)).digest('hex').slice(0, 16);
   return winPipePrefix() + 'unagent-daemon-' + suffix;
 };

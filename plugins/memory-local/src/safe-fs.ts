@@ -1,6 +1,6 @@
-import { HarnessError } from '@unagent/contracts';
+import { HarnessError, renameWithRetry } from '@unagent/contracts';
 import { randomBytes } from 'node:crypto';
-import { mkdir, open, readFile, readdir, realpath, rename, rm, stat, unlink } from 'node:fs/promises';
+import { mkdir, open, readFile, readdir, realpath, rm, stat, unlink } from 'node:fs/promises';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 
 const escape = (message: string): never => {
@@ -64,7 +64,7 @@ export class SafeFs {
       throw error;
     }
     await handle.close();
-    await rename(temp, finalPath);
+    await renameWithRetry(temp, finalPath);
     try {
       const dirHandle = await open(canonicalDir, 'r');
       try { await dirHandle.sync(); } finally { await dirHandle.close(); }

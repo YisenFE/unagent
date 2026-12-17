@@ -42,8 +42,10 @@ const tgzPath = join(cliDir, tgz);
 const prefix = mkdtempSync(join(tmpdir(), 'unagent-cli-sim-'));
 run('npm', ['install', '-g', '--prefix', prefix, tgzPath], { cwd: root });
 
-const binName = process.platform === 'win32' ? 'unagent.cmd' : 'unagent';
-const binPath = join(prefix, 'bin', binName);
+// npm's --prefix layout differs by platform: on POSIX the bin shim is in
+// <prefix>/bin, while on Windows the .cmd shim sits directly in <prefix>.
+const binPath =
+  process.platform === 'win32' ? join(prefix, 'unagent.cmd') : join(prefix, 'bin', 'unagent');
 
 // 3. Smoke-test --help from a different directory.
 console.log('\n[cli-sim] running installed unagent --help from ' + tmpdir());

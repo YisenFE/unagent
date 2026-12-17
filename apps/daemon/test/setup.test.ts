@@ -2,7 +2,7 @@ import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createKernel } from '@unagent/kernel';
-import { RemoteError, type SetupDraft } from '@unagent/protocol';
+import { RemoteError, socketEndpoint, type SetupDraft } from '@unagent/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import { connectRaw } from '../../../test/support/daemon.ts';
 import { startServer } from '../src/server.ts';
@@ -54,7 +54,8 @@ describe('setup draft persistence', () => {
     expect(text).toContain('[approval]');
     expect(text).toContain('mode = "read-only"');
     expect(text).toContain('[memory]');
-    expect((await stat(file)).mode & 0o777).toBe(0o600);
+    // POSIX permission bits are enforced; Windows relies on ACLs.
+    if (process.platform !== 'win32') expect((await stat(file)).mode & 0o777).toBe(0o600);
 
     const settings = parseSettings(file, text);
     expect(settings.selectedModel).toBe('setup');
@@ -65,6 +66,36 @@ describe('setup draft persistence', () => {
     });
   });
 
+  it('appends the full commented settings manual and does not stack it on re-save', async () => {
+    const dir = await makeHome();
+    const file = join(dir, 'settings.toml');
+
+    await saveSetupDraft(file, draft());
+    let text = await readFile(file, 'utf8');
+    expect(text).toContain('# FULL SETTINGS REFERENCE');
+    // Every settings area is shipped as a commented example.
+    for (const anchor of [
+      '# [models.deepseek]',
+      '# [providers.deepseek]',
+      '# [approval]',
+      '# [agent]',
+      '# [memory]',
+      '# [mcp.servers.notes]',
+      '# [capabilities.shell]',
+    ]) {
+      expect(text).toContain(anchor);
+    }
+    // The live wizard selection stays above the manual and remains valid.
+    expect(text.indexOf('selected_model = "setup"')).toBeLessThan(text.indexOf('# FULL SETTINGS REFERENCE'));
+    expect(parseSettings(file, text).selectedModel).toBe('setup');
+
+    await saveSetupDraft(file, draft({ model: 'deepseek-chat' }));
+    text = await readFile(file, 'utf8');
+    expect(text.match(/# FULL SETTINGS REFERENCE/g)).toHaveLength(1);
+    expect(text).toContain('model = "deepseek-chat"');
+    expect(parseSettings(file, text).selectedModel).toBe('setup');
+  });
+
   it('writes env credentials and never stores an inline key in status', async () => {
     const dir = await makeHome();
     const file = join(dir, 'settings.toml');
@@ -72,7 +103,8 @@ describe('setup draft persistence', () => {
     await saveSetupDraft(file, draft({ credentialMode: 'env', apiKey: '', apiKeyEnv: 'TEST_MODEL_KEY' }));
     const text = await readFile(file, 'utf8');
     expect(text).toContain('api_key_env = "TEST_MODEL_KEY"');
-    expect(text).not.toContain('api_key =');
+    // The commented manual may document api_key, but no active inline key is written.
+    expect(text).not.toMatch(/^api_key = /m);
 
     const status = await createSetupController(file).status();
     expect(status).toMatchObject({ setupRequired: true, reason: 'configured', hasApiKeyEnv: true, hasInlineKey: false });
@@ -121,6 +153,7 @@ describe('setup draft persistence', () => {
     await expect(saveSetupDraft(file, draft({ baseUrl: 'not-a-url' }))).rejects.toThrow(/valid http/i);
     await expect(saveSetupDraft(file, draft({ credentialMode: 'env', apiKeyEnv: 'bad-name' }))).rejects.toThrow(/environment variable/i);
     await expect(saveSetupDraft(file, draft({ provider: 'bogus' }))).rejects.toMatchObject({ name: 'RpcError' });
+    await expect(saveSetupDraft(file, draft({ kind: 'bogus' }))).rejects.toThrow(/kind must be "model" or "provider"/);
     await expect(saveSetupDraft(file, draft())).rejects.toThrow(/invalid TOML/i);
     expect(await readFile(file, 'utf8')).toBe(before);
   });
@@ -132,6 +165,60 @@ describe('setup draft persistence', () => {
     expect(status.reason).toBe('missing');
     await saveSetupDraft(file, draft());
     expect(await stat(file)).toBeDefined();
+  });
+
+  it('writes the provider shape ([providers.setup] + selected_model provider/model)', async () => {
+    const dir = await makeHome();
+    const file = join(dir, 'settings.toml');
+    await writeFile(
+      file,
+      '[providers.other]\nbase_url = "https://other.example/v1"\napi_key_env = "OTHER_KEY"\n',
+      { mode: 0o600 },
+    );
+
+    await saveSetupDraft(file, draft({ kind: 'provider' }));
+    const text = await readFile(file, 'utf8');
+
+    expect(text).toContain('[providers.setup]');
+    expect(text).toContain('base_url = "https://api.deepseek.com"');
+    expect(text).toContain('api_key = "sk-test-secret"');
+    expect(text).toContain('provider = "setup"');
+    expect(text).toContain('model = "deepseek-flash"');
+    // The model id belongs to [selected_model], never to the provider table.
+    const providerBlock = text.slice(text.indexOf('[providers.setup]'), text.indexOf('[selected_model]'));
+    expect(providerBlock).not.toContain('model =');
+    // Unrelated tables survive.
+    expect(text).toContain('[providers.other]');
+    expect(text).toContain('api_key_env = "OTHER_KEY"');
+
+    const settings = parseSettings(file, text);
+    expect(settings.providers?.map((provider) => provider.name)).toContain('setup');
+    const entry = settings.models.find((model) => model.config.baseUrl === 'https://api.deepseek.com');
+    expect(entry?.config.model).toBe('deepseek-flash');
+    expect(settings.selectedModel).toBe(entry?.name);
+
+    const status = await createSetupController(file).status();
+    expect(status.draft).toMatchObject({ kind: 'provider', baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash' });
+  });
+
+  it('switches between model and provider shapes without leaving the wizard-owned twin', async () => {
+    const dir = await makeHome();
+    const file = join(dir, 'settings.toml');
+
+    await saveSetupDraft(file, draft());
+    expect(await readFile(file, 'utf8')).toContain('[models.setup]');
+
+    await saveSetupDraft(file, draft({ kind: 'provider' }));
+    let text = await readFile(file, 'utf8');
+    expect(text).toContain('[providers.setup]');
+    expect(text).not.toContain('[models.setup]');
+    expect(parseSettings(file, text).selectedModel).toBeTruthy();
+
+    await saveSetupDraft(file, draft({ kind: 'model' }));
+    text = await readFile(file, 'utf8');
+    expect(text).toContain('[models.setup]');
+    expect(text).not.toContain('[providers.setup]');
+    expect(parseSettings(file, text).selectedModel).toBe('setup');
   });
 });
 
@@ -182,7 +269,7 @@ describe('setup RPC guard', () => {
     const file = join(dir, 'settings.toml');
     await chmod(dir, 0o700);
     const kernel = await createKernel({ plugins: setupProfile(dir) });
-    const server = await startServer(kernel, join(dir, 'daemon.sock'), {
+    const server = await startServer(kernel, socketEndpoint(dir), {
       info: { name: 'unagent-daemon' },
       shutdown: () => undefined,
       mode: 'setup',
