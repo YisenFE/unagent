@@ -1,7 +1,7 @@
 import { configNumber, configObject, definePlugin } from '@unagent/contracts';
 import { DEFAULT_LIMITS, createNodeRunner, type RunnerLimits } from './runner.ts';
 
-export { DEFAULT_LIMITS, createNodeRunner, launchArgs, type RunnerLimits } from './runner.ts';
+export { DEFAULT_LIMITS, createNodeRunner, launchArgs, permissionFlag, type RunnerLimits } from './runner.ts';
 
 /** Runs model-written plugins in sandboxed Node processes: no files, network, child processes or secrets. */
 export const pluginRunnerNode = definePlugin<RunnerLimits>({

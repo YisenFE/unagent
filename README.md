@@ -101,7 +101,10 @@ One repository, three runtimes, one typed contract layer.
 
 ## 🚀 Quick start
 
-Requirements: **Node.js ≥ 22.18**, **pnpm 11**, and a stable **Rust** toolchain.
+Requirements for running from source: **Node.js ≥ 22.18** (native TypeScript
+execution), **pnpm 11**, and a stable **Rust** toolchain. The packaged npm CLI
+(`@unagent/cli`) bundles the daemon to JavaScript and only requires
+**Node.js ≥ 20** at runtime.
 
 ```sh
 corepack enable && corepack prepare pnpm@11.21.0 --activate

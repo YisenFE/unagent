@@ -108,6 +108,12 @@ usually needs:
   a narrowly explained reason.
 - The module system is NodeNext ESM. Relative TypeScript imports include the
   `.ts` extension, matching existing code.
+- The source tree runs directly on Node `>=22.18` (native type stripping), but
+  the published `@unagent/cli` bundles to `node20` and must keep running on
+  Node 20. Do not use Node 22-only built-ins/APIs in runtime code (for example
+  `glob` from `node:fs/promises`); the CI `cli-runtime-smoke` job enforces
+  this. The plugin runner selects `--permission` vs
+  `--experimental-permission` by Node version.
 - Use `import type` for type-only imports; lint enforces consistent type imports.
 - Prefer small functions and files. Lint runs with `--max-warnings 0`;
   complexity and max-lines warnings can therefore fail verification.

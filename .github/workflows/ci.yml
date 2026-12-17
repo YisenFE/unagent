@@ -46,3 +46,57 @@ jobs:
           workspaces: apps/tui-rs
       - name: Run TUI tests
         run: cargo test --manifest-path apps/tui-rs/Cargo.toml
+
+  cli-runtime-smoke:
+    name: Packaged daemon smoke (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The packaged CLI must keep running on the declared runtime floor;
+        # source development/tests still require Node 22.18+.
+        node: [20, 22]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.21.0
+      - name: Setup build Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build JS bundles (Node 22 toolchain)
+        run: pnpm --filter @unagent/cli build
+      - name: Switch to runtime Node ${{ matrix.node }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Start bundled daemon and wait for the socket
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "runtime node: $(node -v)"
+          socket="$RUNNER_TEMP/unagent-smoke.sock"
+          data="$RUNNER_TEMP/unagent-smoke-data"
+          node packages/cli/dist/daemon.mjs --socket "$socket" --data-dir "$data" >"$RUNNER_TEMP/daemon.log" 2>&1 &
+          pid=$!
+          for _ in $(seq 1 30); do
+            if [ -S "$socket" ]; then
+              echo "daemon listening on $socket"
+              kill "$pid" || true
+              exit 0
+            fi
+            if ! kill -0 "$pid" 2>/dev/null; then
+              echo "daemon exited early"
+              cat "$RUNNER_TEMP/daemon.log"
+              exit 1
+            fi
+            sleep 1
+          done
+          echo "daemon did not create the socket in time"
+          cat "$RUNNER_TEMP/daemon.log"
+          kill "$pid" || true
+          exit 1

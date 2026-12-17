@@ -18,8 +18,11 @@ Run the cheapest relevant rung first and fix failures before climbing.
 
 `pnpm check` currently runs
 `pnpm typecheck && pnpm lint && pnpm check:deps && pnpm check:docs && pnpm test` in that order
-(`package.json`), and `pnpm test` is `vitest run`. Use pnpm, not npm or yarn;
-Node.js `>=22.18` is required (`engines` in `package.json`). Run
+(`package.json`), and `pnpm test` is `vitest run`. Use pnpm, not npm or yarn.
+Source development requires Node.js `>=22.18` (`engines` in root
+`package.json`; Vitest 5 also requires `^22.12`). The **packaged** CLI runtime
+floor is Node `>=20` (`packages/cli/package.json`); keep runtime code free of
+Node 22-only built-ins such as `node:fs/promises` `glob`. Run
 `pnpm install` when workspace dependencies are missing.
 
 For a small, single-area change, a targeted test plus `pnpm typecheck` and
@@ -35,6 +38,11 @@ For a small, single-area change, a targeted test plus `pnpm typecheck` and
   `pnpm lint`, then `pnpm test` (`vitest run`).
 - `rust-tests` on `ubuntu-latest`: `cargo test --manifest-path
   apps/tui-rs/Cargo.toml`.
+- `cli-runtime-smoke` on `ubuntu-latest` with a Node 20/22 runtime matrix:
+  builds the `@unagent/cli` JS bundles with the Node 22 toolchain (the TS
+  build scripts need 22.18), then starts `dist/daemon.mjs` under each matrix
+  Node until the socket appears. This guards the packaged runtime floor
+  (Node 20); the `node-checks` job stays on Node 22 for typecheck/lint/test.
 
 It intentionally does not run `check:deps` or `check:docs`; run
 `pnpm check` locally for the full gate. Release packaging and npm publish are

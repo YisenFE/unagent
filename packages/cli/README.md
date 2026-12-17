@@ -15,7 +15,8 @@ npm install -g @unagent/cli
 unagent
 ```
 
-Requirements: Node.js >= 20. On first run the TUI starts the bundled daemon
+Requirements: Node.js >= 20 (Node 20 LTS or newer; the daemon is bundled and
+must run on Node 20). On first run the TUI starts the bundled daemon
 automatically (it needs the runtime third-party dependencies installed by npm).
 
 ## Usage

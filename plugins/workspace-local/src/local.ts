@@ -1,6 +1,7 @@
-import { glob, lstat, mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import { HarnessError, type DirEntry, type FsCapability, type WorkspaceProvider } from '@unagent/contracts';
+import { walkGlob } from './glob.ts';
 import { isInside, resolveInside } from './boundary.ts';
 import { localShell } from './shell.ts';
 import { DEFAULT_SANDBOX, type SandboxConfig } from './sandbox.ts';
@@ -27,7 +28,7 @@ const localFs = (root: string): FsCapability => ({
   async glob(pattern) {
     assertRelativePattern(pattern);
     const matches: string[] = [];
-    for await (const match of glob(pattern, { cwd: root, exclude: isIgnored })) {
+    for (const match of await walkGlob(pattern, { cwd: root, ignore: isIgnored })) {
       const real = await realpath(join(root, match)).catch(() => null);
       if (real !== null && isInside(root, real)) matches.push(relative(root, join(root, match)));
     }

@@ -46,17 +46,48 @@ const findOnPath = (name: string): string | null => {
   return null;
 };
 
+/**
+ * The Permission Model flag changed name when it stabilized:
+ * `--permission` is accepted from Node 22.13 / 23.5 onward; Node 20 uses the
+ * experimental `--experimental-permission` (the model landed in 20.0); Node 18
+ * has no Permission Model at all and returns null so callers rely on the OS
+ * sandbox.
+ */
+export const permissionFlag = (nodeVersion: string = process.versions.node): string | null => {
+  const [majorRaw = '0', minorRaw = '0'] = nodeVersion.split('.');
+  const major = Number.parseInt(majorRaw, 10);
+  const minor = Number.parseInt(minorRaw, 10);
+  if (Number.isNaN(major)) return '--permission';
+  if (major >= 24) return '--permission';
+  if (major === 23) return minor >= 5 ? '--permission' : '--experimental-permission';
+  if (major === 22) return minor >= 13 ? '--permission' : '--experimental-permission';
+  if (major === 20) return '--experimental-permission';
+  return null;
+};
+
 /** The command that starts the child under the OS sandbox and the Node permission model; throws when no OS sandbox exists. */
 export const launchArgs = (limits: RunnerLimits, platform: NodeJS.Platform = process.platform): { file: string; args: string[] } => {
-  const node = [process.execPath, '--permission', `--allow-fs-read=${CHILD}`, `--max-old-space-size=${limits.memoryMb}`, '--disallow-code-generation-from-strings', CHILD];
+  const permission = permissionFlag();
+  const node = [
+    process.execPath,
+    ...(permission === null ? [] : [permission, `--allow-fs-read=${CHILD}`]),
+    `--max-old-space-size=${limits.memoryMb}`,
+    '--disallow-code-generation-from-strings',
+    CHILD,
+  ];
   if (platform === 'darwin' && existsSync(SANDBOX_EXEC)) return { file: SANDBOX_EXEC, args: ['-p', SEATBELT, ...node] };
   const bwrap = platform === 'linux' ? findOnPath('bwrap') : null;
   if (bwrap !== null) {
     return { file: bwrap, args: ['--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--unshare-all', '--die-with-parent', '--new-session', ...node] };
   }
   if (platform === 'win32' && process.arch === 'x64') {
-    // The Node permission model (--permission plus allow-fs-read) still
-    // confines the child; the POSIX OS-sandbox wrappers have no Windows port.
+    // Windows has no seatbelt/bwrap wrapper, so the Node permission model is
+    // the only isolation. Node 18 lacks it: refuse rather than run unsandboxed.
+    if (permission === null) {
+      throw new HarnessError('config_invalid', 'model-written plugins on Windows require Node.js 20 or newer (the Node Permission Model is unavailable on Node 18)');
+    }
+    // The permission model (plus allow-fs-read) confines the child; the POSIX
+    // OS-sandbox wrappers have no Windows port.
     return { file: process.execPath, args: node.slice(1) };
   }
   throw new HarnessError('config_invalid', `model-written plugins need an OS sandbox (sandbox-exec on macOS, bubblewrap on Linux); none is available on ${platform}`);

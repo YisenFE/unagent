@@ -2,8 +2,10 @@
 // model (no file, child process, worker or addon access) inside the OS sandbox
 // (no network, no writes). It talks to the daemon only over the IPC channel.
 //
-// This module has NO runtime imports: it is launched with --permission and only
-// its own file is readable. Type-only imports are erased before execution.
+// This module has NO runtime imports: it is launched under the Node permission
+// model where the runtime supports it (only its own file is readable) and, on
+// macOS/Linux, inside the OS sandbox. Type-only imports are erased before
+// execution.
 
 import type { JsonValue, ToolResult } from '@unagent/contracts';
 
