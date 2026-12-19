@@ -1,10 +1,32 @@
-import type { ApprovalScope, CommandInfo, CommandResult, CompactProgress, InputId, RequestId, SessionEvent, SessionId, SessionInfo, SessionMcpServer, SessionSnapshot, SessionSummary, SessionSystemPrompt, SessionView, AgentRef, AgentStatus, TurnId, UserInputDecision } from '@unagent/contracts';
+import type { ApprovalScope, CommandInfo, CommandResult, CompactProgress, InputId, RequestId, SessionEvent, SessionHostApproval, SessionHostModel, SessionId, SessionInfo, SessionMcpServer, SessionSnapshot, SessionSummary, SessionSystemPrompt, SessionView, AgentRef, AgentStatus, TurnId, UserInputDecision } from '@unagent/contracts';
 
 export const PROTOCOL_VERSION = 1;
 export const SUPPORTED_VERSIONS: readonly number[] = [1];
 
 /** Capabilities a server may announce; clients ignore ones they do not know. */
-export type Capability = 'session.resume' | 'session.resync' | 'session.options' | 'approval.multi-client' | 'user-input' | 'daemon.control' | 'commands' | 'agent.send' | 'setup';
+export type Capability =
+  | 'session.resume'
+  | 'session.resync'
+  | 'session.options'
+  | 'session.hostControls'
+  | 'turn.steer'
+  | 'session.steer'
+  | 'approval.multi-client'
+  | 'user-input'
+  | 'daemon.control'
+  | 'commands'
+  | 'agent.send'
+  | 'setup';
+
+/**
+ * How a submitted input is delivered while a turn is active.
+ * - `followUp`: wait for the current turn to finish, then start the next turn (default).
+ * - `steer`: fold into the active turn at the next safe step boundary.
+ */
+export type TurnDelivery = 'steer' | 'followUp';
+
+/** Delivery state of a steer request at acceptance time (or on idempotent replay). */
+export type SteerDisposition = 'pending' | 'queued' | 'injected';
 
 /** What a daemon reports about itself; fields after `name` are optional so older daemons still parse. */
 export interface ServerInfo {
@@ -101,6 +123,10 @@ export interface Methods {
       systemPrompt?: SessionSystemPrompt;
       mcpServers?: SessionMcpServer[];
       skillDirs?: string[];
+      approval?: SessionHostApproval;
+      disabledTools?: string[];
+      model?: SessionHostModel;
+      reasoningEffort?: string;
     };
     result: AttachResult;
   };
@@ -112,13 +138,44 @@ export interface Methods {
       systemPrompt?: SessionSystemPrompt;
       mcpServers?: SessionMcpServer[];
       skillDirs?: string[];
+      approval?: SessionHostApproval;
+      disabledTools?: string[];
+      model?: SessionHostModel;
+      reasoningEffort?: string;
     };
     result: AttachResult;
   };
   'session.resync': { params: { sessionId: SessionId; afterSeq: number }; result: AttachResult };
   /** Historical sessions for `unagent resume` without an id; cwd optionally filters the list. */
   'session.list': { params: { cwd?: string }; result: { sessions: SessionSummary[] } };
-  'turn.submit': { params: { sessionId: SessionId; text: string }; result: { inputId: InputId } };
+  /**
+   * Submits a message. `delivery: 'followUp'` (default) keeps the historical
+   * queue-batching behavior: an input arriving during a turn starts the next
+   * turn. `delivery: 'steer'` folds the input into the active turn at the next
+   * safe step boundary and settles with the same `turn/completed`; when idle it
+   * starts a turn normally. `clientMessageId` is durable idempotency.
+   */
+  'turn.submit': {
+    params: {
+      sessionId: SessionId;
+      text: string;
+      delivery?: TurnDelivery;
+      clientMessageId?: string;
+    };
+    result: {
+      inputId: InputId;
+      delivery?: TurnDelivery;
+      disposition?: SteerDisposition;
+    };
+  };
+  /**
+   * Alias for `turn.submit` with `delivery: 'steer'`. Prefer the `delivery`
+   * field on `turn.submit` (issue #4); this method remains for earlier clients.
+   */
+  'turn.steer': {
+    params: { sessionId: SessionId; text: string; clientMessageId?: string };
+    result: { inputId: InputId; disposition: SteerDisposition; turnId?: TurnId };
+  };
   'turn.interrupt': { params: { sessionId: SessionId }; result: { interrupted: boolean } };
   /** Slash commands the session's plugins provide. */
   'command.list': { params: { sessionId: SessionId }; result: { commands: CommandInfo[] } };
