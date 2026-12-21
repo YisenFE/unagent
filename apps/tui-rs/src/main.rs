@@ -34,6 +34,14 @@ use ratatui::crossterm::terminal::{
 use ratatui::prelude::*;
 use serde_json::Value;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum YoloMode {
+    /// Sandboxed autonomy: allow-all prompts off, shell + files confined.
+    Sandboxed,
+    /// Bare-metal autonomy: whole-machine access, no sandbox.
+    Full,
+}
+
 #[derive(Debug, Clone, Default)]
 struct Cli {
     socket: Option<String>,
@@ -41,6 +49,7 @@ struct Cli {
     session: Option<String>,
     pick_session: bool,
     no_daemon: bool,
+    yolo: Option<YoloMode>,
 }
 
 fn parse_args() -> Cli {
@@ -54,8 +63,12 @@ fn parse_args() -> Cli {
             "--session" => cli.session = args.next(),
             "--pick-session" => cli.pick_session = true,
             "--no-daemon" => cli.no_daemon = true,
+            // Recommended sandboxed yolo preset (allow-all + sandbox on + fs workspace).
+            "--yolo" => cli.yolo = Some(YoloMode::Sandboxed),
+            // Whole-machine yolo (Claude bare-metal bypassPermissions flavor).
+            "--yolo-full" | "--dangerously-skip-permissions" => cli.yolo = Some(YoloMode::Full),
             "--help" | "-h" => {
-                println!("unagent (Ratatui TUI)\n\nUsage: unagent [options] [session-id]\n       unagent resume [session-id]\n\nOptions:\n  --cwd <path>     working directory for a new session (default: current dir)\n  --socket <path>  daemon socket/pipe endpoint\n  --session <id>   resume a specific session\n  --pick-session   choose a session from a list\n  --no-daemon      do not auto-start the daemon\n  --version, -V    show version\n  -h, --help       show this help");
+                println!("unagent (Ratatui TUI)\n\nUsage: unagent [options] [session-id]\n       unagent resume [session-id]\n\nOptions:\n  --cwd <path>     working directory for a new session (default: current dir)\n  --socket <path>  daemon socket/pipe endpoint\n  --session <id>   resume a specific session\n  --pick-session   choose a session from a list\n  --no-daemon      do not auto-start the daemon\n  --yolo           start with sandboxed autonomy (allow-all + sandbox + workspace files)\n  --yolo-full, --dangerously-skip-permissions\n                   start with full whole-machine access (no sandbox)\n  --version, -V    show version\n  -h, --help       show this help");
                 std::process::exit(0);
             }
             "--version" | "-V" => {
@@ -127,7 +140,7 @@ fn spawn_reconnect(
                 Some(session_id.as_str())
             };
             let (attach, pending) =
-                rpc::attach(&mut reader, &mut writer, &cwd, session, after_seq).ok()?;
+                rpc::attach(&mut reader, &mut writer, &cwd, session, after_seq, None).ok()?;
             Some((reader, writer, attach, pending))
         })();
 
@@ -308,7 +321,17 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     }
 
-    let (attach, pending) = rpc::attach(&mut reader, &mut writer, &cwd, cli.session.as_deref(), 0)?;
+    let yolo_approval = cli
+        .yolo
+        .map(|mode| rpc::yolo_approval(mode != YoloMode::Full));
+    let (attach, pending) = rpc::attach(
+        &mut reader,
+        &mut writer,
+        &cwd,
+        cli.session.as_deref(),
+        0,
+        yolo_approval,
+    )?;
 
     let (tx, rx) = mpsc::channel::<ConnectionEvent>();
     spawn_reader(reader, tx.clone());

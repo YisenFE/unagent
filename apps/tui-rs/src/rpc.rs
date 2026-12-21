@@ -71,23 +71,41 @@ pub fn initialize(reader: &mut BufReader<Stream>, writer: &mut Stream) -> RpcRes
     Ok(result)
 }
 
+/// Approval host preset behind the `--yolo` launch flag.
+///
+/// The default `--yolo` flavor is the Claude-recommended sandboxed autonomy:
+/// no prompts, but the shell stays in the OS sandbox and file tools stay in
+/// the workspace. `sandboxed = false` is the bare-metal bypassPermissions
+/// flavor (whole-machine access); the critical-path rm guard still applies.
+pub fn yolo_approval(sandboxed: bool) -> Value {
+    if sandboxed {
+        json!({"mode": "allow-all", "sandbox": "on", "fsScope": "workspace"})
+    } else {
+        json!({"mode": "allow-all"})
+    }
+}
+
 pub fn attach(
     reader: &mut BufReader<Stream>,
     writer: &mut Stream,
     cwd: &str,
     session_id: Option<&str>,
     after_seq: u64,
+    approval: Option<Value>,
 ) -> RpcResult<(Value, Vec<Value>)> {
-    match session_id {
-        Some(id) => request(
-            reader,
-            writer,
-            2,
-            "session.resume",
-            json!({"sessionId": id, "afterSeq": after_seq}),
-        ),
-        None => request(reader, writer, 2, "session.create", json!({"cwd": cwd})),
+    let mut params = match session_id {
+        Some(id) => json!({"sessionId": id, "afterSeq": after_seq}),
+        None => json!({"cwd": cwd}),
+    };
+    if let Some(policy) = approval {
+        params["approval"] = policy;
     }
+    let method = if session_id.is_some() {
+        "session.resume"
+    } else {
+        "session.create"
+    };
+    request(reader, writer, 2, method, params)
 }
 
 #[cfg(test)]
@@ -130,12 +148,63 @@ mod tests {
 
         let mut reader = BufReader::new(client.try_clone().expect("client clone"));
         let mut writer = client;
-        let (attach, pending) =
-            attach(&mut reader, &mut writer, "/tmp", Some("session-1"), 42).expect("attach result");
+        let (attach, pending) = attach(
+            &mut reader,
+            &mut writer,
+            "/tmp",
+            Some("session-1"),
+            42,
+            None,
+        )
+        .expect("attach result");
 
         assert_eq!(attach["sessionId"], "session-1");
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0]["method"], "session.event");
+        server_thread.join().expect("server thread");
+    }
+
+    #[test]
+    fn yolo_presets_match_the_two_isolation_flavors() {
+        assert_eq!(
+            yolo_approval(true),
+            json!({"mode": "allow-all", "sandbox": "on", "fsScope": "workspace"})
+        );
+        assert_eq!(yolo_approval(false), json!({"mode": "allow-all"}));
+    }
+
+    #[test]
+    fn attach_create_includes_approval_when_provided() {
+        let (client, mut server) = crate::transport::test_pair().expect("unix socket pair");
+        let server_thread = thread::spawn(move || {
+            let mut reader = BufReader::new(server.try_clone().expect("server clone"));
+            let mut line = String::new();
+            reader.read_line(&mut line).expect("read attach");
+            let request: Value = serde_json::from_str(line.trim()).expect("request json");
+            assert_eq!(request["method"], "session.create");
+            assert_eq!(request["params"]["cwd"], "/tmp");
+            assert_eq!(request["params"]["approval"]["sandbox"], "on");
+            server
+                .write_all(
+                    format!(
+                        "{}\n",
+                        json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "s"}})
+                    )
+                    .as_bytes(),
+                )
+                .expect("write response");
+        });
+        let mut reader = BufReader::new(client.try_clone().expect("client clone"));
+        let mut writer = client;
+        let _ = attach(
+            &mut reader,
+            &mut writer,
+            "/tmp",
+            None,
+            0,
+            Some(yolo_approval(true)),
+        )
+        .expect("attach result");
         server_thread.join().expect("server thread");
     }
 }

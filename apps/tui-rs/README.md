@@ -28,6 +28,8 @@ it, and continues into the normal session UI. Esc/Ctrl-C cancels with exit code 
 
 Options: `--cwd <path>` (defaults to the current directory), `--socket <path>`,
 `--session <id>`, `--pick-session` (numbered chooser), `--no-daemon`,
+`--yolo` (sandboxed autonomy: allow-all + shell sandbox + workspace files),
+`--yolo-full`/`--dangerously-skip-permissions` (unsandboxed whole-machine),
 `--version`/`-V`, `-h`/`--help`.
 
 The default endpoint is `$UNAGENT_HOME/daemon.sock` (or `~/.unAgent/daemon.sock`); on

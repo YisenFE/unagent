@@ -38,6 +38,8 @@ Run `unagent --help` for the built-in summary. For headless or embedded clients 
 | `--session <id>` | string | none (creates a new session) | Resume a specific session by id instead of creating one. The session's stored cwd/history are restored. |
 | `--pick-session` | flag | off | Before entering the TUI, show a numbered list of resumable sessions for the current cwd (`session.list`) and choose one. Typing a number, an id prefix, or pressing Enter (newest) selects it. |
 | `--no-daemon` | flag | off | Do **not** auto-start the daemon. Use this when you already run `unagent daemon` yourself (or the daemon is managed separately); the client will only connect. |
+| `--yolo` | flag | off | Start a new session in **sandboxed autonomy**: `approval.mode = "allow-all"` (no prompts) with the shell OS sandbox **on** and file tools confined to the workspace (`fsScope = "workspace"`). Network follows `[sandbox].network` (default off). The critical-path `rm` guard still asks. Ephemeral; does not edit settings. This is the Claude-recommended yolo inside a boundary. |
+| `--yolo-full`, `--dangerously-skip-permissions` | flag | off | Full bare-metal yolo: `allow-all` with no shell sandbox and whole-machine file/shell access (Claude `bypassPermissions` parity). Use only in a container/VM or trusted host. |
 | `-h`, `--help` | flag | — | Print usage and exit. |
 | `[session-id]` (positional) | string | — | Bare session id: equivalent to `--session <id>`. |
 | `resume [session-id]` | subcommand | — | `unagent resume` opens the session chooser; `unagent resume <id>` resumes that id directly. |
@@ -62,6 +64,12 @@ unagent --session a1b2c3d4-....
 # Connect to a daemon you started manually
 pnpm daemon            # in a source checkout, or the bundled daemon
 unagent --no-daemon
+
+# One-command sandboxed autonomy (no prompts, shell/files stay in the workspace)
+unagent --yolo
+
+# Full unsandboxed yolo (whole machine; prefer a container/VM)
+unagent --yolo-full
 
 # Use a private socket/pipe
 unagent --socket /tmp/my-unagent.sock
