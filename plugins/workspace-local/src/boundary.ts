@@ -38,6 +38,15 @@ export const resolveInside = async (root: string, path: string): Promise<string>
 };
 
 /**
+ * Resolves `path` against `root` for relative paths or as-is for absolute
+ * paths, following symlinks of the longest existing prefix like
+ * {@link resolveInside}, but without a containment check. Used by allow-all's
+ * full-access filesystem; sandboxed modes keep using resolveInside.
+ */
+export const resolveUnconfined = async (root: string, path: string): Promise<string> =>
+  realpathAllowMissing(resolve(root, path));
+
+/**
  * Resolves `path` against the workspace root OR any trusted additional read-only
  * root (already real paths). Used for host-provided attachment/cache dirs.
  * Writes must keep using {@link resolveInside} with the workspace root only.

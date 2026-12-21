@@ -2,7 +2,7 @@ import { lstat, mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/pr
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import { HarnessError, type DirEntry, type FsCapability, type WorkspaceProvider } from '@unagent/contracts';
 import { walkGlob } from './glob.ts';
-import { isInside, resolveInside, resolveInsideAny } from './boundary.ts';
+import { isInside, resolveInside, resolveInsideAny, resolveUnconfined } from './boundary.ts';
 import { localShell } from './shell.ts';
 import { DEFAULT_SANDBOX, type SandboxConfig } from './sandbox.ts';
 
@@ -15,37 +15,72 @@ const assertRelativePattern = (pattern: string): void => {
   }
 };
 
-const localFs = (root: string, readRoots: readonly string[] = []): FsCapability => {
+const globConfined = async (pattern: string, root: string): Promise<string[]> => {
+  assertRelativePattern(pattern);
+  const matches: string[] = [];
+  for (const match of await walkGlob(pattern, { cwd: root, ignore: isIgnored })) {
+    const real = await realpath(join(root, match)).catch(() => null);
+    if (real !== null && isInside(root, real)) matches.push(relative(root, join(root, match)));
+  }
+  return matches.sort();
+};
+
+/** Full-access glob for allow-all: relative patterns return real absolute paths; absolute patterns re-root the walk. */
+const globUnconfined = async (pattern: string, root: string): Promise<string[]> => {
+  if (!isAbsolute(pattern)) {
+    const matches: string[] = [];
+    for (const match of await walkGlob(pattern, { cwd: root, ignore: isIgnored })) {
+      const real = await realpath(join(root, match)).catch(() => null);
+      if (real !== null) matches.push(real);
+    }
+    return matches.sort();
+  }
+  const magic = pattern.search(/[*?[]/);
+  if (magic === -1) {
+    const real = await realpath(pattern).catch(() => null);
+    return real === null ? [] : [real];
+  }
+  let prefix = pattern.slice(0, magic);
+  while (prefix.length > 1 && prefix.endsWith('/')) prefix = prefix.slice(0, -1);
+  const walkRoot = (await realpath(prefix).catch(() => null)) ?? prefix;
+  let relativePattern = pattern.slice(magic);
+  while (relativePattern.startsWith('/')) relativePattern = relativePattern.slice(1);
+  const matches: string[] = [];
+  for (const match of await walkGlob(relativePattern, { cwd: walkRoot, ignore: isIgnored })) {
+    const real = await realpath(join(walkRoot, match)).catch(() => null);
+    if (real !== null) matches.push(real);
+  }
+  return matches.sort();
+};
+
+const localFs = (root: string, readRoots: readonly string[] = [], options: { confined?: boolean } = {}): FsCapability => {
+  const confined = options.confined !== false;
   const roots = [root, ...readRoots];
+  const resolveWrite = (path: string) => (confined ? resolveInside(root, path) : resolveUnconfined(root, path));
+  const resolveReadRoots = (path: string) => (confined ? resolveInsideAny(roots, path) : resolveUnconfined(root, path));
   return {
-    // Write/general boundary stays workspace-root only.
-    resolve: (path) => resolveInside(root, path),
-    // Read boundary additionally permits host-granted read roots.
-    resolveRead: (path) => resolveInsideAny(roots, path),
+    // Write/general boundary stays workspace-root only when confined.
+    resolve: resolveWrite,
+    // Read boundary additionally permits host-granted read roots when confined.
+    resolveRead: resolveReadRoots,
     async readText(path) {
-      return readFile(await resolveInsideAny(roots, path), 'utf8');
+      return readFile(await resolveReadRoots(path), 'utf8');
     },
     async readBytes(path) {
       // Read-aware resolve so images in attachment cache roots are accessible;
       // readFile returns a Buffer (a Uint8Array) with the exact bytes.
-      return readFile(await resolveInsideAny(roots, path));
+      return readFile(await resolveReadRoots(path));
     },
   async writeText(path, text) {
-    const target = await resolveInside(root, path);
+    const target = await resolveWrite(path);
     await mkdir(dirname(target), { recursive: true });
     await writeFile(target, text);
   },
   async glob(pattern) {
-    assertRelativePattern(pattern);
-    const matches: string[] = [];
-    for (const match of await walkGlob(pattern, { cwd: root, ignore: isIgnored })) {
-      const real = await realpath(join(root, match)).catch(() => null);
-      if (real !== null && isInside(root, real)) matches.push(relative(root, join(root, match)));
-    }
-    return matches.sort();
+    return confined ? globConfined(pattern, root) : globUnconfined(pattern, root);
   },
   async list(path) {
-    const dir = await resolveInside(root, path);
+    const dir = await resolveWrite(path);
     const out: DirEntry[] = [];
     for (const entry of await readdir(dir, { withFileTypes: true })) {
       // A symlink is listed as one, not followed, so the listing never reaches outside the workspace.
@@ -71,7 +106,7 @@ export const createLocalWorkspace = (sandbox: SandboxConfig = DEFAULT_SANDBOX): 
     const realReadRoots = await Promise.all(
       readRoots.map(async (dir) => (await realpath(dir).catch(() => null)) ?? dir),
     );
-    return { root, fs: localFs(root, realReadRoots), shell: localShell(root, sandbox) };
+    return { root, fs: localFs(root, realReadRoots), fullFs: localFs(root, [], { confined: false }), shell: localShell(root, sandbox) };
   },
 });
 

@@ -323,7 +323,7 @@ export const loadSettings = async (file: string): Promise<LoadResult> => {
   }
   const settings = parseSettings(file, text);
   if (settings.approval.mode === 'allow-all') {
-    warnings.push('approval.mode is "allow-all": tool calls run without asking and shell runs without the OS sandbox; critical-path rm/rmdir still asks unless allow_critical_removal is true');
+    warnings.push('approval.mode is "allow-all": tool calls run without asking and file tools/shell run with full user access (no workspace or OS sandbox confinement); critical-path rm/rmdir still asks unless allow_critical_removal is true');
   }
   // POSIX permission bits are meaningful and enforced here. On Windows the
   // mode bits are emulated from the read-only attribute and always look

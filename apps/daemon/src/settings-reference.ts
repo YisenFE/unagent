@@ -137,11 +137,13 @@ export const SETTINGS_REFERENCE_TEMPLATE = `# ==================================
 # #   "ask"        - confirm EVERY tool call (safest).
 # #   "read-only"  - read-only tools (read/search/list/fetch) run without asking;
 # #                  write/exec tools still ask. This is the built-in default.
-# #   "allow-all"  - never ask; full access. This lifts the OS sandbox for shell
-# #                  commands. Recognized critical-path rm/rmdir (root, system
-# #                  directories, home, the working directory and its parents)
-# #                  still asks unless allow_critical_removal is true. Use only
-# #                  in trusted/isolated environments.
+# #   "allow-all"  - never ask; full access like Claude Code bypassPermissions:
+# #                  file tools and shell reach the whole machine as this user,
+# #                  and the shell OS sandbox is lifted. Recognized critical-path
+# #                  rm/rmdir (root, system directories, home, the working
+# #                  directory and its parents) still asks unless
+# #                  allow_critical_removal is true. Use only in trusted or
+# #                  isolated environments.
 # mode = "read-only"
 #
 # # Tool names that always run without asking, e.g. ["read_file", "grep", "glob"].

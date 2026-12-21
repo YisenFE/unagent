@@ -112,6 +112,12 @@ export interface Workspace {
   readonly root: string;
   fs: FsCapability;
   shell: ShellCapability;
+  /**
+   * Full-access filesystem without root containment, used when the approval
+   * mode is allow-all. Optional so minimal/test workspaces keep working; the
+   * kernel falls back to {@link fs} when absent.
+   */
+  fullFs?: FsCapability;
 }
 
 export const WORKSPACE_CONTRACTS = ['workspace@1'] as const;

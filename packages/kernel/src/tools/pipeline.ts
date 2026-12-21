@@ -209,9 +209,13 @@ export class ToolPipeline {
 
   private async execute(call: ToolCall, tool: ToolDefinition, turnId: TurnId, signal: AbortSignal): Promise<ToolResult> {
     const { scope, log, sessionId, cwd, workspace } = this.options;
-    // Full access (allow-all) also lifts the OS sandbox, like Codex's full-access mode; every other mode keeps it.
+    // Full access (allow-all) lifts both the structured-file root confinement and the shell OS sandbox;
+    // every other mode keeps the jailed filesystem and sandboxed shell.
     const fullAccess = (this.options.sessionPolicy()?.mode ?? scope.tryGet('approver')?.describe?.().mode) === 'allow-all';
     const sandbox = fullAccess ? 'off' as const : 'on' as const;
+    // allow-all aligns with Claude Code bypassPermissions: structured file tools
+    // reach the whole filesystem too, not only the shell. Other modes stay jailed.
+    const fs = fullAccess ? (workspace.fullFs ?? workspace.fs) : workspace.fs;
     const base = workspace.shell;
     const shell: ShellCapability = {
       exec: (command, options) => base.exec(command, { ...options, sandbox }),
@@ -227,7 +231,7 @@ export class ToolPipeline {
       askHuman: (request) => requestUserInput({
         log, sessionId, callId: call.id, request, signal, prompter: scope.tryGet('userInput'),
       }),
-      fs: workspace.fs,
+      fs,
       shell,
       storeImage: async ({ mediaType, bytes }) => {
         // Content-addressed blob: the ref only carries locator/metadata and is
