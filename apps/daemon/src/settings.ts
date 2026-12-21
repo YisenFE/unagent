@@ -307,6 +307,14 @@ const createSettings = async (file: string): Promise<{ converted: string | null 
   return { converted: values === null ? null : legacyFile };
 };
 
+/** Advisory warning when allow-all runs as root (Claude Code refuses this outright; we warn and confirm in the TUI). */
+export const allowAllRootWarning = (uid: number | undefined, mode: string): string | null => {
+  if (mode === 'allow-all' && uid === 0) {
+    return 'running as root with approval.mode "allow-all": the agent has unrestricted root access; prefer a non-root user or an isolated container/VM';
+  }
+  return null;
+};
+
 /**
  * Reads settings.toml. When it does not exist, converts an earlier
  * settings.json (left in place, no longer read) or writes the template;
@@ -324,6 +332,11 @@ export const loadSettings = async (file: string): Promise<LoadResult> => {
   const settings = parseSettings(file, text);
   if (settings.approval.mode === 'allow-all') {
     warnings.push('approval.mode is "allow-all": tool calls run without asking and file tools/shell run with full user access (no workspace or OS sandbox confinement); critical-path rm/rmdir still asks unless allow_critical_removal is true');
+    if (process.platform !== 'win32') {
+      const uid = typeof process.getuid === 'function' ? process.getuid() : undefined;
+      const rootWarning = allowAllRootWarning(uid, settings.approval.mode);
+      if (rootWarning !== null) warnings.push(rootWarning);
+    }
   }
   // POSIX permission bits are meaningful and enforced here. On Windows the
   // mode bits are emulated from the read-only attribute and always look

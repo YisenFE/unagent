@@ -919,6 +919,17 @@ fn handle_key(app: &mut App, key: KeyEvent) {
         return;
     }
 
+    if app.allow_all_confirm.is_some() {
+        match key.code {
+            KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => app.confirm_allow_all(),
+            KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
+                app.cancel_allow_all_confirm()
+            }
+            _ => {}
+        }
+        return;
+    }
+
     if app.current_approval().is_some() {
         match key.code {
             KeyCode::Up | KeyCode::Char('k') => app.move_approval_selection(-1),

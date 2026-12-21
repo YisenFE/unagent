@@ -221,6 +221,8 @@ pub struct Approval {
     pub request_id: String,
     pub title: String,
     pub session_id: Option<String>,
+    /// Kernel safety guard reason (critical-path rm / untraceable command), if any.
+    pub guard_reason: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -435,6 +437,10 @@ pub struct App {
     pub agents: Vec<Value>,
     pub command_index: usize,
     pub confirmed_command: Option<String>,
+    /// Pending /approval allow-all line awaiting the y/n confirmation modal.
+    pub allow_all_confirm: Option<String>,
+    /// Session-local acknowledgment of the allow-all warning dialog.
+    pub allow_all_acknowledged: bool,
     pub command_input_waiters: Vec<u64>,
     pub command_menu: Option<Value>,
     pub menu_index: usize,
@@ -566,6 +572,8 @@ impl App {
             nested_tools: HashSet::new(),
             command_index: 0,
             confirmed_command: None,
+            allow_all_confirm: None,
+            allow_all_acknowledged: false,
             command_input_waiters: Vec::new(),
             command_menu: None,
             menu_index: 0,
@@ -840,6 +848,7 @@ impl App {
                             preview(approval.get("args").unwrap_or(&Value::Null), 100)
                         ),
                         session_id: None,
+                        guard_reason: guard_reason_from(approval),
                     });
                 }
             }
@@ -1315,6 +1324,7 @@ impl App {
                         preview(event.get("args").unwrap_or(&Value::Null), 140)
                     ),
                     session_id: None,
+                    guard_reason: guard_reason_from(event),
                 });
             }
             "approval/resolved" => {
@@ -1868,6 +1878,7 @@ impl App {
                         preview(event.get("args").unwrap_or(&Value::Null), 120)
                     ),
                     session_id: Some(id.clone()),
+                    guard_reason: guard_reason_from(event),
                 });
             }
             "approval/resolved" => {
@@ -2782,7 +2793,35 @@ impl App {
     }
 
     pub fn run_command_line(&mut self, line: &str) {
+        // Claude Code-style entry acknowledgment for yolo mode, once per TUI session.
+        if !self.allow_all_acknowledged && Self::is_allow_all_command(line) {
+            self.allow_all_confirm = Some(line.trim().to_string());
+            return;
+        }
         self.run_command(line, true);
+    }
+
+    /// True for exactly the /approval allow-all command (whitespace tolerant).
+    pub fn is_allow_all_command(line: &str) -> bool {
+        let trimmed = line.trim().trim_start_matches('/');
+        let mut parts = trimmed.split_whitespace();
+        let name = parts.next().unwrap_or("");
+        let mode = parts.next().unwrap_or("");
+        let extra = parts.next();
+        name.eq_ignore_ascii_case("approval")
+            && mode.eq_ignore_ascii_case("allow-all")
+            && extra.is_none()
+    }
+
+    pub fn confirm_allow_all(&mut self) {
+        if let Some(line) = self.allow_all_confirm.take() {
+            self.allow_all_acknowledged = true;
+            self.run_command(&line, true);
+        }
+    }
+
+    pub fn cancel_allow_all_confirm(&mut self) {
+        self.allow_all_confirm = None;
     }
 
     pub fn run_command_silent(&mut self, line: &str) {
@@ -3279,6 +3318,15 @@ fn parse_plan_steps(value: &Value) -> Option<Vec<PlanStep>> {
             Some(PlanStep { text, status })
         })
         .collect()
+}
+
+/// Extracts the human-readable reason from an ApprovalGuard JSON object.
+pub fn guard_reason_from(value: &Value) -> Option<String> {
+    value
+        .get("guard")?
+        .get("reason")
+        .and_then(Value::as_str)
+        .map(str::to_string)
 }
 
 fn str_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
@@ -4337,5 +4385,28 @@ mod image_attachment_tests {
         app.apply_reattach(json!({"sessionId": "sess-img"}));
         assert_eq!(app.pending_attachments.len(), 1);
         assert!(app.attachment_uploads.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod allow_all_parity_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn recognizes_exact_allow_all_command() {
+        assert!(App::is_allow_all_command("/approval allow-all"));
+        assert!(App::is_allow_all_command("approval allow-all"));
+        assert!(App::is_allow_all_command("  /approval   allow-all  "));
+        assert!(!App::is_allow_all_command("/approval ask"));
+        assert!(!App::is_allow_all_command("/approval allow-all extra"));
+        assert!(!App::is_allow_all_command("/approval"));
+    }
+
+    #[test]
+    fn guard_reason_extracted_from_event() {
+        let event = json!({ "guard": { "kind": "critical-removal", "reason": "rm targets a critical path" } });
+        assert_eq!(guard_reason_from(&event).as_deref(), Some("rm targets a critical path"));
+        assert_eq!(guard_reason_from(&json!({ "name": "shell" })), None);
     }
 }

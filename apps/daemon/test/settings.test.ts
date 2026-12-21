@@ -2,7 +2,7 @@ import { chmod, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { SETTINGS_TEMPLATE, applyEnvOverrides, defaultProfile, loadSettings, parseSettings } from '../src/index.ts';
+import { SETTINGS_TEMPLATE, allowAllRootWarning, applyEnvOverrides, defaultProfile, loadSettings, parseSettings } from '../src/index.ts';
 import { DEFAULT_MEMORY_SETTINGS, readMemorySettings } from '../src/memory-settings.ts';
 
 const tempDir = async (): Promise<string> => mkdtemp(join(tmpdir(), 'unagent-settings-'));
@@ -114,6 +114,13 @@ describe('settings.toml', () => {
     expect(applyEnvOverrides(settings, { UNAGENT_ALLOW_CRITICAL_REMOVAL: '1' }).approval.allowCriticalRemoval).toBe(true);
     expect(applyEnvOverrides(settings, { UNAGENT_ALLOW_CRITICAL_REMOVAL: 'false' }).approval.allowCriticalRemoval).toBe(false);
     expect(applyEnvOverrides(settings, {})).toEqual(settings);
+  });
+
+  it('warns only when allow-all runs as root', () => {
+    expect(allowAllRootWarning(0, 'allow-all')).toContain('root');
+    expect(allowAllRootWarning(1000, 'allow-all')).toBeNull();
+    expect(allowAllRootWarning(0, 'ask')).toBeNull();
+    expect(allowAllRootWarning(undefined, 'allow-all')).toBeNull();
   });
 });
 

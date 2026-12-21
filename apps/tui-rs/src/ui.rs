@@ -29,10 +29,9 @@ const PLAN_AREA_EXTRA_ROWS: usize = 3;
 
 pub fn draw(frame: &mut Frame, app: &mut App) {
     let area = frame.area();
-    let approval_height = if app.current_approval().is_some() {
-        9
-    } else {
-        0
+    let approval_height = match app.current_approval() {
+        Some(approval) => 9 + approval_guard_extra(approval, area.width),
+        None => 0,
     };
     let show_plan =
         app.agent_history.is_none() && app.user_input.is_none() && !app.plan_steps.is_empty();
@@ -184,6 +183,19 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     } else if user_input_active {
         draw_user_input(frame, app, chunks[2]);
     }
+    if app.allow_all_confirm.is_some() {
+        draw_allow_all_confirm(frame);
+    }
+}
+
+/// Extra approval panel rows needed to show a wrapped safety-guard reason.
+fn approval_guard_extra(approval: &crate::model::Approval, width: u16) -> u16 {
+    let Some(reason) = approval.guard_reason.as_deref() else {
+        return 0;
+    };
+    let inner = usize::from(width.saturating_sub(2)).max(20);
+    let wrapped = wrap_text(&format!("⚠ {reason}"), inner).len();
+    u16::try_from(wrapped.min(3)).unwrap_or(0)
 }
 
 fn dim_separator() -> Span<'static> {
@@ -2035,6 +2047,15 @@ fn draw_approval(frame: &mut Frame, app: &App, area: Rect) {
     for title in wrap_text(&approval.title, inner_width).into_iter().take(2) {
         lines.push(Line::from(Span::raw(title)));
     }
+    if let Some(reason) = &approval.guard_reason {
+        let guard_text = format!("⚠ {reason}");
+        for line in wrap_text(&guard_text, inner_width).into_iter().take(3) {
+            lines.push(Line::from(Span::styled(
+                line,
+                Style::default().fg(Color::Red).bold(),
+            )));
+        }
+    }
     lines.push(Line::from(""));
 
     for (index, (_, _, label)) in APPROVAL_CHOICES.iter().enumerate() {
@@ -2070,6 +2091,50 @@ fn draw_approval(frame: &mut Frame, app: &App, area: Rect) {
                     .border_style(Style::default().fg(Color::Yellow)),
             ),
         area,
+    );
+}
+
+fn draw_allow_all_confirm(frame: &mut Frame) {
+    let area = frame.area();
+    let width = area.width.saturating_sub(12).clamp(36, 72);
+    let height = 15_u16.min(area.height);
+    let x = area.x + area.width.saturating_sub(width) / 2;
+    let y = area.y + area.height.saturating_sub(height) / 3;
+    let modal = Rect::new(x, y, width, height);
+    frame.render_widget(ratatui::widgets::Clear, modal);
+
+    let inner_width = usize::from(modal.width.saturating_sub(2));
+    let mut lines = vec![Line::from(Span::styled(
+        "Enable allow-all (yolo) mode?",
+        Style::default().bold().fg(Color::Red),
+    )), Line::from("")];
+    let body = "No prompts: every tool runs immediately. File tools and shell can read and write the whole machine as this user, and shell network is unrestricted.";
+    for line in wrap_text(body, inner_width).into_iter().take(4) {
+        lines.push(Line::from(Span::raw(line)));
+    }
+    let guard = "Recognized critical-path rm/rmdir still asks unless allow_critical_removal is set.";
+    for line in wrap_text(guard, inner_width).into_iter().take(2) {
+        lines.push(Line::from(Span::styled(line, Style::default().fg(Color::Yellow))));
+    }
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        "Use only in a trusted or isolated environment (container/VM).",
+        Style::default().fg(Color::Yellow),
+    )));
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        "[y/Enter] enable for this session   [n/Esc] cancel",
+        Style::default().bold(),
+    )));
+
+    let block = Block::bordered()
+        .title(" Allow-all confirmation ")
+        .border_style(Style::default().fg(Color::Red));
+    frame.render_widget(
+        Paragraph::new(lines)
+            .wrap(ratatui::widgets::Wrap { trim: false })
+            .block(block),
+        modal,
     );
 }
 
