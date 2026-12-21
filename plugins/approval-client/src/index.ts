@@ -25,6 +25,10 @@ interface Waiting {
 
 const PLUGIN = 'approval-client';
 
+/** Safety guards force a client prompt unless the operator disabled them. */
+const guardRequiresPrompt = (config: ApprovalClientConfig, request: ApprovalRequest): boolean =>
+  request.guard !== undefined && config.allowCriticalRemoval !== true;
+
 /** Policy answer, or null when a client has to decide. */
 export const policyDecision = (config: ApprovalClientConfig, request: ApprovalRequest): ApprovalResponse | null => {
   const session = request.session;
@@ -32,6 +36,9 @@ export const policyDecision = (config: ApprovalClientConfig, request: ApprovalRe
   if (config.denyTools.includes(request.toolName) || session?.denyTools.includes(request.toolName) === true) {
     return { decision: 'deny', scope: 'once', by: `${PLUGIN}:deny-list` };
   }
+  // Safety guards survive allow-all and allow rules (Claude Code parity): the
+  // call falls through to the client unless the operator explicitly disabled it.
+  if (guardRequiresPrompt(config, request)) return null;
   // ask_human already presents the actual user decision UI and has no side effect.
   if (request.toolName === 'ask_human') return { decision: 'allow', scope: 'once', by: `${PLUGIN}:interactive-tool` };
   if (config.allowTools.includes(request.toolName) || session?.allowTools.includes(request.toolName) === true) {
@@ -110,9 +117,21 @@ const readMode = (config: Record<string, unknown>): ApprovalMode => {
   return mode as ApprovalMode;
 };
 
+const readBool = (config: Record<string, unknown>, key: string): boolean | undefined => {
+  const value = config[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== 'boolean') throw new HarnessError('config_invalid', `${PLUGIN}: "${key}" must be a boolean`);
+  return value;
+};
+
 export const resolveApprovalConfig = (raw: unknown): ApprovalClientConfig => {
   const config = configObject(PLUGIN, raw);
-  return { mode: readMode(config), allowTools: readToolList(config, 'allowTools'), denyTools: readToolList(config, 'denyTools') };
+  return {
+    mode: readMode(config),
+    allowTools: readToolList(config, 'allowTools'),
+    denyTools: readToolList(config, 'denyTools'),
+    allowCriticalRemoval: readBool(config, 'allowCriticalRemoval') ?? false,
+  };
 };
 
 export const approvalClient = definePlugin<ApprovalClientConfig>({

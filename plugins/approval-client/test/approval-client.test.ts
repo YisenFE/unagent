@@ -7,7 +7,7 @@ const request = (id: string, options: { readOnly?: boolean; tool?: string } = {}
   requestId: asRequestId(id), sessionId: s1, callId: asCallId('c'), toolName: options.tool ?? 'shell', args: {},
   annotations: { readOnly: options.readOnly ?? false }, risk: options.readOnly === true ? 'low' : 'high', expiresAt: 0,
 });
-const config = (overrides: Partial<ApprovalClientConfig> = {}): ApprovalClientConfig => ({ mode: 'ask', allowTools: [], denyTools: [], ...overrides });
+const config = (overrides: Partial<ApprovalClientConfig> = {}): ApprovalClientConfig => ({ mode: 'ask', allowTools: [], denyTools: [], allowCriticalRemoval: false, ...overrides });
 
 describe('approval-client', () => {
   it('lets only the first responder decide', async () => {
@@ -41,6 +41,16 @@ describe('approval-client', () => {
     expect(policyDecision(config({ allowTools: ['write_file'] }), request('r', { tool: 'write_file' }))).toMatchObject({ decision: 'allow', by: 'approval-client:allow-list' });
   });
 
+  it('forces a prompt for safety guards even under allow-all and allow lists', () => {
+    const guarded = { ...request('r'), guard: { kind: 'critical-removal' as const, reason: 'critical path' } };
+    expect(policyDecision(config({ mode: 'allow-all' }), guarded)).toBeNull();
+    expect(policyDecision(config({ mode: 'allow-all', allowTools: ['shell'] }), guarded)).toBeNull();
+    expect(policyDecision(config({ mode: 'allow-all', allowCriticalRemoval: true }), guarded))
+      .toMatchObject({ decision: 'allow', by: 'approval-client:allow-all' });
+    expect(policyDecision(config({ mode: 'allow-all', denyTools: ['shell'] }), guarded))
+      .toMatchObject({ decision: 'deny', by: 'approval-client:deny-list' });
+  });
+
   it('never adds a second approval prompt for ask_human unless denied', () => {
     expect(policyDecision(config({ mode: 'ask' }), request('r', { tool: 'ask_human', readOnly: true })))
       .toMatchObject({ decision: 'allow', by: 'approval-client:interactive-tool' });
@@ -53,7 +63,8 @@ describe('approval-client', () => {
     expect(resolveApprovalConfig({ autoAllow: 'none' })).toEqual(config({ mode: 'ask' }));
     expect(resolveApprovalConfig({ autoAllow: 'read-only' })).toEqual(config({ mode: 'read-only' }));
     expect(resolveApprovalConfig({ mode: 'allow-all', allowTools: ['a', 'a'] })).toEqual(config({ mode: 'allow-all', allowTools: ['a'] }));
-    for (const bad of [{ mode: 'everything' }, { allowTools: 'shell' }, { denyTools: [1] }]) {
+    expect(resolveApprovalConfig({ allowCriticalRemoval: true })).toMatchObject({ allowCriticalRemoval: true });
+    for (const bad of [{ mode: 'everything' }, { allowTools: 'shell' }, { denyTools: [1] }, { allowCriticalRemoval: 'yes' }]) {
       expect(() => resolveApprovalConfig(bad)).toSatisfy((run: () => unknown) => {
         try {
           run();

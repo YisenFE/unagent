@@ -5,6 +5,22 @@ import type { ToolAnnotations } from './tool.ts';
 export type SessionApprovalMode = 'ask' | 'read-only' | 'allow-all';
 
 /**
+ * A safety guard that forces a prompt even under allow-all (Claude Code
+ * bypassPermissions parity): recognized critical-path removals and shell
+ * commands the kernel cannot trace safely. Policy approvers ask unless the
+ * operator explicitly disabled the guard.
+ */
+export type ApprovalGuardKind = 'critical-removal' | 'untraceable-command';
+
+export interface ApprovalGuard {
+  kind: ApprovalGuardKind;
+  /** Short reason safe to show in approval UI, e.g. "rm targets a critical path". */
+  reason: string;
+  /** Best-effort recognized targets, as written or normalized. */
+  targets?: string[];
+}
+
+/**
  * Full approval baseline (mode plus tool lists). A daemon re-resolves this
  * from settings for every new session and shadows the process-level approver
  * with a session approver, so edits apply to new sessions without a restart.
@@ -13,6 +29,12 @@ export interface ApprovalPolicyConfig {
   mode: SessionApprovalMode;
   allowTools: string[];
   denyTools: string[];
+  /**
+   * When true, recognized critical-path removal guards no longer force a
+   * prompt (the equivalent of Claude Code's
+   * CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS). Default false.
+   */
+  allowCriticalRemoval?: boolean;
 }
 
 /**
@@ -49,6 +71,8 @@ export interface ApprovalRequest {
   expiresAt: number | null;
   /** The session's override, if the user set one; the approver merges it with its own policy. */
   session?: SessionApprovalPolicy;
+  /** Kernel-computed safety guard; approvers must ask even when mode is allow-all unless disabled. */
+  guard?: ApprovalGuard;
 }
 
 export interface ApprovalResponse {

@@ -137,8 +137,11 @@ export const SETTINGS_REFERENCE_TEMPLATE = `# ==================================
 # #   "ask"        - confirm EVERY tool call (safest).
 # #   "read-only"  - read-only tools (read/search/list/fetch) run without asking;
 # #                  write/exec tools still ask. This is the built-in default.
-# #   "allow-all"  - never ask; full access. This also lifts the OS sandbox for
-# #                  shell commands. Use only in trusted environments.
+# #   "allow-all"  - never ask; full access. This lifts the OS sandbox for shell
+# #                  commands. Recognized critical-path rm/rmdir (root, system
+# #                  directories, home, the working directory and its parents)
+# #                  still asks unless allow_critical_removal is true. Use only
+# #                  in trusted/isolated environments.
 # mode = "read-only"
 #
 # # Tool names that always run without asking, e.g. ["read_file", "grep", "glob"].
@@ -147,6 +150,11 @@ export const SETTINGS_REFERENCE_TEMPLATE = `# ==================================
 # # Tool names that are always denied. Deny wins over allow and over the mode.
 # # Example: deny shell entirely: ["shell", "shell_output", "shell_kill"]
 # deny_tools = []
+#
+# # Set true to also skip the critical-path rm/rmdir prompt under allow-all
+# # (Claude Code parity for CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS).
+# # Prefer the UNAGENT_ALLOW_CRITICAL_REMOVAL=1 launch env var for one-offs.
+# # allow_critical_removal = false
 
 
 # =============================================================================

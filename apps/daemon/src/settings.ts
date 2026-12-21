@@ -137,7 +137,12 @@ const FIELD_NAMES: Record<string, string> = { '"allowTools"': 'allow_tools', '"d
 const readApproval = (file: string, raw: unknown): Settings['approval'] => {
   const table = raw === undefined ? {} : readTable(file, raw, 'approval');
   try {
-    return resolveApprovalConfig({ mode: table.mode, allowTools: table.allow_tools, denyTools: table.deny_tools });
+    return resolveApprovalConfig({
+      mode: table.mode,
+      allowTools: table.allow_tools,
+      denyTools: table.deny_tools,
+      allowCriticalRemoval: table.allow_critical_removal,
+    });
   } catch (error) {
     if (!isHarnessError(error)) throw error;
     const message = error.message.replace(/^approval-client: /, '').replace(/"(allowTools|denyTools|mode)"/, (name) => FIELD_NAMES[name] ?? name);
@@ -230,7 +235,11 @@ export const applyEnvOverrides = (settings: Settings, env: NodeJS.ProcessEnv): S
     }
     return { ...entry, config };
   });
-  return { ...settings, models };
+  const approval = { ...settings.approval };
+  const criticalEnv = env.UNAGENT_ALLOW_CRITICAL_REMOVAL;
+  if (criticalEnv === '1' || criticalEnv === 'true') approval.allowCriticalRemoval = true;
+  else if (criticalEnv === '0' || criticalEnv === 'false') approval.allowCriticalRemoval = false;
+  return { ...settings, models, approval };
 };
 
 export type LoadResult =
@@ -314,7 +323,7 @@ export const loadSettings = async (file: string): Promise<LoadResult> => {
   }
   const settings = parseSettings(file, text);
   if (settings.approval.mode === 'allow-all') {
-    warnings.push('approval.mode is "allow-all": every tool call (including shell and write_file) runs without asking');
+    warnings.push('approval.mode is "allow-all": tool calls run without asking and shell runs without the OS sandbox; critical-path rm/rmdir still asks unless allow_critical_removal is true');
   }
   // POSIX permission bits are meaningful and enforced here. On Windows the
   // mode bits are emulated from the read-only attribute and always look

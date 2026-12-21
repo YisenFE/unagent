@@ -31,7 +31,7 @@ describe('settings.toml', () => {
         config: { baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash', apiKey: 'sk-secret', headers: { 'x-team': 'a' }, reasoningEffort: 'max', thinking: 'enabled' },
       }],
       selectedModel: 'default',
-      approval: { mode: 'allow-all', allowTools: [], denyTools: ['shell'] },
+      approval: { mode: 'allow-all', allowTools: [], denyTools: ['shell'], allowCriticalRemoval: false },
       memory: DEFAULT_MEMORY_SETTINGS,
     });
     // No [agent] table: the loop runs without a step limit.
@@ -47,7 +47,7 @@ describe('settings.toml', () => {
     expect(parse(MODEL)).toEqual({
       models: [{ name: 'default', plugin: 'model-openai-compat', description: '', contextWindow: 1_000_000, config: { baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash', apiKey: 'sk-secret' } }],
       selectedModel: 'default',
-      approval: { mode: 'read-only', allowTools: [], denyTools: [] },
+      approval: { mode: 'read-only', allowTools: [], denyTools: [], allowCriticalRemoval: false },
       memory: DEFAULT_MEMORY_SETTINGS,
     });
   });
@@ -97,7 +97,7 @@ describe('settings.toml', () => {
     expect(loaded.settings).toEqual({
       models: [{ name: 'default', plugin: 'model-openai-compat', description: '', contextWindow: 500_000, config: { baseUrl: 'https://api.deepseek.com', model: 'deepseek-v4-pro', apiKey: 'sk-old', thinking: 'disabled' } }],
       selectedModel: 'default',
-      approval: { mode: 'ask', allowTools: [], denyTools: ['shell'] },
+      approval: { mode: 'ask', allowTools: [], denyTools: ['shell'], allowCriticalRemoval: false },
       memory: DEFAULT_MEMORY_SETTINGS,
     });
     if (process.platform !== 'win32') expect((await stat(file)).mode & 0o777).toBe(0o600);
@@ -111,6 +111,8 @@ describe('settings.toml', () => {
     expect(applyEnvOverrides(settings, { UNAGENT_MODEL: 'deepseek-v4-pro', UNAGENT_API_KEY_ENV: 'DS_KEY' }).models[0]?.config).toEqual({
       baseUrl: 'https://api.deepseek.com', model: 'deepseek-v4-pro', apiKeyEnv: 'DS_KEY',
     });
+    expect(applyEnvOverrides(settings, { UNAGENT_ALLOW_CRITICAL_REMOVAL: '1' }).approval.allowCriticalRemoval).toBe(true);
+    expect(applyEnvOverrides(settings, { UNAGENT_ALLOW_CRITICAL_REMOVAL: 'false' }).approval.allowCriticalRemoval).toBe(false);
     expect(applyEnvOverrides(settings, {})).toEqual(settings);
   });
 });

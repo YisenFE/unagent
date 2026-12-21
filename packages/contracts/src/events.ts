@@ -1,5 +1,5 @@
 import type { CallId, InputId, JsonSchema, JsonValue, RequestId, SessionId, TurnId } from './ids.ts';
-import type { ApprovalPolicyConfig, SessionApprovalPolicy } from './approval.ts';
+import type { ApprovalGuard, ApprovalPolicyConfig, SessionApprovalPolicy } from './approval.ts';
 import type { AssistantMessage, ToolResult, TurnOutcome } from './messages.ts';
 import type { TokenUsage } from './model.ts';
 import type { MountSlot } from './mount.ts';
@@ -103,7 +103,7 @@ export interface SessionEventMap {
   'model/usage': { turnId: TurnId; step: number; usage: TokenUsage };
   /** `parent`: the run_script call that made this call; such calls stay out of model history. */
   'tool/requested': { turnId: TurnId; callId: CallId; name: string; args: JsonValue; parent?: CallId };
-  'approval/requested': { requestId: RequestId; callId: CallId; name: string; args: JsonValue; risk: Risk; /** Epoch ms when the request auto-denies; null waits until answered or the turn is interrupted (Claude Code parity). */ expiresAt: number | null };
+  'approval/requested': { requestId: RequestId; callId: CallId; name: string; args: JsonValue; risk: Risk; /** Epoch ms when the request auto-denies; null waits until answered or the turn is interrupted (Claude Code parity). */ expiresAt: number | null; /** Safety guard forcing a prompt even under allow-all. */ guard?: ApprovalGuard };
   'approval/resolved': { requestId: RequestId; callId: CallId; decision: ApprovalDecision; scope: ApprovalScope; by: string };
   'user-input/requested': {
     requestId: RequestId;
