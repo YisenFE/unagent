@@ -68,8 +68,19 @@ describe('codex messages', () => {
     expect(body.instructions).toBe('sys');
     expect(body.store).toBe(false);
     expect(body.stream).toBe(true);
+    expect(body.reasoning).toEqual({ summary: 'auto' });
     expect((body.input as Array<{ type: string }>).map((i) => i.type)).toEqual(['message', 'function_call', 'function_call_output']);
     expect((body.tools as unknown[]).length).toBe(1);
+  });
+
+  it('keeps the selected effort alongside requested reasoning summaries', () => {
+    const body = buildCodexBody({
+      system: 'sys',
+      messages: [{ role: 'user', content: 'hi' }],
+      tools: [],
+      reasoningEffort: 'xhigh',
+    }, { model: 'demo-1.2' });
+    expect(body.reasoning).toEqual({ summary: 'auto', effort: 'xhigh' });
   });
 });
 
@@ -91,6 +102,36 @@ describe('codex sse mapping', () => {
     expect(all.some((e) => e.type === 'usage')).toBe(true);
     expect(all[all.length - 1]).toMatchObject({ type: 'finish', reason: 'tool_use' });
   });
+  it('correlates argument deltas by item id while emitting the kernel call id', () => {
+    const state = createCodexStreamState();
+    const events: ModelEvent[] = [];
+    events.push(...mapCodexEvent({
+      type: 'response.output_item.added',
+      item: { type: 'function_call', id: 'fc_1', call_id: 'call_1', name: 'shell', arguments: '' },
+    }, state));
+    events.push(...mapCodexEvent({
+      type: 'response.function_call_arguments.delta',
+      item_id: 'fc_1',
+      delta: '{"command":"ls"}',
+    }, state));
+    events.push(...mapCodexEvent({
+      type: 'response.output_item.done',
+      item: { type: 'function_call', id: 'fc_1', call_id: 'call_1', name: 'shell' },
+    }, state));
+    const tool = events.find((event) => event.type === 'tool.call') as { id: string; args: unknown };
+    expect(tool.id).toBe('call_1');
+    expect(tool.args).toEqual({ command: 'ls' });
+  });
+
+  it('maps streamed reasoning summary text', () => {
+    const state = createCodexStreamState();
+    const events = [
+      ...mapCodexEvent({ type: 'response.reasoning_summary_text.delta', delta: 'Checking ' }, state),
+      ...mapCodexEvent({ type: 'response.reasoning_summary_text.delta', delta: 'the result' }, state),
+    ];
+    expect(events.filter((event) => event.type === 'reasoning.delta').map((event) => (event as { text: string }).text).join('')).toBe('Checking the result');
+  });
+
   it('finishes a plain completion as stop', () => {
     const state = createCodexStreamState();
     mapCodexEvent({ type: 'response.completed', response: { status: 'completed', usage: { input_tokens: 1, output_tokens: 1 } } }, state);

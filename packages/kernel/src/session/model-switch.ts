@@ -1,4 +1,4 @@
-import { HarnessError, legacyModelNameFor, type ModelChoice, type ModelDirectory, type OpenedModel, type SessionHostModel, type SessionHostOptions } from '@unagent/contracts';
+import { HarnessError, legacyModelNameFor, modelNameFor, parseModelKey, type ModelChoice, type ModelDirectory, type OpenedModel, type SessionHostModel, type SessionHostOptions } from '@unagent/contracts';
 import type { Scope } from '../host/scope.ts';
 import type { EventLog } from '../log/event-log.ts';
 import { latestModel } from './directory.ts';
@@ -26,6 +26,7 @@ export interface ModelSwitcherOptions {
 export class ModelSwitcher {
   private readonly options: ModelSwitcherOptions;
   private value: string | null;
+  private providerValue: string | null;
   /** Thinking-effort override chosen with the model; undefined when never set. */
   private effortValue: string | null | undefined;
   /** Removes the session's own `model` service again, revealing the profile's. */
@@ -37,6 +38,10 @@ export class ModelSwitcher {
     this.options = options;
     const latest = latestModel(options.log.events);
     this.value = latest?.model ?? null;
+    this.providerValue = latest?.provider ?? parseModelKey(latest?.model ?? '')?.provider ?? null;
+    if (latest === null && options.defaultModel !== undefined) {
+      this.providerValue = options.directory?.list().find((choice) => choice.name === options.defaultModel)?.provider ?? null;
+    }
     // A logged switch (including an explicit reset to null) always wins; only a
     // fresh session with no model/changed event adopts the persisted selection effort.
     this.effortValue = latest === null ? options.initialEffort : latest.effort;
@@ -57,6 +62,11 @@ export class ModelSwitcher {
   name(): string {
     if (this.value !== null) return this.value;
     return this.options.defaultModel ?? this.options.scope.tryGet('model')?.id ?? 'none';
+  }
+
+  /** The provider owning the current canonical model key, when known. */
+  provider(): string | null {
+    return this.providerValue;
   }
 
   /** The session's thinking-effort override; undefined means the provider's configured/default effort applies. */
@@ -98,33 +108,29 @@ export class ModelSwitcher {
     if (directory === undefined) {
       throw new HarnessError('config_invalid', `this session ran on model "${name}", but this daemon has no models configured`);
     }
+    const resolved = this.resolveStoredName(name);
+    if (resolved === undefined) {
+      throw new HarnessError('config_invalid', `this session ran on model "${name}", which is gone or ambiguous for its provider`);
+    }
     let opened: OpenedModel;
     try {
-      opened = await directory.open(name);
+      opened = await directory.open(resolved);
     } catch (error) {
-      // Older builds capped names at 32 chars and hashed the tail; a session log may
-      // store that alias. Map it to the unique current choice whose raw id produced it.
-      const legacy = this.resolveLegacyName(name);
-      if (legacy === undefined) {
-        throw new HarnessError('config_invalid', `this session ran on model "${name}", which is gone: ${error instanceof Error ? error.message : String(error)}`);
-      }
-      opened = await directory.open(legacy);
+      throw new HarnessError('config_invalid', `could not restore model "${resolved}": ${error instanceof Error ? error.message : String(error)}`);
     }
     this.disposer = this.options.scope.provide('model', opened.provider);
     this.value = opened.choice.name;
+    this.providerValue = opened.choice.provider;
     this.limit = opened.choice.contextWindow;
   }
 
-  /**
-   * Finds the current name behind a pre-32-char-cap alias stored in an old log.
-   * The mapping is accepted only when exactly one current choice's raw id hashes
-   * to it; ambiguous or unknown aliases fail closed.
-   */
-  private resolveLegacyName(stored: string): string | undefined {
-    const matches = (this.options.directory?.list() ?? [])
-      .filter((choice) => choice.info?.id !== undefined && legacyModelNameFor(choice.info.id) === stored)
-      .map((choice) => choice.name);
-    return matches.length === 1 ? matches[0] : undefined;
+  /** Neither an exact name nor an old normalized/hashed alias may change the logged provider. */
+  private resolveStoredName(stored: string): string | undefined {
+    const choices = this.list().filter((choice) => this.providerValue === null || choice.provider === this.providerValue);
+    if (choices.some((choice) => choice.name === stored)) return stored;
+    const matches = choices.filter(({ info }) => info?.id !== undefined
+      && (modelNameFor(info.id) === stored || legacyModelNameFor(info.id) === stored));
+    return matches.length === 1 ? matches[0]?.name : undefined;
   }
 
   /** Applies a switch requested during a turn; called at every turn boundary and when the session goes idle. */
@@ -154,6 +160,7 @@ export class ModelSwitcher {
       this.disposer = scope.provide('model', opened.provider);
     }
     this.value = opened.choice.name;
+    this.providerValue = opened.choice.provider;
     this.effortValue = effort;
     this.limit = opened.choice.contextWindow;
     const reasoning = typeof effort === 'string' ? effort : (opened.provider.reasoning ?? null);
@@ -189,18 +196,36 @@ export class ModelSwitcher {
 
   /** Resolves a host model ref to a directory choice name. */
   private resolveHostName(ref: SessionHostModel): string {
-    if (typeof ref === 'string') return ref;
     const directory = this.options.directory;
     if (directory === undefined) {
       throw new HarnessError('model_unknown', 'this daemon configured no models to switch to');
     }
-    const match = directory.list().find(
+    const choices = directory.list();
+    if (typeof ref === 'string') {
+      const exact = choices.find((choice) => choice.name === ref);
+      if (exact !== undefined) return exact.name;
+      const aliases = choices.filter(
+        (choice) => choice.info?.id !== undefined && modelNameFor(choice.info.id) === ref,
+      );
+      const [singleAlias] = aliases;
+      if (singleAlias !== undefined && aliases.length === 1) return singleAlias.name;
+      if (aliases.length > 1) {
+        throw new HarnessError(
+          'model_unknown',
+          `model "${ref}" is ambiguous across providers; use provider/model or a qualified key: ${aliases.map((choice) => choice.name).join(', ')}`,
+        );
+      }
+      return ref;
+    }
+    const match = choices.find(
       (choice) =>
         choice.provider === ref.provider &&
-        (choice.info?.id === ref.model || choice.name === ref.model),
+        (choice.info?.id === ref.model
+          || choice.name === ref.model
+          || (choice.info?.id !== undefined && modelNameFor(choice.info.id) === ref.model)),
     );
     if (match === undefined) {
-      const known = directory.list().map((choice) => `${choice.provider}/${choice.info?.id ?? choice.name}`).join(', ');
+      const known = choices.map((choice) => `${choice.provider}/${choice.info?.id ?? choice.name}`).join(', ');
       throw new HarnessError(
         'model_unknown',
         `no configured model for provider "${ref.provider}" model "${ref.model}"${known === '' ? '' : `; available: ${known}`}`,

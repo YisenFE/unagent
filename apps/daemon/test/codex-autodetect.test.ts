@@ -2,8 +2,11 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Scope, loadPlugins } from '@unagent/kernel';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { discoveryPluginEntries } from '../src/profile.ts';
+import { createModelDiscovery, createSessionModelResolver } from '../src/session-models.ts';
+import { createSessionCatalogResolver } from '../src/session-catalog.ts';
+import { writeSelectedModel } from '../src/settings-write.ts';
 import { loadSettings, parseSettings, type Settings } from '../src/settings.ts';
 
 const dirs: string[] = [];
@@ -49,15 +52,65 @@ model = "example-pro"
     }
   });
 
+  it('keeps HTTP and Codex choices after selecting Codex, refreshing and restarting', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'codex-switch-')); dirs.push(dir);
+    process.env.CODEX_HOME = dir;
+    await writeFile(join(dir, 'auth.json'), JSON.stringify({ tokens: { access_token: 'test', account_id: 'test' } }));
+    const file = join(dir, 'settings.toml');
+    const id = 'demo-1.2';
+    await writeFile(file, `
+[providers.relay]
+base_url = "https://relay.example/v1"
+api_key = "sk-test"
+[providers.disabled]
+base_url = "https://disabled.example/v1"
+discover = false
+[models.backup]
+base_url = "https://backup.example/v1"
+api_key = "sk-test"
+model = "backup-model"
+[selected_model]
+provider = "relay"
+model = "${id}"
+`);
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) =>
+      String(url).includes('/codex/models?')
+        ? Response.json({ models: [{ slug: id, supported_reasoning_levels: [{ effort: 'high' }] }] })
+        : Response.json({ data: [{ id }] }));
+    const root = new Scope('test');
+    try {
+      const expected = ['backup', `codex/${id}`, `relay/${id}`];
+      const first = await createSessionModelResolver(file, dir)({ scope: root.fork('first'), isNew: true });
+      expect(first?.directory.list().map((choice) => choice.name).sort()).toEqual(expected);
+      await writeSelectedModel(file, { provider: 'codex', model: id }, 'high');
+      await first?.directory.refresh?.();
+      expect(first?.directory.list().map((choice) => choice.name).sort()).toEqual(expected);
+
+      const discovery = createModelDiscovery(file, dir);
+      const scope = root.fork('restart');
+      const next = await createSessionModelResolver(file, dir, discovery)({ scope, isNew: true });
+      expect(next?.defaultModel).toBe(`codex/${id}`);
+      expect(next?.directory.list().map((choice) => choice.name).sort()).toEqual(expected);
+      expect((await next?.directory.open(`codex/${id}`))?.choice.info?.effortLevels).toEqual(['high']);
+      expect((await next?.directory.open(`relay/${id}`))?.provider.id).toBe(`openai-compat:${id}`);
+      const catalog = await createSessionCatalogResolver(file, discovery)({ scope });
+      expect(catalog?.view.models.map((model) => model.name).sort()).toEqual(expected);
+      expect(fetchMock.mock.calls.some(([url]) => String(url).includes('disabled.example'))).toBe(false);
+    } finally {
+      fetchMock.mockRestore();
+      await root.dispose();
+    }
+  });
+
   it('resolves a persisted provider+model selection on restart', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'codex-restart-')); dirs.push(dir);
     await writeFile(join(dir, 'auth.json'), JSON.stringify({ tokens: { access_token: 'x', refresh_token: 'r' } }));
     process.env.CODEX_HOME = dir;
     const toml = '[selected_model]\nprovider = "codex"\nmodel = "gpt-5.6-sol"\n';
     const parsed = parseSettings('/tmp/settings.toml', toml, process.env);
-    expect(parsed.selectedModel).toBe('gpt-5-6-sol');
+    expect(parsed.selectedModel).toBe('codex/gpt-5.6-sol');
     expect((parsed.providers ?? []).some((p) => p.name === 'codex' && p.plugin === 'model-codex-subscription' && p.discover === false)).toBe(true);
-    expect(parsed.models.some((m) => m.name === 'gpt-5-6-sol' && m.plugin === 'model-codex-subscription')).toBe(true);
+    expect(parsed.models.some((m) => m.name === 'codex/gpt-5.6-sol' && m.plugin === 'model-codex-subscription')).toBe(true);
   });
 
   it('auto-selects a default codex model for a pristine first-run template', async () => {
@@ -65,8 +118,8 @@ model = "example-pro"
     await writeFile(join(dir, 'auth.json'), JSON.stringify({ tokens: { access_token: 'x', refresh_token: 'r' } }));
     process.env.CODEX_HOME = dir;
     const parsed = parseSettings('/tmp/settings.toml', '# only comments\n', process.env);
-    expect(parsed.selectedModel).toBe('gpt-5-6-sol');
-    expect(parsed.models.some((m) => m.name === 'gpt-5-6-sol' && m.plugin === 'model-codex-subscription')).toBe(true);
+    expect(parsed.selectedModel).toBe('codex/gpt-5.6-sol');
+    expect(parsed.models.some((m) => m.name === 'codex/gpt-5.6-sol' && m.plugin === 'model-codex-subscription')).toBe(true);
   });
 
   it('loadSettings skips setup for a fresh install with codex login', async () => {
@@ -77,7 +130,7 @@ model = "example-pro"
     const result = await loadSettings(join(root, 'settings.toml'));
     expect(result.status).toBe('loaded');
     if (result.status !== 'loaded') throw new Error('expected loaded');
-    expect(result.settings.selectedModel).toBe('gpt-5-6-sol');
+    expect(result.settings.selectedModel).toBe('codex/gpt-5.6-sol');
   });
 
   it('omits the codex source without a login file', async () => {

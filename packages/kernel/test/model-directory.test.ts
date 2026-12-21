@@ -1,4 +1,4 @@
-import { definePlugin, type DiscoveredModel } from '@unagent/contracts';
+import { definePlugin, modelKeyFor, type DiscoveredModel } from '@unagent/contracts';
 import { describe, expect, it } from 'vitest';
 import { mergeModelEntries, type ModelEntrySpec } from '../src/index.ts';
 
@@ -40,5 +40,27 @@ describe('mergeModelEntries', () => {
   it('does not borrow info from a same-named model on another endpoint', () => {
     const [merged] = mergeModelEntries([explicit('https://api.deepseek.com')], [discovered('https://other.example.com')]);
     expect(merged?.info).toBeUndefined();
+  });
+
+  it('keeps the same raw model id from different providers as distinct entries', () => {
+    const sharedId = 'demo-1.2';
+    const fromProvider = (provider: string, baseUrl: string): DiscoveredModel => ({
+      name: modelKeyFor(provider, sharedId),
+      provider,
+      description: provider,
+      contextWindow: 272_000,
+      plugin,
+      config: { baseUrl, model: sharedId },
+      info: { id: sharedId },
+    });
+    const merged = mergeModelEntries([], [
+      fromProvider('gateway', 'https://gateway.example/v1'),
+      fromProvider('codex', 'https://chatgpt.example/backend-api'),
+    ]);
+    expect(merged.map((entry) => entry.name)).toEqual([
+      'gateway/demo-1.2',
+      'codex/demo-1.2',
+    ]);
+    expect(merged.map((entry) => entry.provider)).toEqual(['gateway', 'codex']);
   });
 });

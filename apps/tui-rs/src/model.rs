@@ -122,12 +122,15 @@ struct PendingTurnSend {
     attachment_ids: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub enum RowKind {
     #[default]
     Plain,
     Markdown,
-    Reasoning,
+    /// Actual reasoning usage for this message, not the session total.
+    Reasoning {
+        tokens: Option<u64>,
+    },
     Tool,
 }
 
@@ -208,8 +211,7 @@ pub struct AgentHistoryView {
     pub error: Option<String>,
     pub running_tools: HashSet<String>,
     pub nested_tools: HashSet<String>,
-    /// step/started timestamps for live appends while this view is open.
-    pub step_started_at: HashMap<(String, u64), u64>,
+    thinking_steps: ThinkingSteps,
 }
 
 #[derive(Debug, Clone)]
@@ -378,9 +380,24 @@ impl UserInputState {
     }
 }
 
+/// Formats a model for the status bar/intro. The kernel key is `provider/raw-id`;
+/// attach info may instead supply the raw id and a separate provider field.
+pub fn display_model(model: &str, provider: Option<&str>) -> String {
+    if let Some(provider) = provider.filter(|value| !value.is_empty()) {
+        return format!("[{provider}] {model}");
+    }
+    if let Some((provider, raw_id)) = model.split_once('/') {
+        if !provider.is_empty() && !raw_id.is_empty() {
+            return format!("[{provider}] {raw_id}");
+        }
+    }
+    model.to_string()
+}
+
 pub struct App {
     pub cwd: String,
     pub model: Option<String>,
+    pub model_provider: Option<String>,
     pub reasoning: Option<String>,
     pub context_limit: Option<u64>,
     pub approval_mode: Option<String>,
@@ -490,9 +507,9 @@ pub struct App {
     pub transcript_selection_anchor: Option<(usize, u16)>,
     pub transcript_selection_head: Option<(usize, u16)>,
     pub reasoning_started_at: Option<Instant>,
-    /// step/started envelope timestamps keyed by (turnId, step); restores
-    /// Thinking durations while replaying history that has no live timer.
-    step_started_at: HashMap<(String, u64), u64>,
+    /// Count the complete stream, even as the preview drops old lines.
+    pub stream_reasoning_bytes: usize,
+    thinking_steps: ThinkingSteps,
     last_click_at: Option<Instant>,
     last_click_position: (u16, u16),
     click_count: u8,
@@ -517,6 +534,7 @@ impl App {
         let mut app = Self {
             cwd,
             model: None,
+            model_provider: None,
             reasoning: None,
             context_limit: None,
             approval_mode: None,
@@ -610,7 +628,8 @@ impl App {
             transcript_selection_anchor: None,
             transcript_selection_head: None,
             reasoning_started_at: None,
-            step_started_at: HashMap::new(),
+            stream_reasoning_bytes: 0,
+            thinking_steps: ThinkingSteps::default(),
             last_click_at: None,
             last_click_position: (0, 0),
             click_count: 0,
@@ -627,6 +646,13 @@ impl App {
         let cwd_display = app.cwd.clone();
         app.push_line(format!("connected · cwd {cwd_display}"), Tone::Dim);
         app
+    }
+
+    pub fn model_display(&self) -> String {
+        display_model(
+            self.model.as_deref().unwrap_or("connecting…"),
+            self.model_provider.as_deref(),
+        )
     }
 
     fn prune_rows(&mut self) {
@@ -685,12 +711,12 @@ impl App {
                 }
             }
             "session.reasoning" => {
-                if params.get("text").and_then(Value::as_str).is_some()
-                    && self.reasoning_started_at.is_none()
-                {
-                    self.reasoning_started_at = Some(Instant::now());
-                }
-                if let Some(text) = params.get("text").and_then(Value::as_str) {
+                if let Some(text) = str_field(&params, "text") {
+                    if self.reasoning_started_at.is_none() && !text.trim().is_empty() {
+                        self.reasoning_started_at = Some(Instant::now());
+                    }
+                    self.stream_reasoning_bytes =
+                        self.stream_reasoning_bytes.saturating_add(text.len());
                     self.stream_reasoning.push_str(text);
                     if self.stream_reasoning.len() > 12_000 {
                         let start = self.stream_reasoning.floor_char_boundary(4_000);
@@ -735,15 +761,23 @@ impl App {
         // chips survive a same-session reconnect and remain submittable.
         self.attachment_uploads.clear();
         self.stream_text.clear();
-        self.stream_reasoning.clear();
-        self.reasoning_started_at = None;
         self.apply_attach(result);
     }
 
+    fn clear_stream_reasoning(&mut self) {
+        self.stream_reasoning.clear();
+        self.stream_reasoning_bytes = 0;
+        self.reasoning_started_at = None;
+    }
+
     fn apply_attach(&mut self, result: Value) {
-        // Replay rebuilds step timing from the attached log; drop state left
-        // by a previous connection (daemon restart / reconnect).
-        self.step_started_at.clear();
+        self.clear_stream_reasoning();
+        // A reconnect may replay only the tail after the last usage event.
+        if result.get("sessionId").and_then(Value::as_str) != Some(self.session_id.as_str())
+            || result.get("snapshot").is_some_and(|v| !v.is_null())
+        {
+            self.thinking_steps.clear();
+        }
         if let Some(subagents) = result.get("subagents").and_then(Value::as_array) {
             self.agents = subagents.clone();
         }
@@ -766,6 +800,10 @@ impl App {
         if let Some(info) = result.get("info") {
             self.model = info
                 .get("model")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            self.model_provider = info
+                .get("modelProvider")
                 .and_then(Value::as_str)
                 .map(str::to_string);
             self.reasoning = Some(
@@ -1039,6 +1077,14 @@ impl App {
         }
 
         let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
+        if let Some(row) = thinking_row(
+            &mut self.thinking_steps,
+            event,
+            kind,
+            self.reasoning_started_at,
+        ) {
+            self.rows.push(row);
+        }
         match kind {
             "model/usage" => {
                 if let Some(usage) = event.get("usage") {
@@ -1047,7 +1093,20 @@ impl App {
             }
             "model/changed" => {
                 if let Some(model) = event.get("model").and_then(Value::as_str) {
-                    self.model = Some(model.to_string());
+                    // New events store the stable `provider/raw-id` key. Keep the
+                    // raw id in `model` and the provider separately for display.
+                    let (raw_model, key_provider) = match model.split_once('/') {
+                        Some((provider, raw_id)) if !provider.is_empty() && !raw_id.is_empty() => {
+                            (raw_id.to_string(), Some(provider.to_string()))
+                        }
+                        _ => (model.to_string(), None),
+                    };
+                    self.model = Some(raw_model);
+                    self.model_provider = event
+                        .get("provider")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                        .or(key_provider);
                 }
                 if let Some(effort) = event.get("effort") {
                     self.reasoning = Some(
@@ -1172,15 +1231,9 @@ impl App {
                 }
             }
             "step/started" => {
-                if let (Some(at), Some(turn)) = (
-                    event.get("at").and_then(Value::as_u64),
-                    event.get("turnId").and_then(Value::as_str),
-                ) {
-                    let step = event.get("step").and_then(Value::as_u64).unwrap_or(0);
-                    self.step_started_at.insert((turn.to_string(), step), at);
-                    if self.current_turn_id.as_deref() == Some(turn) {
-                        self.current_step = step;
-                    }
+                self.clear_stream_reasoning();
+                if self.current_turn_id.as_deref() == str_field(event, "turnId") {
+                    self.current_step = event.get("step").and_then(Value::as_u64).unwrap_or(0);
                 }
             }
             "turn/completed" => {
@@ -1188,8 +1241,7 @@ impl App {
                 self.plan_steps.clear();
                 self.latest_plan_call_id = None;
                 self.stream_text.clear();
-                self.stream_reasoning.clear();
-                self.reasoning_started_at = None;
+                self.clear_stream_reasoning();
                 if let Some(outcome) = event.get("outcome") {
                     let status = outcome
                         .get("status")
@@ -1210,26 +1262,8 @@ impl App {
             }
             "model/message" => {
                 self.stream_text.clear();
-                self.stream_reasoning.clear();
-                let reasoning_started_at = self.reasoning_started_at.take();
+                self.clear_stream_reasoning();
                 if let Some(message) = event.get("message") {
-                    if let Some(reasoning) = message.get("reasoning").and_then(Value::as_str) {
-                        if !reasoning.trim().is_empty() {
-                            // Live turns time the first reasoning delta; event
-                            // replay (resume) has no live timer, so fall back
-                            // to the logged step span.
-                            let duration_ms = reasoning_started_at
-                                .map(|at| at.elapsed().as_millis())
-                                .or_else(|| reasoning_duration_ms(event, &self.step_started_at));
-                            self.rows.push(Row {
-                                text: reasoning.to_string(),
-                                tone: Tone::Dim,
-                                kind: RowKind::Reasoning,
-                                block_id: Some(format!("reasoning-{}", self.rows.len())),
-                                duration_ms,
-                            });
-                        }
-                    }
                     let text = message.get("text").and_then(Value::as_str).unwrap_or("");
                     if !text.trim().is_empty() {
                         self.rows.push(Row {
@@ -1242,13 +1276,16 @@ impl App {
                     }
                 }
             }
-            "model/attempt" => self.push_line(
-                format!(
-                    "✗ model error: {}",
-                    event.get("error").and_then(Value::as_str).unwrap_or("")
-                ),
-                Tone::Error,
-            ),
+            "model/attempt" => {
+                self.clear_stream_reasoning();
+                self.push_line(
+                    format!(
+                        "✗ model error: {}",
+                        event.get("error").and_then(Value::as_str).unwrap_or("")
+                    ),
+                    Tone::Error,
+                );
+            }
             "tool/requested" => {
                 let call_id = str_field(event, "callId").unwrap_or_default().to_string();
                 let name = str_field(event, "name").unwrap_or("tool").to_string();
@@ -1911,23 +1948,8 @@ impl App {
 
         if let Some(view) = self.agent_history.as_mut() {
             if view.id == id {
-                if event_type == "step/started" {
-                    if let (Some(at), Some(turn)) = (
-                        event.get("at").and_then(Value::as_u64),
-                        event.get("turnId").and_then(Value::as_str),
-                    ) {
-                        let step = event.get("step").and_then(Value::as_u64).unwrap_or(0);
-                        view.step_started_at.insert((turn.to_string(), step), at);
-                    }
-                }
                 let at_bottom = view.scroll == 0;
-                append_agent_event_row(
-                    &mut view.rows,
-                    &mut view.running_tools,
-                    &mut view.nested_tools,
-                    event,
-                    &view.step_started_at,
-                );
+                append_agent_event_row(view, event);
                 if view.rows.len() > MAX_ROWS {
                     let extra = view.rows.len() - MAX_ROWS;
                     view.rows.drain(..extra);
@@ -2785,7 +2807,7 @@ impl App {
             error: None,
             running_tools: HashSet::new(),
             nested_tools: HashSet::new(),
-            step_started_at: HashMap::new(),
+            thinking_steps: ThinkingSteps::default(),
         });
         self.agent_picker_open = false;
     }
@@ -3123,7 +3145,7 @@ impl App {
                     error: Some(format!("agent.history failed: {error}")),
                     running_tools: HashSet::new(),
                     nested_tools: HashSet::new(),
-                    step_started_at: HashMap::new(),
+                    thinking_steps: ThinkingSteps::default(),
                 });
                 return;
             }
@@ -3134,17 +3156,10 @@ impl App {
                     .or_else(|| result.as_array())
                     .cloned()
                     .unwrap_or_default();
-                let step_started_at = step_start_times(&events);
-                let (rows, running_tools, nested_tools) = rows_from_agent_events(&events);
                 self.agent_history = Some(AgentHistoryView {
                     id: pending.id,
                     name: pending.name,
-                    rows,
-                    scroll: 0,
-                    error: None,
-                    running_tools,
-                    nested_tools,
-                    step_started_at,
+                    ..rows_from_agent_events(&events)
                 });
             }
             return;
@@ -3380,59 +3395,87 @@ fn str_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
 }
 
-/// Step start timestamps (the event "at" field is epoch millis) keyed by
-/// (turnId, step). Historical event views have no live reasoning timer, so the
-/// Thinking label derives its duration from the logged step/started to
-/// model/message span.
-fn step_start_times(events: &[Value]) -> HashMap<(String, u64), u64> {
-    let mut starts = HashMap::new();
-    for event in events {
-        if event.get("type").and_then(Value::as_str) != Some("step/started") {
-            continue;
-        }
-        let Some(at) = event.get("at").and_then(Value::as_u64) else {
-            continue;
-        };
-        let turn = event
-            .get("turnId")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let step = event.get("step").and_then(Value::as_u64).unwrap_or(0);
-        starts.insert((turn, step), at);
-    }
-    starts
+#[derive(Debug, Clone, Default)]
+struct ThinkingStep {
+    started_at: Option<u64>,
+    tokens: Option<u64>,
 }
 
-/// Reasoning duration in milliseconds for a model/message event, when the
-/// matching step/started timestamp is present in the event slice.
-fn reasoning_duration_ms(event: &Value, step_starts: &HashMap<(String, u64), u64>) -> Option<u128> {
-    let at = event.get("at").and_then(Value::as_u64)?;
-    let turn = event.get("turnId").and_then(Value::as_str).unwrap_or("");
-    let step = event.get("step").and_then(Value::as_u64).unwrap_or(0);
-    let started = step_starts.get(&(turn.to_string(), step))?;
-    Some(at.saturating_sub(*started) as u128)
-}
+type ThinkingSteps = HashMap<(String, u64), ThinkingStep>;
 
-fn rows_from_agent_events(events: &[Value]) -> (Vec<Row>, HashSet<String>, HashSet<String>) {
-    let mut rows = Vec::new();
-    let mut running = HashSet::new();
-    let mut nested = HashSet::new();
-    let step_starts = step_start_times(events);
-    for event in events {
-        append_agent_event_row(&mut rows, &mut running, &mut nested, event, &step_starts);
-    }
-    (rows, running, nested)
-}
-
-fn append_agent_event_row(
-    rows: &mut Vec<Row>,
-    running: &mut HashSet<String>,
-    nested: &mut HashSet<String>,
+/// Live and replayed streams both log usage before the message. Consume it
+/// even on an empty message: a retry can use the same turn and step number.
+fn thinking_row(
+    steps: &mut ThinkingSteps,
     event: &Value,
-    step_starts: &HashMap<(String, u64), u64>,
-) {
+    kind: &str,
+    live_start: Option<Instant>,
+) -> Option<Row> {
+    let key = || {
+        (
+            str_field(event, "turnId").unwrap_or_default().to_owned(),
+            event.get("step").and_then(Value::as_u64).unwrap_or(0),
+        )
+    };
+    let at = || event.get("at").and_then(Value::as_u64);
+    match kind {
+        "step/started" => {
+            steps.insert(
+                key(),
+                ThinkingStep {
+                    started_at: at(),
+                    tokens: None,
+                },
+            );
+        }
+        "model/usage" => {
+            steps.entry(key()).or_default().tokens =
+                event.pointer("/usage/reasoning").and_then(Value::as_u64);
+        }
+        "model/attempt" => {
+            steps.remove(&key());
+        }
+        "turn/completed" => steps.clear(),
+        "model/message" => {
+            let step = steps.remove(&key()).unwrap_or_default();
+            let text = event.pointer("/message/reasoning")?.as_str()?;
+            if text.trim().is_empty() {
+                return None;
+            }
+            let duration_ms = live_start
+                .map(|t| t.elapsed().as_millis())
+                .or_else(|| Some(at()?.saturating_sub(step.started_at?) as u128));
+            let session = str_field(event, "sessionId").unwrap_or_default();
+            let seq = event.get("seq").and_then(Value::as_u64).unwrap_or_default();
+            return Some(Row {
+                text: text.to_owned(),
+                tone: Tone::Dim,
+                kind: RowKind::Reasoning {
+                    tokens: step.tokens,
+                },
+                block_id: Some(format!("reasoning-{session}-{seq}")),
+                duration_ms,
+            });
+        }
+        _ => {}
+    }
+    None
+}
+
+fn rows_from_agent_events(events: &[Value]) -> AgentHistoryView {
+    let mut view = AgentHistoryView::default();
+    for event in events {
+        append_agent_event_row(&mut view, event);
+    }
+    view
+}
+
+fn append_agent_event_row(view: &mut AgentHistoryView, event: &Value) {
     let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
+    let rows = &mut view.rows;
+    let running = &mut view.running_tools;
+    let nested = &mut view.nested_tools;
+    let thinking = thinking_row(&mut view.thinking_steps, event, kind, None);
     match kind {
         "input/accepted" => rows.push(Row {
             text: format!(
@@ -3457,18 +3500,8 @@ fn append_agent_event_row(
                     block_id: None,
                     duration_ms: None,
                 });
-            } else if let Some(reasoning) = message.get("reasoning").and_then(Value::as_str) {
-                if !reasoning.trim().is_empty() {
-                    let seq = event.get("seq").and_then(Value::as_u64).unwrap_or_default();
-                    let duration_ms = reasoning_duration_ms(event, step_starts);
-                    rows.push(Row {
-                        text: reasoning.to_string(),
-                        tone: Tone::Dim,
-                        kind: RowKind::Reasoning,
-                        block_id: Some(format!("agent-reasoning-{seq}")),
-                        duration_ms,
-                    });
-                }
+            } else if let Some(row) = thinking {
+                rows.push(row);
             }
         }
         "model/attempt" => rows.push(Row {
@@ -3831,14 +3864,20 @@ mod resume_duration_tests {
     fn agent_history_reasoning_duration_uses_event_timestamps() {
         let events = vec![
             json!({"seq": 1, "at": 1_000, "type": "step/started", "turnId": "turn-1", "step": 0}),
-            json!({"seq": 2, "at": 2_234, "type": "model/message", "turnId": "turn-1", "step": 0,
-                "message": {"text": "", "reasoning": "pondering"}}),
+            json!({"seq": 2, "type": "model/usage", "turnId": "turn-1", "step": 0,
+                "usage": {"reasoning": 87}}),
         ];
-        let (rows, _, _) = rows_from_agent_events(&events);
-        let reasoning = rows
-            .iter()
-            .find(|row| row.kind == RowKind::Reasoning)
-            .expect("reasoning row");
+        let mut view = rows_from_agent_events(&events);
+        // The history RPC can end between the usage and the live message.
+        append_agent_event_row(
+            &mut view,
+            &json!({
+                "seq": 3, "at": 2_234, "type": "model/message", "turnId": "turn-1", "step": 0,
+                "message": {"text": "", "reasoning": "pondering"}
+            }),
+        );
+        let reasoning = view.rows.first().expect("reasoning row");
+        assert_eq!(reasoning.kind, RowKind::Reasoning { tokens: Some(87) });
         assert_eq!(reasoning.duration_ms, Some(1_234));
     }
 
@@ -3857,9 +3896,51 @@ mod resume_duration_tests {
         let reasoning = app
             .rows
             .iter()
-            .find(|row| row.kind == RowKind::Reasoning)
+            .find(|row| matches!(row.kind, RowKind::Reasoning { .. }))
             .expect("replayed reasoning row");
         assert_eq!(reasoning.duration_ms, Some(1_500));
+    }
+
+    #[test]
+    fn replayed_reasoning_usage_is_per_request_and_never_creates_an_empty_block() {
+        let mut app = test_app();
+        app.apply_attach(json!({
+            "sessionId": "session-1",
+            "events": [
+                {"type":"model/usage", "turnId":"t", "step":0, "usage":{"reasoning":17}},
+                {"type":"model/message", "turnId":"t", "step":0, "message":{"reasoning":"first"}},
+                {"type":"model/usage", "turnId":"t", "step":1, "usage":{"reasoning":22}},
+                {"type":"model/message", "turnId":"t", "step":1, "message":{"reasoning":"  "}},
+                {"type":"model/message", "turnId":"t", "step":1, "message":{"reasoning":"retry"}},
+                {"type":"model/usage", "turnId":"t", "step":2, "usage":{"reasoning":30}},
+                {"type":"model/message", "turnId":"t", "step":2, "message":{"reasoning":"last"}}
+            ]
+        }));
+        let counts: Vec<_> = app
+            .rows
+            .iter()
+            .filter_map(|row| match row.kind {
+                RowKind::Reasoning { tokens } => Some(tokens),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(counts, [Some(17), None, Some(30)]);
+        assert_eq!(app.reasoning_tokens, 69);
+    }
+
+    #[test]
+    fn streaming_reasoning_counts_past_preview_trimming_and_resets_on_interrupt() {
+        let mut app = test_app();
+        for text in ["测".repeat(4_000), "试".into()] {
+            app.handle_server_message(
+                json!({"method":"session.reasoning", "params":{"text":text}}),
+            );
+        }
+        assert!(app.stream_reasoning.len() < 12_000);
+        assert_eq!(app.stream_reasoning_bytes, 12_003);
+        app.apply_event(&json!({"type":"turn/completed", "outcome":{"status":"interrupted"}}));
+        assert_eq!(app.stream_reasoning_bytes, 0);
+        assert!(app.stream_reasoning.is_empty());
     }
 }
 
@@ -4032,7 +4113,7 @@ mod agent_send_tests {
             error: None,
             running_tools: HashSet::new(),
             nested_tools: HashSet::new(),
-            step_started_at: HashMap::new(),
+            thinking_steps: ThinkingSteps::default(),
         });
         app.input = "keep going".to_string();
         app.cursor = app.input.chars().count();
@@ -4080,7 +4161,7 @@ mod agent_send_tests {
             error: None,
             running_tools: HashSet::new(),
             nested_tools: HashSet::new(),
-            step_started_at: HashMap::new(),
+            thinking_steps: ThinkingSteps::default(),
         };
         app.agent_history = Some(view);
         app.input = "draft".to_string();
@@ -4494,5 +4575,29 @@ mod allow_all_parity_tests {
             vec!["/approval allow-all"]
         );
         assert_eq!(ALLOW_ALL_CHOICES.len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod model_display_tests {
+    use super::display_model;
+
+    #[test]
+    fn formats_provider_qualified_key_with_raw_id() {
+        assert_eq!(display_model("codex/demo-1.2", None), "[codex] demo-1.2");
+        assert_eq!(
+            display_model("relay/org/Model.V2", None),
+            "[relay] org/Model.V2"
+        );
+    }
+
+    #[test]
+    fn uses_separate_provider_field_for_raw_ids() {
+        assert_eq!(
+            display_model("org/Model.V2", Some("relay")),
+            "[relay] org/Model.V2"
+        );
+        assert_eq!(display_model("beta", Some("beta")), "[beta] beta");
+        assert_eq!(display_model("beta", None), "beta");
     }
 }

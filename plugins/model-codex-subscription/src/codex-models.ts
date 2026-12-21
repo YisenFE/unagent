@@ -4,6 +4,7 @@ export interface CodexModelInfo {
   id: string;
   displayName?: string;
   contextWindow?: number;
+  effortLevels?: string[];
 }
 
 /** A recent Codex CLI semver accepted by /codex/models; overridable via config. */
@@ -35,10 +36,28 @@ export const listCodexModels = async (options: ListOptions = {}): Promise<CodexM
     },
   });
   if (!response.ok) throw new Error('codex models ' + response.status);
-  const payload = (await response.json()) as { models?: Array<{ slug?: string; id?: string; title?: string; context_window?: number }> };
+  const payload = (await response.json()) as { models?: Array<{
+    slug?: string;
+    id?: string;
+    title?: string;
+    display_name?: string;
+    context_window?: number;
+    supported_reasoning_levels?: Array<{ effort?: string } | string>;
+  }> };
   const models = Array.isArray(payload.models) ? payload.models : [];
   return models
-    .map((m) => ({ id: String(m.slug ?? m.id ?? ''), displayName: m.title, contextWindow: m.context_window }))
+    .map((m) => {
+      const effortLevels = (m.supported_reasoning_levels ?? [])
+        .map((level) => (typeof level === 'string' ? level : level.effort))
+        .filter((level): level is string => typeof level === 'string' && level.trim() !== '')
+        .map((level) => level.trim());
+      return {
+        id: String(m.slug ?? m.id ?? ''),
+        displayName: m.display_name ?? m.title,
+        contextWindow: m.context_window,
+        ...(effortLevels.length > 0 ? { effortLevels: [...new Set(effortLevels)] } : {}),
+      };
+    })
     .filter((m) => m.id !== '');
 };
 

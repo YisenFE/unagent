@@ -13,9 +13,9 @@ afterEach(async () => {
 });
 
 /** A model plugin standing in for model-openai-compat: it provides the provider it is given. */
-const entry = (name: string, provider: ModelProvider, contextWindow = 128_000, description = '', info?: ModelInfo): ModelEntrySpec => ({
+const entry = (name: string, provider: ModelProvider, contextWindow = 128_000, description = '', info?: ModelInfo, providerName?: string): ModelEntrySpec => ({
   name,
-  provider: name,
+  provider: providerName ?? name,
   description,
   contextWindow,
   ...(info === undefined ? {} : { info }),
@@ -146,6 +146,43 @@ describe('switching the model of a session', () => {
     expect(alpha.requests).toHaveLength(0);
   });
 
+  it('resolves an old normalized log name using the logged provider when raw ids collide', async () => {
+    const codex = new FakeModel([say('from codex')]);
+    const gateway = new FakeModel([say('from gateway')]);
+    const models = [
+      entry('codex/demo-1.2', codex, 272_000, '', { id: 'demo-1.2' }, 'codex'),
+      entry('gateway/demo-1.2', gateway, 272_000, '', { id: 'demo-1.2' }, 'gateway'),
+    ];
+    const first = await boot({ model: codex, models, selectedModel: 'codex/demo-1.2' });
+    const session = await first.kernel.sessions.create({ cwd: '/w' });
+    await session.log.append({
+      type: 'model/changed',
+      model: 'demo-1-2',
+      provider: 'codex',
+      contextWindow: 272_000,
+      by: 'test',
+    });
+
+    const second = await boot({ model: codex, models, selectedModel: 'codex/demo-1.2', store: first.store });
+    const { session: resumed } = await second.kernel.sessions.resume(session.id);
+    expect(resumed.modelName()).toBe('codex/demo-1.2');
+    await ask(second.kernel, resumed.id, 'after');
+    expect(codex.requests).toHaveLength(1);
+    expect(gateway.requests).toHaveLength(0);
+  });
+
+  it.each([
+    { reason: 'the recorded provider is gone', candidates: [['gateway', 'demo-1.2']] },
+    { reason: 'two ids normalize alike', candidates: [['codex', 'demo-1.2'], ['codex', 'demo-1-2']] },
+  ])('refuses to guess a legacy model when $reason', async ({ candidates }) => {
+    const first = await boot({ models: [entry('default', new FakeModel())] });
+    const session = await first.kernel.sessions.create({ cwd: '/w' });
+    await session.log.append({ type: 'model/changed', model: 'demo-1-2', provider: 'codex', contextWindow: 128_000, by: 'test' });
+    const models = candidates.map(([provider, id]) => entry(`${provider}/${id}`, new FakeModel(), 128_000, '', { id }, provider));
+    const second = await boot({ models, store: first.store });
+    await expect(second.kernel.sessions.resume(session.id)).rejects.toMatchObject({ code: 'config_invalid' });
+  });
+
   it('persists the tool presentation and restores it on resume', async () => {
     const alpha = new FakeModel([say('ok')]);
     const first = await boot({ model: alpha, models: [entry('alpha', alpha)], selectedModel: 'alpha' });
@@ -255,13 +292,13 @@ describe('switching the model of a session', () => {
     const prompted = await kernel.bus.runCommand(me, session.id, 'model', 'beta');
     const menu = (prompted.actions[0] as unknown as { type: string; menu: { title: string; highlight?: string; items: { label: string; command?: string; detail?: string }[] } });
     expect(menu.type).toBe('menu');
-    expect(menu.menu.title).toContain('Thinking effort · beta');
+    expect(menu.menu.title).toContain('Thinking effort · [beta] beta');
     expect(menu.menu.highlight).toBe('default');
     expect(menu.menu.items.map((item) => item.label)).toEqual(['default', 'low', 'medium', 'high']);
     expect(menu.menu.items[0]?.command).toBe('model beta --default');
 
     const switched = await kernel.bus.runCommand(me, session.id, 'model', 'beta high');
-    expect(switched.actions).toEqual([{ type: 'print', text: 'model: beta (128k) · effort: high · switched' }]);
+    expect(switched.actions).toEqual([{ type: 'print', text: 'model: [beta] beta (128k) · effort: high · switched' }]);
     expect(session.reasoningEffort()).toBe('high');
 
     const marked = await kernel.bus.runCommand(me, session.id, 'model', 'beta');
@@ -269,7 +306,7 @@ describe('switching the model of a session', () => {
     expect(markedMenu.items.find((item) => item.label === 'high')?.detail).toBe('current');
 
     const reset = await kernel.bus.runCommand(me, session.id, 'model', 'beta --default');
-    expect(reset.actions).toEqual([{ type: 'print', text: 'model: beta (128k) · effort: default · switched' }]);
+    expect(reset.actions).toEqual([{ type: 'print', text: 'model: [beta] beta (128k) · effort: default · switched' }]);
     expect(session.reasoningEffort()).toBeNull();
     expect(eventsOfType(session.log.events, 'model/changed').at(-1)).toMatchObject({ model: 'beta', effort: null });
   });
@@ -290,21 +327,21 @@ describe('switching the model of a session', () => {
     expect(menu.menu.title).toContain('now alpha');
     // One tab per provider, the session's own one active; the list holds that tab's models.
     expect(menu.menu.tabs.map((tab) => [tab.label, tab.command, tab.active])).toEqual([['alpha', 'model #alpha', true], ['beta', 'model #beta', false]]);
-    expect(menu.menu.items.map((item) => item.label)).toEqual(['alpha  ✓']);
+    expect(menu.menu.items.map((item) => item.label)).toEqual(['[alpha] alpha  ✓']);
 
     const other = await kernel.bus.runCommand(me, session.id, 'model', '#beta');
     const betaTab = (other.actions[0] as unknown as { menu: { items: { label: string; command?: string; preview?: string[] }[] } }).menu;
-    expect(betaTab.items.map((item) => item.label)).toEqual(['beta']);
+    expect(betaTab.items.map((item) => item.label)).toEqual(['[beta] beta']);
     expect(betaTab.items[0]?.command).toBe('model beta');
     // The preview carries the description and what the endpoint said.
     expect(betaTab.items[0]?.preview).toEqual(['The careful one.', 'provider: beta', 'context window: 128k']);
 
     const switched = await kernel.bus.runCommand(me, session.id, 'model', 'beta');
-    expect(switched.actions).toEqual([{ type: 'print', text: 'model: beta (128k) · switched' }]);
+    expect(switched.actions).toEqual([{ type: 'print', text: 'model: [beta] beta (128k) · switched' }]);
     expect(session.modelName()).toBe('beta');
 
     const unknown = await kernel.bus.runCommand(me, session.id, 'model', 'nope');
     expect(JSON.stringify(unknown.actions)).toContain('there is no model named');
-    expect(JSON.stringify(unknown.actions)).toContain('available: alpha, beta');
+    expect(JSON.stringify(unknown.actions)).toContain('available: [alpha] alpha, [beta] beta');
   });
 });

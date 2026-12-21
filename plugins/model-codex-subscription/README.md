@@ -24,9 +24,16 @@ daemon automatically registers the provider and a `modelSource` that calls
 `gpt-6-sol`, `gpt-6-luna`) appears in `/model` and runs on subscription quota. No
 `settings.toml` edit and no `api_key` are needed; even a brand-new install skips the
 first-run setup wizard and starts on a default Codex model (switch any time in
-`/model`). Names are normalized to dashes
-(`gpt-5.6-sol` → `gpt-5-6-sol`) while the original slug is sent on the wire. A chosen
-model is persisted as a virtual `provider = "codex"` + model id and resolves on restart.
+`/model`). The menu shows the provider bracket and the endpoint's raw id, for example
+`[codex] gpt-5.6-sol`; the stable directory key is `codex/gpt-5.6-sol`, and the original
+slug is sent on the wire. Discovery also maps the account's `supported_reasoning_levels`
+into `/model` effort choices. Requests ask Codex for `reasoning.summary = "auto"` so
+streamed reasoning summaries are visible; the backend's full encrypted reasoning is not
+exposed as text. Provider-qualified keys keep the same raw id from another provider
+as a separate selectable model. Older session logs that stored normalized names
+like `gpt-5-6-sol` require a unique match on the recorded provider to resume.
+A chosen model is persisted as a virtual
+`provider = "codex"` + model id and resolves on restart.
 Discovery fails soft (expired/offline auth yields no entries and never blocks startup);
 without an auth file the integration is not registered at all. It can run alongside
 HTTP `/models` discovery: the daemon merges both catalogs into `/model`.

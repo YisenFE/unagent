@@ -1,4 +1,4 @@
-import type { CommandContext, CommandDefinition, CommandResult, MenuItem, ModelChoice } from '@unagent/contracts';
+import { modelChoiceLabel, modelNameFor, type CommandContext, type CommandDefinition, type CommandResult, type MenuItem, type ModelChoice } from '@unagent/contracts';
 
 const DEFAULT_EFFORT = '--default';
 const USAGE = `usage: /model [<name> [<effort>]]`;
@@ -38,7 +38,7 @@ const preview = (choice: ModelChoice, current: string | null | undefined): strin
 };
 
 const item = (choice: ModelChoice, current: string, effort: string | null | undefined): MenuItem => ({
-  label: `${choice.name}${choice.name === current ? '  ✓' : ''}`,
+  label: `${modelChoiceLabel(choice)}${choice.name === current ? '  ✓' : ''}`,
   detail: summary(choice),
   preview: preview(choice, choice.name === current ? effort : undefined),
   command: `model ${choice.name}`,
@@ -88,7 +88,7 @@ const effortMenu = (choice: ModelChoice, current: string | null | undefined): Co
     actions: [{
       type: 'menu',
       menu: {
-        title: `Thinking effort · ${choice.name} · ${currentLabel}`,
+        title: `Thinking effort · ${modelChoiceLabel(choice)} · ${currentLabel}`,
         highlight: currentLabel,
         lines: [`Levels come from the model endpoint (or the provider plugin). The field sent is provider-specific.`],
         items,
@@ -102,13 +102,14 @@ const effortMenu = (choice: ModelChoice, current: string | null | undefined): Co
 const switchTo = async (ctx: CommandContext, choice: ModelChoice, effort: string | null | undefined): Promise<CommandResult> => {
   const currentModel = ctx.session.model();
   const currentEffort = ctx.session.reasoningEffort();
+  const label = modelChoiceLabel(choice);
   if (choice.name === currentModel && (effort ?? null) === (currentEffort ?? null)) {
     const suffix = effort === undefined ? '' : ` with effort ${effort ?? 'default'}`;
-    return print(`already running ${choice.name}${suffix} (${window(choice.contextWindow)})`);
+    return print(`already running ${label}${suffix} (${window(choice.contextWindow)})`);
   }
   const when = await ctx.session.setModel(choice.name, effort);
-  const label = effort === undefined ? '' : ` · effort: ${effort ?? 'default'}`;
-  return print(`model: ${choice.name} (${window(choice.contextWindow)})${label} · ${when === 'now' ? 'switched' : 'switches at the next turn'}`);
+  const effortLabel = effort === undefined ? '' : ` · effort: ${effort ?? 'default'}`;
+  return print(`model: ${label} (${window(choice.contextWindow)})${effortLabel} · ${when === 'now' ? 'switched' : 'switches at the next turn'}`);
 };
 
 const initialList = (models: readonly ModelChoice[], current: string, effort: string | null | undefined): CommandResult => {
@@ -123,8 +124,18 @@ const providerTab = (models: readonly ModelChoice[], current: string, effort: st
   return tabbed(models, current, provider, effort);
 };
 
+const findModelChoice = (models: readonly ModelChoice[], query: string): { choice?: ModelChoice; ambiguous?: ModelChoice[] } => {
+  const exact = models.find((choice) => choice.name === query);
+  if (exact !== undefined) return { choice: exact };
+  const matches = models.filter((choice) => choice.info?.id === query
+    || (choice.info?.id !== undefined && modelNameFor(choice.info.id) === query));
+  if (matches.length === 1) return { choice: matches[0] };
+  if (matches.length > 1) return { ambiguous: matches };
+  return {};
+};
+
 const notFound = (models: readonly ModelChoice[], name: string): CommandResult => {
-  const known = models.map((choice) => choice.name).join(', ');
+  const known = models.map(modelChoiceLabel).join(', ');
   return print(`there is no model named "${name}"${known === '' ? `; ${NONE}` : `; available: ${known}`}`);
 };
 
@@ -155,7 +166,11 @@ export const modelCommand: CommandDefinition = {
     }
     if (extra !== undefined) return print(USAGE);
     if (first.startsWith(TAB)) return providerTab(models, current, effort, first);
-    const chosen = models.find((choice) => choice.name === first);
-    return chosen === undefined ? notFound(models, first) : chooseModel(ctx, chosen, second);
+    const found = findModelChoice(models, first);
+    if (found.ambiguous !== undefined) {
+      const choices = found.ambiguous.map(modelChoiceLabel).join(', ');
+      return print(`model "${first}" is ambiguous across providers; use the provider-qualified key: ${choices}`);
+    }
+    return found.choice === undefined ? notFound(models, first) : chooseModel(ctx, found.choice, second);
   },
 };

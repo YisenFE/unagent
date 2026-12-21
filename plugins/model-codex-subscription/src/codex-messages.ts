@@ -67,6 +67,10 @@ export const buildCodexBody = (request: ModelRequest, options: CodexBuildOptions
     body.tool_choice = 'auto';
   }
   const effort = request.reasoningEffort ?? options.reasoningEffort ?? null;
-  if (typeof effort === 'string' && effort !== '') body.reasoning = { effort };
+  // The subscription backend otherwise keeps reasoning encrypted and sends an
+  // empty summary array. "auto" asks for a streamed, user-visible summary.
+  const reasoning: Record<string, string> = { summary: 'auto' };
+  if (typeof effort === 'string' && effort !== '') reasoning.effort = effort;
+  body.reasoning = reasoning;
   return body;
 };

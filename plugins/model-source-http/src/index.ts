@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import {
-  HarnessError, configNumber, configObject, configString, definePlugin, modelNameFor,
+  HarnessError, configNumber, configObject, configString, definePlugin, modelKeyFor,
   type DiscoveredModel, type JsonValue, type ModelInfo, type ModelSource, type PluginDefinition,
 } from '@unagent/contracts';
 
@@ -144,7 +144,7 @@ const effortLevelsOf = (model: Served, provider: HttpProviderConfig): readonly s
 
 /** The directory entries of one endpoint: its plugin, its config, one model id each. */
 const toDiscovered = (provider: HttpProviderConfig, models: Cached['models']): DiscoveredModel[] => models.map((model) => ({
-  name: modelNameFor(model.id),
+  name: modelKeyFor(provider.name, model.id),
   provider: provider.name,
   description: model.description,
   contextWindow: model.contextWindow,

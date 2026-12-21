@@ -23,4 +23,27 @@ describe('listCodexModels', () => {
     const models = await listCodexModels({ authFile: file, fetchImpl: fetchMock as unknown as typeof fetch });
     expect(models).toEqual([{ id: 'gpt-5.6-sol', displayName: 'GPT-5.6 Sol', contextWindow: undefined }, { id: 'gpt-6-luna', displayName: undefined, contextWindow: undefined }]);
   });
+
+  it('maps display names and the account-specific reasoning ladder', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'codex-models-levels-')); dirs.push(dir);
+    const file = join(dir, 'auth.json');
+    const future = Math.floor(Date.now() / 1000) + 3600;
+    const token = 'h.' + Buffer.from(JSON.stringify({ exp: future })).toString('base64url') + '.s';
+    await writeFile(file, JSON.stringify({ tokens: { access_token: token, account_id: 'a' } }));
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      models: [{
+        slug: 'demo-1.2',
+        display_name: 'Demo 1.2',
+        context_window: 272000,
+        supported_reasoning_levels: [{ effort: 'low' }, { effort: 'high' }, { effort: 'low' }],
+      }],
+    }), { status: 200 }));
+    const models = await listCodexModels({ authFile: file, fetchImpl: fetchMock as unknown as typeof fetch });
+    expect(models[0]).toMatchObject({
+      id: 'demo-1.2',
+      displayName: 'Demo 1.2',
+      contextWindow: 272000,
+      effortLevels: ['low', 'high'],
+    });
+  });
 });

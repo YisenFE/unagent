@@ -127,7 +127,7 @@ const buildDefaultPlugins = async (): Promise<DefaultPluginsPreparation> => {
     ...(settings.scriptHintAfter === undefined ? {} : { scriptHintEvery: settings.scriptHintAfter }),
   };
   subagents = agentCatalog(settings, BUILTIN_PLUGINS);
-  // Until cross-provider switching is handled, only the plugin the session starts on is offered.
+  // Use the same history-compatible choices as the per-session directory.
   models = modelEntries(settings, chosen.plugin);
   selected = chosen.name;
   initialEffort = settings.selectedEffort;

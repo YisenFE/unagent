@@ -1,7 +1,10 @@
 import type { JsonValue, ModelEvent } from '@unagent/contracts';
 
 export interface CodexToolCallState {
+  /** The `call_id` sent back as `function_call_output` and used by the kernel. */
   id: string;
+  /** The Responses item id (`fc_...`) used by argument-delta events. */
+  itemId: string;
   name: string;
   arguments: string;
   emitted: boolean;
@@ -28,6 +31,16 @@ const asRecord = (value: unknown): Record<string, unknown> | undefined =>
 const callIdOf = (event: Record<string, unknown>, item?: Record<string, unknown>): string =>
   String(event.call_id ?? event.item_id ?? item?.call_id ?? item?.id ?? '');
 
+const itemIdOf = (event: Record<string, unknown>, item?: Record<string, unknown>): string =>
+  String(event.item_id ?? item?.id ?? event.call_id ?? item?.call_id ?? '');
+
+const toolForEvent = (state: CodexStreamState, event: Record<string, unknown>, item?: Record<string, unknown>): CodexToolCallState | undefined => {
+  const itemId = itemIdOf(event, item);
+  const callId = callIdOf(event, item);
+  return state.tools.get(itemId) ?? state.tools.get(callId)
+    ?? [...state.tools.values()].find((call) => call.itemId === itemId || call.id === callId);
+};
+
 const noteFailure = (event: Record<string, unknown>, state: CodexStreamState): ModelEvent[] => {
   const response = asRecord(event.response);
   const error = asRecord(response?.error) ?? asRecord(event.error);
@@ -44,16 +57,17 @@ const noteReasoning = (event: Record<string, unknown>): ModelEvent[] =>
 const trackAddedCall = (event: Record<string, unknown>, state: CodexStreamState): ModelEvent[] => {
   const item = asRecord(event.item);
   if (item?.type !== 'function_call') return [];
-  const id = callIdOf(event, item);
-  if (id && !state.tools.has(id)) {
-    state.tools.set(id, { id, name: String(item.name ?? ''), arguments: '', emitted: false });
-    state.toolOrder.push(id);
+  const itemId = itemIdOf(event, item);
+  const callId = String(item.call_id ?? item.id ?? itemId);
+  if (itemId && !state.tools.has(itemId)) {
+    state.tools.set(itemId, { id: callId, itemId, name: String(item.name ?? ''), arguments: '', emitted: false });
+    state.toolOrder.push(itemId);
   }
   return [];
 };
 
 const appendArguments = (event: Record<string, unknown>, state: CodexStreamState): ModelEvent[] => {
-  const call = state.tools.get(callIdOf(event));
+  const call = toolForEvent(state, event);
   if (call && typeof event.delta === 'string') call.arguments += event.delta;
   return [];
 };
@@ -61,11 +75,16 @@ const appendArguments = (event: Record<string, unknown>, state: CodexStreamState
 const finishCallItem = (event: Record<string, unknown>, state: CodexStreamState): ModelEvent[] => {
   const item = asRecord(event.item);
   if (item?.type !== 'function_call') return [];
-  const id = String(item.call_id ?? item.id ?? '');
+  const itemId = itemIdOf(event, item);
+  const id = String(item.call_id ?? item.id ?? itemId);
   const name = String(item.name ?? '');
   const args = typeof item.arguments === 'string' ? item.arguments : '';
-  let call = state.tools.get(id);
-  if (!call) { call = { id, name, arguments: '', emitted: false }; state.tools.set(id, call); state.toolOrder.push(id); }
+  let call = toolForEvent(state, event, item);
+  if (!call) {
+    call = { id, itemId: itemId || id, name, arguments: '', emitted: false };
+    state.tools.set(itemId || id, call);
+    state.toolOrder.push(itemId || id);
+  }
   call.name = name || call.name;
   if (args) call.arguments = args;
   if (call.emitted) return [];

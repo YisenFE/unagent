@@ -52,6 +52,20 @@ still echoed immediately and is not docked. The bottom status line shows
 Failed turn sends restore the draft via `pending_turn_sends`. The slash-palette
 Tab completion arm and the approval/user-input modal key arms take precedence.
 
+Model labels in the status line and intro use `model::display_model`: the kernel
+key `provider/raw-id` is rendered as `[provider] raw-id`; attach info may also
+supply `modelProvider` separately.
+
+Thinking headers only appear for non-blank reasoning text. `ui::thinking_label`
+marks estimates with `≈` (four UTF-8 bytes per token, based on the visible
+summary, not hidden reasoning). `App.stream_reasoning_bytes` counts all deltas
+before preview trimming. `model::thinking_row` pairs the `usage.reasoning`
+field of `model/usage` with the next `model/message` for that
+`(turnId, step)` during live updates and event replay. A reported count replaces
+the estimate for that block; never use the session-wide footer total.
+Thinking headers and status rows share `ui::format_compact`: plain counts below
+1,000, then two decimal places with `k` or `M` (e.g. `1.28k`, `1.23M`).
+
 ## Image attachments (`/image`)
 
 `/image <path> [path...]` stages local images (PNG/JPEG/WebP/GIF, ≤20 MiB each,

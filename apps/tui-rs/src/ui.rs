@@ -998,10 +998,7 @@ fn draw_model_status(frame: &mut Frame, app: &App, area: Rect) {
         return;
     }
 
-    let model = app
-        .model
-        .clone()
-        .unwrap_or_else(|| "connecting…".to_string());
+    let model = app.model_display();
     let mut spans = vec![Span::styled(model, Style::default().bold().cyan())];
 
     if let Some(reasoning) = &app.reasoning {
@@ -1155,13 +1152,18 @@ fn approval_style(mode: &str) -> Style {
 }
 
 fn format_compact(value: u64) -> String {
-    if value >= 1_000_000 {
-        format!("{:.1}M", value as f64 / 1_000_000.0)
-    } else if value >= 1_000 {
-        format!("{:.1}k", value as f64 / 1_000.0)
-    } else {
-        value.to_string()
+    if value < 1_000 {
+        return value.to_string();
     }
+    // Round to hundredths before choosing the suffix to avoid displaying 1000.00k.
+    let value = u128::from(value);
+    let hundredths_k = (value + 5) / 10;
+    let (hundredths, suffix) = if hundredths_k >= 100_000 {
+        ((value + 5_000) / 10_000, 'M')
+    } else {
+        (hundredths_k, 'k')
+    };
+    format!("{}.{:02}{suffix}", hundredths / 100, hundredths % 100)
 }
 
 fn short_session(session_id: &str) -> &str {
@@ -1222,11 +1224,11 @@ fn render_transcript_rows(
                 content.extend(rendered.lines);
                 meta.extend(rendered.meta);
             }
-            RowKind::Reasoning => {
-                let duration = format_duration(row.duration_ms);
+            RowKind::Reasoning { tokens } => {
+                let label = thinking_label(row.duration_ms, tokens, row.text.len());
                 let marker = if expanded { "[-]" } else { "[+]" };
                 content.push(Line::from(Span::styled(
-                    format!("{marker} Thinking for {duration}"),
+                    format!("{marker} {label}"),
                     Style::default()
                         .fg(Color::Rgb(34, 211, 238))
                         .bold()
@@ -1360,7 +1362,7 @@ fn transcript_fingerprint(app: &App, width: usize, prefix: usize) -> u64 {
         row.text.hash(&mut hasher);
         row.block_id.hash(&mut hasher);
         row.duration_ms.hash(&mut hasher);
-        std::mem::discriminant(&row.kind).hash(&mut hasher);
+        row.kind.hash(&mut hasher);
         std::mem::discriminant(&row.tone).hash(&mut hasher);
     }
     let mut expanded = app.expanded_blocks.iter().collect::<Vec<_>>();
@@ -1403,7 +1405,12 @@ fn draw_transcript(frame: &mut Frame, app: &mut App, area: Rect) {
             height: kitty_rows * 2,
             pixels: vec![None; kitty_cols * kitty_rows * 2],
         };
-        crate::intro::lines_for_grid(&grid, app.model.as_deref(), session_label, &app.cwd)
+        crate::intro::lines_for_grid(
+            &grid,
+            Some(app.model_display().as_str()),
+            session_label,
+            &app.cwd,
+        )
     } else if let Some(asset) = &app.avatar {
         let index = avatar_index.unwrap_or(0);
         let pixels = asset.colors_at(index);
@@ -1412,10 +1419,20 @@ fn draw_transcript(frame: &mut Frame, app: &mut App, area: Rect) {
             height: asset.height as usize,
             pixels,
         };
-        crate::intro::lines_for_grid(&grid, app.model.as_deref(), session_label, &app.cwd)
+        crate::intro::lines_for_grid(
+            &grid,
+            Some(app.model_display().as_str()),
+            session_label,
+            &app.cwd,
+        )
     } else {
         let header_frame = app.intro_frame().unwrap_or(0);
-        crate::intro::lines(header_frame, app.model.as_deref(), session_label, &app.cwd)
+        crate::intro::lines(
+            header_frame,
+            Some(app.model_display().as_str()),
+            session_label,
+            &app.cwd,
+        )
     };
     if custom_avatar {
         app.avatar_drawn_frame = avatar_index;
@@ -1471,7 +1488,7 @@ fn draw_transcript(frame: &mut Frame, app: &mut App, area: Rect) {
     content.extend(rendered_rows.lines);
     content_meta.extend(rendered_rows.meta);
 
-    if !app.stream_reasoning.is_empty() {
+    if !app.stream_reasoning.trim().is_empty() {
         let rendered = crate::markdown::render_with_copies(
             &app.stream_reasoning,
             width.saturating_sub(REASONING_GUTTER_WIDTH),
@@ -1482,13 +1499,13 @@ fn draw_transcript(frame: &mut Frame, app: &mut App, area: Rect) {
             "✻ ",
             Style::default().fg(Color::Rgb(34, 211, 238)).bold(),
         )];
-        let reasoning_duration = format_duration(
-            app.reasoning_started_at
-                .map(|started_at| started_at.elapsed().as_millis()),
+        let label = thinking_label(
+            app.reasoning_started_at.map(|t| t.elapsed().as_millis()),
+            None,
+            app.stream_reasoning_bytes,
         );
-        let thinking_label = format!("Thinking for {reasoning_duration}");
         header.extend(shimmer_text(
-            &thinking_label,
+            &format!("{label} ..."),
             app.tick,
             (34, 211, 238),
             true,
@@ -2002,6 +2019,19 @@ fn render_tool_row(
     }
 
     (rendered, params_span, result_span)
+}
+
+/// Streaming deltas carry text, not metered usage. Estimate only the visible
+/// summary (roughly four UTF-8 bytes per token) until the provider reports it.
+fn thinking_label(duration_ms: Option<u128>, reported: Option<u64>, bytes: usize) -> String {
+    let count = reported.unwrap_or_else(|| bytes.div_ceil(4) as u64);
+    let prefix = if reported.is_some() { "" } else { "≈" };
+    let digits = format_compact(count);
+    let unit = if count == 1 { "token" } else { "tokens" };
+    format!(
+        "Thinking for {} · {prefix}{digits} {unit}",
+        format_duration(duration_ms)
+    )
 }
 
 fn format_duration(duration_ms: Option<u128>) -> String {
@@ -2616,13 +2646,34 @@ mod tests {
     }
 
     #[test]
+    fn token_counts_use_two_decimals_from_thousands_onward() {
+        for (count, expected) in [
+            (999, "999"),
+            (1_000, "1.00k"),
+            (1_285, "1.29k"),
+            (999_994, "999.99k"),
+            (999_995, "1.00M"),
+            (1_000_000, "1.00M"),
+            (1_234_567, "1.23M"),
+        ] {
+            assert_eq!(super::format_compact(count), expected);
+        }
+        assert_eq!(
+            super::thinking_label(Some(1_200), None, 5_136),
+            "Thinking for 1.2s · ≈1.28k tokens"
+        );
+    }
+
+    #[test]
     fn reasoning_row_uses_thinking_for_label() {
         use std::collections::HashSet;
 
         let rows = vec![Row {
             text: "pondering".to_string(),
             tone: crate::model::Tone::Dim,
-            kind: RowKind::Reasoning,
+            kind: RowKind::Reasoning {
+                tokens: Some(1_284),
+            },
             block_id: Some("reasoning-0".to_string()),
             duration_ms: Some(1_234),
         }];
@@ -2640,7 +2691,7 @@ mod tests {
             .flat_map(|line| line.spans.iter().map(|span| span.content.as_ref()))
             .collect::<String>();
 
-        assert!(text.contains("[+] Thinking for 1.2s"));
+        assert!(text.contains("[+] Thinking for 1.2s · 1.28k tokens"));
     }
 
     #[test]
@@ -2946,7 +2997,9 @@ mod tests {
         let rows = vec![Row {
             text: "**bold reasoning** and `code`".to_string(),
             tone: crate::model::Tone::Dim,
-            kind: RowKind::Reasoning,
+            kind: RowKind::Reasoning {
+                tokens: Some(1_284),
+            },
             block_id: Some("reasoning-0".to_string()),
             duration_ms: Some(1_234),
         }];
@@ -2966,6 +3019,7 @@ mod tests {
             .flat_map(|line| line.spans.iter().map(|span| span.content.as_ref()))
             .collect::<String>();
 
+        assert!(text.contains("[-] Thinking for 1.2s · 1.28k tokens"));
         assert!(text.contains("bold reasoning"));
         assert!(!text.contains("**bold reasoning**"));
         assert!(text.contains("code"));
@@ -3021,7 +3075,9 @@ mod tests {
 
         let (writer, _peer) = crate::transport::test_pair().expect("unix socket pair");
         let mut app = App::new("/tmp".to_string(), writer, json!({}));
-        app.stream_reasoning = "pondering".to_string();
+        app.handle_server_message(json!({
+            "method": "session.reasoning", "params": { "text": "pondering" }
+        }));
         app.reasoning_started_at = Some(
             Instant::now()
                 .checked_sub(Duration::from_secs(2))
@@ -3029,18 +3085,36 @@ mod tests {
         );
 
         let mut terminal = Terminal::new(TestBackend::new(120, 40)).expect("terminal");
-        terminal
-            .draw(|frame| super::draw(frame, &mut app))
-            .expect("draw streaming reasoning");
+        let mut render = |app: &mut App| {
+            terminal
+                .draw(|frame| super::draw(frame, app))
+                .expect("draw reasoning");
+            terminal
+                .backend()
+                .buffer()
+                .content
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>()
+        };
+        assert!(render(&mut app).contains("Thinking for 2.0s · ≈3 tokens ..."));
+        app.handle_server_message(json!({
+            "method": "session.reasoning", "params": { "text": " ahead" }
+        }));
+        assert!(render(&mut app).contains(" · ≈4 tokens ..."));
 
-        let text = terminal
-            .backend()
-            .buffer()
-            .content
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect::<String>();
-        assert!(text.contains("Thinking for 2.0s"));
+        for event in [
+            json!({"type":"model/usage", "turnId":"t", "step":0, "usage":{"reasoning":1284}}),
+            json!({"type":"model/message", "turnId":"t", "step":0,
+                   "message":{"text":"answer", "reasoning":"pondering ahead"}}),
+        ] {
+            app.handle_server_message(json!({"method":"session.event", "params":{"event":event}}));
+        }
+        let text = render(&mut app);
+        assert!(text.contains("[+] Thinking for "));
+        assert!(text.contains(" · 1.28k tokens"));
+        assert!(!text.contains("tokens ..."));
+        assert!(!text.contains('≈'));
     }
 
     #[test]
