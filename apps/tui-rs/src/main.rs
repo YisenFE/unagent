@@ -921,7 +921,19 @@ fn handle_key(app: &mut App, key: KeyEvent) {
 
     if app.allow_all_confirm.is_some() {
         match key.code {
-            KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => app.confirm_allow_all(),
+            KeyCode::Up | KeyCode::Char('k') => app.move_allow_all_confirm_selection(-1),
+            KeyCode::Down | KeyCode::Char('j') | KeyCode::Tab => {
+                app.move_allow_all_confirm_selection(1)
+            }
+            KeyCode::Enter | KeyCode::Char('y') | KeyCode::Char('Y') => app.confirm_allow_all(),
+            KeyCode::Char('s') | KeyCode::Char('S') => {
+                app.allow_all_confirm_selection = 0;
+                app.confirm_allow_all();
+            }
+            KeyCode::Char('f') | KeyCode::Char('F') => {
+                app.allow_all_confirm_selection = 1;
+                app.confirm_allow_all();
+            }
             KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
                 app.cancel_allow_all_confirm()
             }

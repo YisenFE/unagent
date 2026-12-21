@@ -17,6 +17,8 @@ pub const APPROVAL_CHOICES: [(&str, &str, &str); 3] = [
     ("allow", "session", "本会话允许 / Allow for session"),
     ("deny", "once", "拒绝 / Deny"),
 ];
+/// Modal choices for entering allow-all; index 0 is the recommended sandboxed flavor.
+pub const ALLOW_ALL_CHOICES: [&str; 2] = ["sandboxed", "full"];
 
 fn now_unix_ms() -> u64 {
     SystemTime::now()
@@ -437,10 +439,12 @@ pub struct App {
     pub agents: Vec<Value>,
     pub command_index: usize,
     pub confirmed_command: Option<String>,
-    /// Pending /approval allow-all line awaiting the y/n confirmation modal.
+    /// Pending /approval allow-all line awaiting the confirmation modal.
     pub allow_all_confirm: Option<String>,
     /// Session-local acknowledgment of the allow-all warning dialog.
     pub allow_all_acknowledged: bool,
+    /// 0 = sandboxed (recommended), 1 = full access.
+    pub allow_all_confirm_selection: usize,
     pub command_input_waiters: Vec<u64>,
     pub command_menu: Option<Value>,
     pub menu_index: usize,
@@ -574,6 +578,7 @@ impl App {
             confirmed_command: None,
             allow_all_confirm: None,
             allow_all_acknowledged: false,
+            allow_all_confirm_selection: 0,
             command_input_waiters: Vec::new(),
             command_menu: None,
             menu_index: 0,
@@ -2349,8 +2354,11 @@ impl App {
             // attachments and supports delivery/queue semantics.
             let steer = !force_queue && self.running && self.steer_capable && !has_attachments;
             let draft = self.input.clone();
-            let attachment_ids: Vec<String> =
-                self.pending_attachments.iter().map(|a| a.id.clone()).collect();
+            let attachment_ids: Vec<String> = self
+                .pending_attachments
+                .iter()
+                .map(|a| a.id.clone())
+                .collect();
             if steer {
                 // Stable per-send id; the daemon dedupes durable retries.
                 let client_message_id = format!("tui-{}-{}", std::process::id(), self.next_rpc_id);
@@ -2797,9 +2805,20 @@ impl App {
         // Claude Code-style entry acknowledgment for yolo mode, once per TUI session.
         if !self.allow_all_acknowledged && Self::is_allow_all_command(line) {
             self.allow_all_confirm = Some(line.trim().to_string());
+            self.allow_all_confirm_selection = 0;
             return;
         }
         self.run_command(line, true);
+    }
+
+    pub fn move_allow_all_confirm_selection(&mut self, delta: i32) {
+        let count = ALLOW_ALL_CHOICES.len();
+        let current = self.allow_all_confirm_selection;
+        self.allow_all_confirm_selection = if delta < 0 {
+            (current + count - 1) % count
+        } else {
+            (current + 1) % count
+        };
     }
 
     /// True for exactly the /approval allow-all command (whitespace tolerant).
@@ -2815,9 +2834,30 @@ impl App {
     }
 
     pub fn confirm_allow_all(&mut self) {
-        if let Some(line) = self.allow_all_confirm.take() {
-            self.allow_all_acknowledged = true;
+        let sandboxed = self.allow_all_confirm_selection == 0;
+        let line = self.allow_all_confirm.take();
+        self.allow_all_acknowledged = true;
+        if sandboxed {
+            // Recommended Claude-style strategy: prompts off but keep the shell
+            // OS sandbox and the file root boundary.
+            for command in Self::allow_all_confirm_commands(true) {
+                self.run_command(command, true);
+            }
+        } else if let Some(line) = line {
             self.run_command(&line, true);
+        }
+    }
+
+    /// Command sequence for the chosen yolo flavor.
+    pub fn allow_all_confirm_commands(sandboxed: bool) -> Vec<&'static str> {
+        if sandboxed {
+            vec![
+                "/approval allow-all",
+                "/approval sandbox on",
+                "/approval fs workspace",
+            ]
+        } else {
+            vec!["/approval allow-all"]
         }
     }
 
@@ -3029,8 +3069,7 @@ impl App {
                     .get("message")
                     .and_then(Value::as_str)
                     .unwrap_or("unknown error");
-                let mut message_text =
-                    format!("image upload failed for {}: {detail}", upload.name);
+                let mut message_text = format!("image upload failed for {}: {detail}", upload.name);
                 if detail.contains("method not found") || detail.contains("attachment.put") {
                     message_text.push_str(" · the daemon may predate image attachments");
                 }
@@ -3045,11 +3084,18 @@ impl App {
                             id: meta.id,
                             name: upload.name,
                             media_type: meta.media_type,
-                            size: if meta.size > 0 { meta.size } else { upload.size },
+                            size: if meta.size > 0 {
+                                meta.size
+                            } else {
+                                upload.size
+                            },
                         });
                     }
                     None => self.push_line(
-                        format!("image upload failed for {}: malformed response", upload.name),
+                        format!(
+                            "image upload failed for {}: malformed response",
+                            upload.name
+                        ),
                         Tone::Error,
                     ),
                 }
@@ -4169,9 +4215,7 @@ mod image_attachment_tests {
     use std::io::BufRead;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    const PNG_BYTES: &[u8] = &[
-        0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x01, 0x02,
-    ];
+    const PNG_BYTES: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x01, 0x02];
 
     fn app_with_pair() -> (App, std::io::BufReader<crate::transport::Stream>) {
         let (writer, reader) = crate::transport::test_pair().expect("socket pair");
@@ -4250,7 +4294,10 @@ mod image_attachment_tests {
         app.run_command_line("/image /definitely/not/here/unagent-x.png");
         assert!(app.pending_attachments.is_empty());
         assert!(app.attachment_uploads.is_empty());
-        assert!(app.rows.iter().any(|row| row.text.contains("cannot access")));
+        assert!(app
+            .rows
+            .iter()
+            .any(|row| row.text.contains("cannot access")));
 
         let text_path = temp_png("notpng.png");
         fs::write(&text_path, b"plain text").unwrap();
@@ -4273,8 +4320,14 @@ mod image_attachment_tests {
             "error": {"code": -32601, "message": "method not found: attachment.put"}
         }));
         assert!(app.pending_attachments.is_empty());
-        assert!(app.rows.iter().any(|row| row.text.contains("image upload failed")));
-        assert!(app.rows.iter().any(|row| row.text.contains("predate image attachments")));
+        assert!(app
+            .rows
+            .iter()
+            .any(|row| row.text.contains("image upload failed")));
+        assert!(app
+            .rows
+            .iter()
+            .any(|row| row.text.contains("predate image attachments")));
         fs::remove_dir_all(path.parent().unwrap()).ok();
     }
 
@@ -4290,7 +4343,10 @@ mod image_attachment_tests {
 
         app.run_command_line("/image remove 9");
         assert_eq!(app.pending_attachments.len(), 1);
-        assert!(app.rows.iter().any(|row| row.text.contains("does not exist")));
+        assert!(app
+            .rows
+            .iter()
+            .any(|row| row.text.contains("does not exist")));
 
         app.run_command_line("/image clear");
         assert!(app.pending_attachments.is_empty());
@@ -4309,7 +4365,9 @@ mod image_attachment_tests {
         app.input = "/".to_string();
         let matches = app.slash_command_matches();
         assert_eq!(
-            matches.first().and_then(|command| command.get("name").and_then(Value::as_str)),
+            matches
+                .first()
+                .and_then(|command| command.get("name").and_then(Value::as_str)),
             Some("image")
         );
     }
@@ -4318,7 +4376,10 @@ mod image_attachment_tests {
     fn image_usage_line_on_empty_args() {
         let (mut app, _reader) = app_with_pair();
         app.run_command_line("/image");
-        assert!(app.rows.iter().any(|row| row.text.contains("usage: /image")));
+        assert!(app
+            .rows
+            .iter()
+            .any(|row| row.text.contains("usage: /image")));
     }
 
     #[test]
@@ -4353,7 +4414,10 @@ mod image_attachment_tests {
             "error": {"code": -32000, "message": "unknown attachment"}
         }));
         assert_eq!(app.pending_attachments.len(), 1);
-        assert!(app.rows.iter().any(|row| row.text.contains("send failed: unknown attachment")));
+        assert!(app
+            .rows
+            .iter()
+            .any(|row| row.text.contains("send failed: unknown attachment")));
     }
 
     #[test]
@@ -4408,7 +4472,27 @@ mod allow_all_parity_tests {
     #[test]
     fn guard_reason_extracted_from_event() {
         let event = json!({ "guard": { "kind": "critical-removal", "reason": "rm targets a critical path" } });
-        assert_eq!(guard_reason_from(&event).as_deref(), Some("rm targets a critical path"));
+        assert_eq!(
+            guard_reason_from(&event).as_deref(),
+            Some("rm targets a critical path")
+        );
         assert_eq!(guard_reason_from(&json!({ "name": "shell" })), None);
+    }
+
+    #[test]
+    fn sandboxed_choice_applies_both_isolation_axes() {
+        assert_eq!(
+            App::allow_all_confirm_commands(true),
+            vec![
+                "/approval allow-all",
+                "/approval sandbox on",
+                "/approval fs workspace"
+            ]
+        );
+        assert_eq!(
+            App::allow_all_confirm_commands(false),
+            vec!["/approval allow-all"]
+        );
+        assert_eq!(ALLOW_ALL_CHOICES.len(), 2);
     }
 }

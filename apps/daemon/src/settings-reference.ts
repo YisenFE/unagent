@@ -157,30 +157,23 @@ export const SETTINGS_REFERENCE_TEMPLATE = `# ==================================
 # # (Claude Code parity for CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS).
 # # Prefer the UNAGENT_ALLOW_CRITICAL_REMOVAL=1 launch env var for one-offs.
 # # allow_critical_removal = false
+#
+# # Isolation axis (orthogonal to mode). Recommended sandboxed yolo:
+# # set sandbox = "on" and fs_scope = "workspace" under mode = "allow-all".
+# # Omit both for whole-machine allow-all (Claude bare-metal default).
+# # sandbox: "on"|"off"; fs_scope: "workspace"|"full".
 
 
 # -----------------------------------------------------------------------------
 # 2b) SHELL SANDBOX
 # -----------------------------------------------------------------------------
-# OS isolation for sandboxed shell commands (macOS sandbox-exec / Linux
-# bubblewrap; no native Windows sandbox). This is the isolation axis, separate
-# from the approval mode: ask/read-only run sandboxed by default, and
-# allow-all runs unsandboxed unless a session override keeps it on.
+# OS shell isolation (macOS sandbox-exec / Linux bubblewrap; no native Windows).
+# Separate from approval mode: ask/read-only are sandboxed; allow-all is not
+# unless you set sandbox="on" above or use /approval sandbox on + fs workspace.
 # [sandbox]
-# # "auto" uses the OS sandbox when available and errors when none exists;
-# # "off" always runs the native shell (you can still choose allow-all).
-# mode = "auto"
-# # Allow outbound network for sandboxed commands. Default false.
-# network = false
-# # Extra absolute directories sandboxed commands may write to, besides cwd/tmp.
-# writable = []
-#
-# Per-session overrides are available without editing this file:
-#   /approval sandbox on|off
-#   /approval fs workspace|full
-# e.g. run allow-all prompts-free but keep the shell sandbox:
-#   /approval allow-all
-#   /approval sandbox on
+# mode = "auto"   # "auto" (error if no sandbox) | "off" (native shell)
+# network = false # outbound network for sandboxed commands
+# writable = []   # extra dirs writable besides cwd/tmp
 
 
 # =============================================================================

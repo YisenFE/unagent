@@ -158,7 +158,8 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     };
     let dock_rect = Rect {
         x: aux.x,
-        y: aux.y
+        y: aux
+            .y
             .saturating_add(plan_height)
             .saturating_add(attachment_height),
         width: aux.width,
@@ -184,7 +185,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         draw_user_input(frame, app, chunks[2]);
     }
     if app.allow_all_confirm.is_some() {
-        draw_allow_all_confirm(frame);
+        draw_allow_all_confirm(frame, app);
     }
 }
 
@@ -2094,36 +2095,64 @@ fn draw_approval(frame: &mut Frame, app: &App, area: Rect) {
     );
 }
 
-fn draw_allow_all_confirm(frame: &mut Frame) {
+fn draw_allow_all_confirm(frame: &mut Frame, app: &App) {
     let area = frame.area();
-    let width = area.width.saturating_sub(12).clamp(36, 72);
-    let height = 15_u16.min(area.height);
+    let width = area.width.saturating_sub(10).clamp(44, 80);
+    let height = 20_u16.min(area.height);
     let x = area.x + area.width.saturating_sub(width) / 2;
     let y = area.y + area.height.saturating_sub(height) / 3;
     let modal = Rect::new(x, y, width, height);
     frame.render_widget(ratatui::widgets::Clear, modal);
 
     let inner_width = usize::from(modal.width.saturating_sub(2));
-    let mut lines = vec![Line::from(Span::styled(
-        "Enable allow-all (yolo) mode?",
-        Style::default().bold().fg(Color::Red),
-    )), Line::from("")];
-    let body = "No prompts: every tool runs immediately. File tools and shell can read and write the whole machine as this user, and shell network is unrestricted.";
-    for line in wrap_text(body, inner_width).into_iter().take(4) {
+    let mut lines = vec![
+        Line::from(Span::styled(
+            "Enable allow-all (yolo) mode?",
+            Style::default().bold().fg(Color::Red),
+        )),
+        Line::from(""),
+    ];
+    let body = "No prompts. Choose the isolation level (both keep the critical-path rm guard).";
+    for line in wrap_text(body, inner_width).into_iter().take(2) {
         lines.push(Line::from(Span::raw(line)));
     }
-    let guard = "Recognized critical-path rm/rmdir still asks unless allow_critical_removal is set.";
-    for line in wrap_text(guard, inner_width).into_iter().take(2) {
-        lines.push(Line::from(Span::styled(line, Style::default().fg(Color::Yellow))));
+    lines.push(Line::from(""));
+
+    let options = [
+        (
+            "Sandboxed (recommended)",
+            "shell OS sandbox + file root confined to workspace; network off",
+        ),
+        (
+            "Full access",
+            "whole disk/network as this user, no sandbox (Claude bare-metal yolo)",
+        ),
+    ];
+    for (index, (label, detail)) in options.iter().enumerate() {
+        let active = app.allow_all_confirm_selection == index;
+        let marker = if active { "❯" } else { " " };
+        let style = if active {
+            Style::default().bg(Color::Blue).fg(Color::White).bold()
+        } else {
+            Style::default()
+        };
+        lines.push(Line::from(Span::styled(
+            format!("{marker} {}. {label}", index + 1),
+            style,
+        )));
+        for line in wrap_text(detail, inner_width.saturating_sub(4))
+            .into_iter()
+            .take(2)
+        {
+            lines.push(Line::from(Span::styled(
+                format!("    {line}"),
+                Style::default().dark_gray(),
+            )));
+        }
     }
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
-        "Use only in a trusted or isolated environment (container/VM).",
-        Style::default().fg(Color::Yellow),
-    )));
-    lines.push(Line::from(""));
-    lines.push(Line::from(Span::styled(
-        "[y/Enter] enable for this session   [n/Esc] cancel",
+        "↑/↓ choose · Enter confirm · s sandboxed · f full · n cancel",
         Style::default().bold(),
     )));
 

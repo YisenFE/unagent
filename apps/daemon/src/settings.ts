@@ -59,6 +59,7 @@ export interface ModelSettings {
 export { DEFAULT_CONTEXT_WINDOW };
 
 import { DEFAULT_VALUES, SETTINGS_TEMPLATE, renderSettings, type TemplateValues } from './settings-template.ts';
+import { DEFAULT_SANDBOX_SETTINGS, parseSandboxSettings, type SandboxSettings } from './sandbox-settings.ts';
 
 export { SETTINGS_TEMPLATE, renderSettings, type TemplateValues };
 
@@ -133,19 +134,13 @@ const readModel = (file: string, raw: unknown): ModelSettings => {
   };
 };
 
-const FIELD_NAMES: Record<string, string> = { '"allowTools"': 'allow_tools', '"denyTools"': 'deny_tools', '"mode"': 'mode' };
-
-/** Operator [sandbox] defaults for the OS shell isolation layer. */
-export interface SandboxSettings {
-  /** auto uses the OS sandbox when available; off runs the native shell. */
-  mode: 'auto' | 'off';
-  /** Allow outbound network for sandboxed commands (default false). */
-  network: boolean;
-  /** Extra directories sandboxed commands may write to, besides cwd and tmp. */
-  writable: string[];
-}
-
-export const DEFAULT_SANDBOX_SETTINGS: SandboxSettings = { mode: 'auto', network: false, writable: [] };
+const FIELD_NAMES: Record<string, string> = {
+  '"allowTools"': 'allow_tools',
+  '"denyTools"': 'deny_tools',
+  '"mode"': 'mode',
+  '"fsScope"': 'fs_scope',
+  '"sandbox"': 'sandbox',
+};
 
 /** Approval policy; validated by the approval-client plugin so the rules live in one place. */
 const readApproval = (file: string, raw: unknown): Settings['approval'] => {
@@ -156,22 +151,24 @@ const readApproval = (file: string, raw: unknown): Settings['approval'] => {
       allowTools: table.allow_tools,
       denyTools: table.deny_tools,
       allowCriticalRemoval: table.allow_critical_removal,
+      sandbox: table.sandbox,
+      fsScope: table.fs_scope,
     });
   } catch (error) {
     if (!isHarnessError(error)) throw error;
-    const message = error.message.replace(/^approval-client: /, '').replace(/"(allowTools|denyTools|mode)"/, (name) => FIELD_NAMES[name] ?? name);
+    const message = error.message.replace(/^approval-client: /, '').replace(/"(allowTools|denyTools|mode|sandbox|fsScope)"/, (name) => FIELD_NAMES[name] ?? name);
     return fail(file, `approval.${message}`);
   }
 };
 
 const readSandbox = (file: string, raw: unknown): SandboxSettings => {
-  const table = raw === undefined ? {} : readTable(file, raw, 'sandbox');
-  const mode = table.mode === undefined ? 'auto' : table.mode;
-  if (mode !== 'auto' && mode !== 'off') fail(file, 'sandbox.mode must be one of auto, off');
-  const network = table.network === undefined ? false : table.network;
-  if (typeof network !== 'boolean') fail(file, 'sandbox.network must be a boolean');
-  const writable = stringList(table.writable);
-  return { mode: mode as 'auto' | 'off', network: network as boolean, writable };
+  if (raw === undefined) return { ...DEFAULT_SANDBOX_SETTINGS };
+  try {
+    return parseSandboxSettings(readTable(file, raw, 'sandbox'));
+  } catch (error) {
+    if (isHarnessError(error)) fail(file, error.message);
+    throw error;
+  }
 };
 
 const parseToml = (file: string, text: string): Record<string, unknown> => {
@@ -356,11 +353,9 @@ export const loadSettings = async (file: string): Promise<LoadResult> => {
   const settings = parseSettings(file, text);
   if (settings.approval.mode === 'allow-all') {
     warnings.push('approval.mode is "allow-all": tool calls run without asking and file tools/shell run with full user access (no workspace or OS sandbox confinement); critical-path rm/rmdir still asks unless allow_critical_removal is true');
-    if (process.platform !== 'win32') {
-      const uid = typeof process.getuid === 'function' ? process.getuid() : undefined;
-      const rootWarning = allowAllRootWarning(uid, settings.approval.mode);
-      if (rootWarning !== null) warnings.push(rootWarning);
-    }
+    const uid = process.platform === 'win32' || typeof process.getuid !== 'function' ? undefined : process.getuid();
+    const rootWarning = allowAllRootWarning(uid, settings.approval.mode);
+    if (rootWarning !== null) warnings.push(rootWarning);
   }
   // POSIX permission bits are meaningful and enforced here. On Windows the
   // mode bits are emulated from the read-only attribute and always look

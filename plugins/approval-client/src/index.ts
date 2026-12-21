@@ -130,13 +130,26 @@ const readBool = (config: Record<string, unknown>, key: string): boolean | undef
   return value;
 };
 
+const readChoice = <T extends string>(config: Record<string, unknown>, key: string, choices: readonly T[]): T | undefined => {
+  const value = config[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || !choices.includes(value as T)) {
+    throw new HarnessError('config_invalid', `${PLUGIN}: "${key}" must be one of ${choices.join(', ')}`);
+  }
+  return value as T;
+};
+
 export const resolveApprovalConfig = (raw: unknown): ApprovalClientConfig => {
   const config = configObject(PLUGIN, raw);
+  const sandbox = readChoice(config, 'sandbox', ['on', 'off'] as const);
+  const fsScope = readChoice(config, 'fsScope', ['workspace', 'full'] as const);
   return {
     mode: readMode(config),
     allowTools: readToolList(config, 'allowTools'),
     denyTools: readToolList(config, 'denyTools'),
     allowCriticalRemoval: readBool(config, 'allowCriticalRemoval') ?? false,
+    ...(sandbox === undefined ? {} : { sandbox }),
+    ...(fsScope === undefined ? {} : { fsScope }),
   };
 };
 

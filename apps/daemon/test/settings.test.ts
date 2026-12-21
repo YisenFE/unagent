@@ -140,6 +140,20 @@ writable = ["/tmp/x", "/data/w"]
     expect(() => parse(`${MODEL}[sandbox]\nnetwork = "yes"\n`)).toThrow(/sandbox.network/);
   });
 
+it('parses persistent approval sandbox/fs_scope isolation overrides', () => {
+    expect(parse(MODEL).approval.sandbox).toBeUndefined();
+    expect(parse(MODEL).approval.fsScope).toBeUndefined();
+    const locked = parse(`${MODEL}
+[approval]
+mode = "allow-all"
+sandbox = "on"
+fs_scope = "workspace"
+`);
+    expect(locked.approval).toMatchObject({ mode: 'allow-all', sandbox: 'on', fsScope: 'workspace' });
+    expect(() => parse(`${MODEL}[approval]\nsandbox = "maybe"\n`)).toThrow(/approval\.sandbox/);
+    expect(() => parse(`${MODEL}[approval]\nfs_scope = "root"\n`)).toThrow(/approval\.fs_scope/);
+  });
+
 describe('[memory] settings', () => {
   it('fills every default when [memory] is absent', () => {
     expect(parse(MODEL).memory).toEqual({

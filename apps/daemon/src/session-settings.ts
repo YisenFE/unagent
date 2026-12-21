@@ -22,6 +22,8 @@ export const sessionConfigFromSettings = (settings: Settings): Partial<SessionCo
     allowTools: [...settings.approval.allowTools],
     denyTools: [...settings.approval.denyTools],
     allowCriticalRemoval: settings.approval.allowCriticalRemoval ?? false,
+    ...(settings.approval.sandbox === undefined ? {} : { sandbox: settings.approval.sandbox }),
+    ...(settings.approval.fsScope === undefined ? {} : { fsScope: settings.approval.fsScope }),
   },
   ...(settings.selectedEffort === undefined ? {} : { initialEffort: settings.selectedEffort }),
   ...(settings.steer?.envelope === undefined ? {} : { steerEnvelope: settings.steer.envelope }),

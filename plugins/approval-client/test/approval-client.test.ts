@@ -64,6 +64,10 @@ describe('approval-client', () => {
     expect(resolveApprovalConfig({ autoAllow: 'read-only' })).toEqual(config({ mode: 'read-only' }));
     expect(resolveApprovalConfig({ mode: 'allow-all', allowTools: ['a', 'a'] })).toEqual(config({ mode: 'allow-all', allowTools: ['a'] }));
     expect(resolveApprovalConfig({ allowCriticalRemoval: true })).toMatchObject({ allowCriticalRemoval: true });
+    expect(resolveApprovalConfig({ sandbox: 'on', fsScope: 'workspace' })).toMatchObject({ sandbox: 'on', fsScope: 'workspace' });
+    expect(() => resolveApprovalConfig({ sandbox: 'maybe' })).toSatisfy((run: () => unknown) => {
+      try { run(); return false; } catch (error) { return isHarnessError(error, 'config_invalid'); }
+    });
     for (const bad of [{ mode: 'everything' }, { allowTools: 'shell' }, { denyTools: [1] }, { allowCriticalRemoval: 'yes' }]) {
       expect(() => resolveApprovalConfig(bad)).toSatisfy((run: () => unknown) => {
         try {
