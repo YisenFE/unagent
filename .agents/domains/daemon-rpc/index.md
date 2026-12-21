@@ -91,7 +91,7 @@ Method inventory is the `Methods` interface itself; current groups are setup sta
 
 ## `defaultProfile` plugin registration
 
-`defaultProfile(dataDir, settings)` in `apps/daemon/src/profile.ts` returns an **ordered** `PluginEntry[]`: JSONL store at `join(dataDir, 'sessions')`, local plugin store at `join(dataDir, 'plugins')`, node plugin runner, optional model-source discovery, `mainModel(settings)`, `approvalClient` with `settings.approval`, validator, fs/shell/web/plan tools, `commandsCore`, `mcpClient`, `packagesLocal`, `loopDefault`, `compaction`, `workspaceLocal`, `promptDefault`, `multiagentDefault`.
+`defaultProfile(dataDir, settings)` in `apps/daemon/src/profile.ts` returns an **ordered** `PluginEntry[]`: JSONL store at `join(dataDir, 'sessions')`, local plugin store at `join(dataDir, 'plugins')`, node plugin runner, optional model-source discovery, `mainModel(settings)`, `approvalClient` with `settings.approval`, validator, fs/shell/web/plan tools, `commandsCore`, `mcpClient`, `packagesLocal`, `loopDefault`, `compaction`, `workspaceLocal`, `promptDefault`, `multiagentDefault`. When HTTP discovery and Codex subscription discovery are both available, `model-discovery.ts` wraps them in `model-source-multi`: each source loads in its own child scope and its catalog is concatenated, with a failed source returning no entries rather than hiding the others. This preserves the kernel's one-`modelSource`-per-scope rule; the same helper is used by the short-lived refresh fork in `session-models.ts`.
 
 Cautions when registering a built-in plugin:
 
@@ -117,7 +117,7 @@ Cautions when registering a built-in plugin:
 Server-side gate in `connection.ts`:
 
 - `daemon.status` returns `kernel.bus.status(...)` plus `attachedClients: attachments.clientCount`.
-- `daemon.shutdown` without `force: true` declines (`{ accepted: false, activeTurns, attachedClients }`) when `clientCount > 0`. If accepted, it calls `kernel.bus.canShutdown` and runs `control.shutdown` after a `20 ms` delay so the reply reaches the socket first.
+- `daemon.shutdown` without `force: true` declines (`{ accepted: false, activeTurns, attachedClients }`) when `clientCount > 0`. If accepted, it calls `kernel.bus.canShutdown` and runs `control.shutdown` after a `20 ms` delay so the reply reaches the socket first. The npm launcher exposes this as `unagent daemon stop [--force]` and `unagent daemon restart [--force]`; `packages/cli/src/daemon-control.ts` performs `initialize` + `daemon.shutdown`, waits for the endpoint to close, and for restart spawns the current `UNAGENT_DAEMON_ENTRY` detached with `--socket` (plus `--data-dir` when supplied), logging to the same `$UNAGENT_HOME/daemon.log`. Stop is idempotent when no endpoint is listening; a declined shutdown or failed restart exits nonzero.
 
 Client orchestration boundary: the Rust TUI (`apps/tui-rs/src/daemon.rs`) ensures a reachable daemon (spawns it detached with output to `daemon.log`), performs the one-shot version upgrade restart described above, and calls `daemon.shutdown`. It does not implement the removed TypeScript TUI's build/settings stale-probe, attached-client/busy restart prompts, or pid/SIGTERM planning; the upgrade restart is non-forced and relies on the server gate. The server-side `daemon.shutdown` check in `connection.ts` remains the enforcement boundary. See the TUI domain doc for the client side.
 

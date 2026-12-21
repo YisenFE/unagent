@@ -24,6 +24,8 @@ automatically (it needs the runtime third-party dependencies installed by npm).
 ```sh
 unagent [options] [session-id]
 unagent resume [session-id]
+unagent daemon stop [--force] [--socket <path>] [--data-dir <path>]
+unagent daemon restart [--force] [--socket <path>] [--data-dir <path>]
 unagent-daemon [--version] [--data-dir <path>] [--socket <path>] [--settings <path>] [--profile <path>]
 ```
 
@@ -43,6 +45,8 @@ Run `unagent --help` for the built-in summary. For headless or embedded clients 
 | `-h`, `--help` | flag | — | Print usage and exit. |
 | `[session-id]` (positional) | string | — | Bare session id: equivalent to `--session <id>`. |
 | `resume [session-id]` | subcommand | — | `unagent resume` opens the session chooser; `unagent resume <id>` resumes that id directly. |
+| `daemon stop` | subcommand | — | Ask the running daemon to shut down gracefully. If no daemon is listening, exits successfully. Attached TUI clients block stopping unless `--force`; active turns always block it. |
+| `daemon restart` | subcommand | — | Stop the running daemon when needed, then start the current CLI's bundled daemon and wait until it accepts RPC connections. Also starts a stopped daemon. Supports `--force`, `--socket`, and `--data-dir`. |
 
 ### Examples
 
@@ -64,6 +68,11 @@ unagent --session a1b2c3d4-....
 # Connect to a daemon you started manually
 pnpm daemon            # in a source checkout, or the bundled daemon
 unagent --no-daemon
+
+# Stop or restart the shared background daemon
+unagent daemon stop
+unagent daemon restart
+unagent daemon stop --force   # allowed only when no turn is active
 
 # One-command sandboxed autonomy (no prompts, shell/files stay in the workspace)
 unagent --yolo

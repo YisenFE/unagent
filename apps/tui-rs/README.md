@@ -25,6 +25,7 @@ it, and continues into the normal session UI. Esc/Ctrl-C cancels with exit code 
 
     unagent [options] [session-id]
     unagent resume [session-id]
+    unagent daemon stop|restart [--force] [--socket <path>] [--data-dir <path>]
 
 Options: `--cwd <path>` (defaults to the current directory), `--socket <path>`,
 `--session <id>`, `--pick-session` (numbered chooser), `--no-daemon`,
