@@ -198,11 +198,22 @@ const readHostApproval = (value: unknown): SessionHostApproval => {
   }
   const allowTools = obj.allowTools === undefined ? undefined : readToolNameList(obj.allowTools, 'approval.allowTools');
   const denyTools = obj.denyTools === undefined ? undefined : readToolNameList(obj.denyTools, 'approval.denyTools');
+  const sandbox = obj.sandbox === undefined ? undefined : readIsolationChoice(obj.sandbox, 'approval.sandbox', ['on', 'off']);
+  const fsScope = obj.fsScope === undefined ? undefined : readIsolationChoice(obj.fsScope, 'approval.fsScope', ['workspace', 'full']);
   return {
     mode: mode as SessionApprovalMode,
     ...(allowTools === undefined ? {} : { allowTools }),
     ...(denyTools === undefined ? {} : { denyTools }),
+    ...(sandbox === undefined ? {} : { sandbox: sandbox as 'on' | 'off' }),
+    ...(fsScope === undefined ? {} : { fsScope: fsScope as 'workspace' | 'full' }),
   };
+};
+
+const readIsolationChoice = (value: unknown, label: string, choices: readonly string[]): string => {
+  if (typeof value !== 'string' || !choices.includes(value)) {
+    throw new RpcError('invalid_params', `"${label}" must be one of ${choices.join(', ')}`);
+  }
+  return value;
 };
 
 const readHostModel = (value: unknown): SessionHostModel => {

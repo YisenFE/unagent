@@ -7,6 +7,7 @@ const settings = (models: Settings['models'], providers: Settings['providers'] =
   models,
   selectedModel: models[0]?.name ?? 'claude',
   approval: { mode: 'read-only', allowTools: [], denyTools: [] },
+  sandbox: { mode: 'auto', network: false, writable: [] },
   memory: DEFAULT_MEMORY_SETTINGS,
   providers,
 });

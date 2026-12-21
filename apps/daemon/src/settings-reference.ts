@@ -159,6 +159,30 @@ export const SETTINGS_REFERENCE_TEMPLATE = `# ==================================
 # # allow_critical_removal = false
 
 
+# -----------------------------------------------------------------------------
+# 2b) SHELL SANDBOX
+# -----------------------------------------------------------------------------
+# OS isolation for sandboxed shell commands (macOS sandbox-exec / Linux
+# bubblewrap; no native Windows sandbox). This is the isolation axis, separate
+# from the approval mode: ask/read-only run sandboxed by default, and
+# allow-all runs unsandboxed unless a session override keeps it on.
+# [sandbox]
+# # "auto" uses the OS sandbox when available and errors when none exists;
+# # "off" always runs the native shell (you can still choose allow-all).
+# mode = "auto"
+# # Allow outbound network for sandboxed commands. Default false.
+# network = false
+# # Extra absolute directories sandboxed commands may write to, besides cwd/tmp.
+# writable = []
+#
+# Per-session overrides are available without editing this file:
+#   /approval sandbox on|off
+#   /approval fs workspace|full
+# e.g. run allow-all prompts-free but keep the shell sandbox:
+#   /approval allow-all
+#   /approval sandbox on
+
+
 # =============================================================================
 # 3) AGENT LIMITS
 # -----------------------------------------------------------------------------

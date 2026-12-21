@@ -153,6 +153,23 @@ describe('session.options host embedding contract', () => {
       }),
     ).rejects.toBeInstanceOf(RemoteError);
     await expect(
+      raw.client.call('session.create', {
+        cwd: testCwd,
+        approval: { mode: 'allow-all', sandbox: 'bogus' as 'on' },
+      }),
+    ).rejects.toBeInstanceOf(RemoteError);
+    await expect(
+      raw.client.call('session.create', {
+        cwd: testCwd,
+        approval: { mode: 'allow-all', fsScope: 'bogus' as 'full' },
+      }),
+    ).rejects.toBeInstanceOf(RemoteError);
+    const isolated = await raw.client.call('session.create', {
+      cwd: testCwd,
+      approval: { mode: 'allow-all', sandbox: 'on', fsScope: 'workspace' },
+    });
+    expect(isolated.sessionId).toBeTruthy();
+    await expect(
       raw.client.call('session.create', { cwd: testCwd, disabledTools: 'ask_human' as unknown as string[] }),
     ).rejects.toBeInstanceOf(RemoteError);
     await expect(

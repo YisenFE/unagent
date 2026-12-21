@@ -32,6 +32,7 @@ describe('settings.toml', () => {
       }],
       selectedModel: 'default',
       approval: { mode: 'allow-all', allowTools: [], denyTools: ['shell'], allowCriticalRemoval: false },
+      sandbox: { mode: 'auto', network: false, writable: [] },
       memory: DEFAULT_MEMORY_SETTINGS,
     });
     // No [agent] table: the loop runs without a step limit.
@@ -48,6 +49,7 @@ describe('settings.toml', () => {
       models: [{ name: 'default', plugin: 'model-openai-compat', description: '', contextWindow: 1_000_000, config: { baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash', apiKey: 'sk-secret' } }],
       selectedModel: 'default',
       approval: { mode: 'read-only', allowTools: [], denyTools: [], allowCriticalRemoval: false },
+      sandbox: { mode: 'auto', network: false, writable: [] },
       memory: DEFAULT_MEMORY_SETTINGS,
     });
   });
@@ -98,6 +100,7 @@ describe('settings.toml', () => {
       models: [{ name: 'default', plugin: 'model-openai-compat', description: '', contextWindow: 500_000, config: { baseUrl: 'https://api.deepseek.com', model: 'deepseek-v4-pro', apiKey: 'sk-old', thinking: 'disabled' } }],
       selectedModel: 'default',
       approval: { mode: 'ask', allowTools: [], denyTools: ['shell'], allowCriticalRemoval: false },
+      sandbox: { mode: 'auto', network: false, writable: [] },
       memory: DEFAULT_MEMORY_SETTINGS,
     });
     if (process.platform !== 'win32') expect((await stat(file)).mode & 0o777).toBe(0o600);
@@ -123,6 +126,19 @@ describe('settings.toml', () => {
     expect(allowAllRootWarning(undefined, 'allow-all')).toBeNull();
   });
 });
+
+it('parses [sandbox] defaults, overrides and validation', () => {
+    expect(parse(MODEL).sandbox).toEqual({ mode: 'auto', network: false, writable: [] });
+    const custom = parse(`${MODEL}
+[sandbox]
+mode = "off"
+network = true
+writable = ["/tmp/x", "/data/w"]
+`);
+    expect(custom.sandbox).toEqual({ mode: 'off', network: true, writable: ['/tmp/x', '/data/w'] });
+    expect(() => parse(`${MODEL}[sandbox]\nmode = "nope"\n`)).toThrow(/sandbox.mode/);
+    expect(() => parse(`${MODEL}[sandbox]\nnetwork = "yes"\n`)).toThrow(/sandbox.network/);
+  });
 
 describe('[memory] settings', () => {
   it('fills every default when [memory] is absent', () => {

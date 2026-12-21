@@ -7,6 +7,7 @@ import { PLUGIN_CALL, PLUGIN_LOAD } from '../mounts/tools.ts';
 import { RUN_SCRIPT } from '../scripts/tool.ts';
 import { requestApproval } from './approval.ts';
 import { criticalGuardForCommand } from './critical-command.ts';
+import { isolationForMode } from './session-policy.ts';
 import { requestUserInput } from './user-input.ts';
 import { runAfterExecute, runBeforeApproval } from './stages.ts';
 
@@ -163,6 +164,16 @@ export class ToolPipeline {
     return this.execute(call, tool, turnId, signal);
   }
 
+  /** Resolves the shell sandbox and file scope from mode plus explicit overrides. */
+  private resolveIsolation(): { sandbox: 'on' | 'off'; useFullFs: boolean } {
+    const sessionPolicy = this.options.sessionPolicy();
+    const described = this.options.scope.tryGet('approver')?.describe?.();
+    return isolationForMode(sessionPolicy?.mode ?? described?.mode, {
+      sandbox: sessionPolicy?.sandbox ?? described?.sandbox,
+      fsScope: sessionPolicy?.fsScope ?? described?.fsScope,
+    });
+  }
+
   private guardFor(call: ToolCall, tool: ToolDefinition): ApprovalGuard | undefined {
     if (tool.name !== 'shell') return undefined;
     const command = (call.args as { command?: unknown }).command;
@@ -209,13 +220,10 @@ export class ToolPipeline {
 
   private async execute(call: ToolCall, tool: ToolDefinition, turnId: TurnId, signal: AbortSignal): Promise<ToolResult> {
     const { scope, log, sessionId, cwd, workspace } = this.options;
-    // Full access (allow-all) lifts both the structured-file root confinement and the shell OS sandbox;
-    // every other mode keeps the jailed filesystem and sandboxed shell.
-    const fullAccess = (this.options.sessionPolicy()?.mode ?? scope.tryGet('approver')?.describe?.().mode) === 'allow-all';
-    const sandbox = fullAccess ? 'off' as const : 'on' as const;
-    // allow-all aligns with Claude Code bypassPermissions: structured file tools
-    // reach the whole filesystem too, not only the shell. Other modes stay jailed.
-    const fs = fullAccess ? (workspace.fullFs ?? workspace.fs) : workspace.fs;
+    // The prompt axis (mode) and the isolation axis (sandbox / file scope) are
+    // independent, matching Claude Code's permission modes vs sandbox layers.
+    const { sandbox, useFullFs } = this.resolveIsolation();
+    const fs = useFullFs ? (workspace.fullFs ?? workspace.fs) : workspace.fs;
     const base = workspace.shell;
     const shell: ShellCapability = {
       exec: (command, options) => base.exec(command, { ...options, sandbox }),

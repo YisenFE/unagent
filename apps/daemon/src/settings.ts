@@ -19,6 +19,8 @@ export interface Settings {
   /** `[selected_model] reasoning_effort`: the effort fresh top-level sessions start with. */
   selectedEffort?: string;
   approval: ApprovalClientConfig;
+  /** `[sandbox]` OS shell isolation defaults. */
+  sandbox: SandboxSettings;
   /** `[memory]` local memory extraction/consolidation; defaults filled when absent; see memory-settings.ts. */
   memory: MemorySettings;
   /** `[capabilities]` and `[presets]` a collaborating agent may be composed from; see agent-settings.ts. */
@@ -133,6 +135,18 @@ const readModel = (file: string, raw: unknown): ModelSettings => {
 
 const FIELD_NAMES: Record<string, string> = { '"allowTools"': 'allow_tools', '"denyTools"': 'deny_tools', '"mode"': 'mode' };
 
+/** Operator [sandbox] defaults for the OS shell isolation layer. */
+export interface SandboxSettings {
+  /** auto uses the OS sandbox when available; off runs the native shell. */
+  mode: 'auto' | 'off';
+  /** Allow outbound network for sandboxed commands (default false). */
+  network: boolean;
+  /** Extra directories sandboxed commands may write to, besides cwd and tmp. */
+  writable: string[];
+}
+
+export const DEFAULT_SANDBOX_SETTINGS: SandboxSettings = { mode: 'auto', network: false, writable: [] };
+
 /** Approval policy; validated by the approval-client plugin so the rules live in one place. */
 const readApproval = (file: string, raw: unknown): Settings['approval'] => {
   const table = raw === undefined ? {} : readTable(file, raw, 'approval');
@@ -148,6 +162,16 @@ const readApproval = (file: string, raw: unknown): Settings['approval'] => {
     const message = error.message.replace(/^approval-client: /, '').replace(/"(allowTools|denyTools|mode)"/, (name) => FIELD_NAMES[name] ?? name);
     return fail(file, `approval.${message}`);
   }
+};
+
+const readSandbox = (file: string, raw: unknown): SandboxSettings => {
+  const table = raw === undefined ? {} : readTable(file, raw, 'sandbox');
+  const mode = table.mode === undefined ? 'auto' : table.mode;
+  if (mode !== 'auto' && mode !== 'off') fail(file, 'sandbox.mode must be one of auto, off');
+  const network = table.network === undefined ? false : table.network;
+  if (typeof network !== 'boolean') fail(file, 'sandbox.network must be a boolean');
+  const writable = stringList(table.writable);
+  return { mode: mode as 'auto' | 'off', network: network as boolean, writable };
 };
 
 const parseToml = (file: string, text: string): Record<string, unknown> => {
@@ -211,7 +235,7 @@ export const parseSettings = (file: string, text: string, env: NodeJS.ProcessEnv
   const mcp = readMcpServers(file, root.mcp, env);
   const memory = readMemorySettings(file, root.memory);
   return {
-    models, selectedModel, ...(selectedEffort === undefined ? {} : { selectedEffort }), approval: readApproval(file, root.approval), memory,
+    models, selectedModel, ...(selectedEffort === undefined ? {} : { selectedEffort }), approval: readApproval(file, root.approval), sandbox: readSandbox(file, root.sandbox), memory,
     ...(agents === undefined ? {} : { agents }),
     ...(maxSteps === undefined ? {} : { maxSteps }),
     ...(maxScriptCalls === undefined ? {} : { maxScriptCalls }),

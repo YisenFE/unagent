@@ -35,6 +35,10 @@ export interface ApprovalPolicyConfig {
    * CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS). Default false.
    */
   allowCriticalRemoval?: boolean;
+  /** Shell OS-sandbox baseline override; omitted follows the mode default. */
+  sandbox?: 'on' | 'off';
+  /** Structured-file root-scope baseline override; omitted follows the mode default. */
+  fsScope?: 'workspace' | 'full';
 }
 
 /**
@@ -57,6 +61,13 @@ export interface SessionApprovalPolicy {
   /** Added to the profile's lists; a tool in denyTools is always denied. */
   allowTools: string[];
   denyTools: string[];
+  /**
+   * Shell OS-sandbox override for this session. Explicitly decouples isolation
+   * from the prompt mode (e.g. allow-all with the sandbox still on).
+   */
+  sandbox?: 'on' | 'off';
+  /** Structured-file root scope override for this session. */
+  fsScope?: 'workspace' | 'full';
 }
 
 export interface ApprovalRequest {
@@ -97,6 +108,10 @@ export interface ApprovalPolicyInfo {
   mode: string;
   allowTools: string[];
   denyTools: string[];
+  /** Effective shell sandbox override, if the policy sets one. */
+  sandbox?: 'on' | 'off';
+  /** Effective file root scope override, if the policy sets one. */
+  fsScope?: 'workspace' | 'full';
 }
 
 /**

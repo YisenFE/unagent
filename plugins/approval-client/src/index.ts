@@ -67,7 +67,13 @@ export interface ApprovalHub {
 export const createApprovalHub = (): ApprovalHub => {
   const waiting = new Map<string, Waiting>();
   const approverFor = (config: ApprovalClientConfig): Approver => ({
-    describe: () => ({ mode: config.mode, allowTools: [...config.allowTools], denyTools: [...config.denyTools] }),
+    describe: () => ({
+      mode: config.mode,
+      allowTools: [...config.allowTools],
+      denyTools: [...config.denyTools],
+      ...(config.sandbox === undefined ? {} : { sandbox: config.sandbox }),
+      ...(config.fsScope === undefined ? {} : { fsScope: config.fsScope }),
+    }),
     request(request, signal) {
       const decided = policyDecision(config, request);
       if (decided !== null) return Promise.resolve(decided);

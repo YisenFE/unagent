@@ -58,6 +58,8 @@ export const withHostApproval = (config: SessionConfig, host?: SessionHostOption
       mode: host.approval.mode,
       allowTools: [...(host.approval.allowTools ?? [])],
       denyTools: [...(host.approval.denyTools ?? [])],
+      ...(host.approval.sandbox === undefined ? {} : { sandbox: host.approval.sandbox }),
+      ...(host.approval.fsScope === undefined ? {} : { fsScope: host.approval.fsScope }),
     },
   };
 };
