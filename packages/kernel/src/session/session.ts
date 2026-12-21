@@ -163,7 +163,7 @@ export class Session {
     const model = this.init.scope.tryGet('model');
     const effort = this.modelSwitch.effort();
     return {
-      model: model?.displayName ?? model?.id ?? 'none',
+      model: model?.displayName ?? model?.id ?? 'none', modelProvider: this.modelSwitch.provider() ?? undefined,
       reasoning: typeof effort === 'string' ? effort : (model?.reasoning ?? null),
       approval: sessionApprovalInfo(this.init.scope.tryGet('approver'), this.approvalPolicyValue?.mode),
       sessionApproval: this.approvalPolicyValue,

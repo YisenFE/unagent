@@ -40,8 +40,11 @@ export const mergeModelEntries = (explicit: readonly ModelEntrySpec[], discovere
   // The endpoint's info (effort ladder etc.) is merged in both cases when it describes
   // the same endpoint+model id, even if the operator also wrote a table for that name.
   const out = explicit.map((entry) => {
-    const served = byName.get(entry.name);
-    if (served === undefined || !sameEndpoint(entry, served)) return entry;
+    const named = byName.get(entry.name);
+    const served = named !== undefined && sameEndpoint(entry, named)
+      ? named
+      : discovered.find((model) => sameEndpoint(entry, model));
+    if (served === undefined) return entry;
     return {
       ...entry,
       contextWindow: entry.info?.id === undefined ? entry.contextWindow : served.contextWindow,
@@ -159,12 +162,16 @@ export const latestPresentation = (events: readonly SessionEvent[]): 'native' | 
   return undefined;
 };
 
-/** The model and optional effort the session last switched to, from its log; null when it never changed. */
-export const latestModel = (events: readonly SessionEvent[]): { model: string; effort?: string | null } | null => {
+/** The model, provider and optional effort the session last switched to, from its log; null when it never changed. */
+export const latestModel = (events: readonly SessionEvent[]): { model: string; provider?: string; effort?: string | null } | null => {
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index];
     if (event?.type === 'model/changed') {
-      return { model: event.model, ...(event.effort === undefined ? {} : { effort: event.effort }) };
+      return {
+        model: event.model,
+        ...(event.provider === undefined ? {} : { provider: event.provider }),
+        ...(event.effort === undefined ? {} : { effort: event.effort }),
+      };
     }
   }
   return null;

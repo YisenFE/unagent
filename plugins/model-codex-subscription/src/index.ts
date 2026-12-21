@@ -1,4 +1,4 @@
-import { configObject, definePlugin, modelNameFor, type DiscoveredModel, type ModelSource } from '@unagent/contracts';
+import { configObject, definePlugin, modelKeyFor, type DiscoveredModel, type ModelSource } from '@unagent/contracts';
 import { CODEX_DEFAULT_BASE_URL } from './codex-auth.ts';
 import { DEFAULT_CODEX_CLIENT_VERSION, listCodexModels } from './codex-models.ts';
 import { CodexSubscriptionProvider } from './provider.ts';
@@ -72,13 +72,21 @@ export const codexModelSource = definePlugin<CodexSourceConfig>({
             clientVersion: config.clientVersion,
           });
           return models.map((m) => ({
-            name: modelNameFor(m.id),
+            name: modelKeyFor('codex', m.id),
             provider: 'codex',
             description: m.displayName ?? m.id,
             contextWindow: m.contextWindow && m.contextWindow > 0 ? m.contextWindow : 128000,
-            info: { id: m.id, ...(m.displayName === undefined ? {} : { displayName: m.displayName }) },
+            info: {
+              id: m.id,
+              ...(m.displayName === undefined ? {} : { displayName: m.displayName }),
+              ...(m.effortLevels === undefined ? {} : { effortLevels: m.effortLevels }),
+            },
             plugin: modelCodexSubscription,
-            config: { model: m.id, ...(config.authFile === null ? {} : { authFile: config.authFile }) },
+            config: {
+              model: m.id,
+              baseUrl: config.baseUrl,
+              ...(config.authFile === null ? {} : { authFile: config.authFile }),
+            },
           }));
         } catch {
           // Discovery fails soft: an offline/expired subscription must not block startup.

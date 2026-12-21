@@ -68,11 +68,13 @@ const mainModel = (settings: Settings): PluginEntry => {
 };
 
 /**
- * Every configured model `/model` may switch to: the same entries the profile and
- * the subagent catalog use. `only` keeps those of one plugin, because a switch to
- * another plugin loses the provider-scoped `raw` blocks in the history (signed
- * thinking, server-side web search) — cross-provider switching comes later.
+ * Codex and OpenAI-compatible models can both use the neutral message history.
+ * Other adapters (e.g. Anthropic with signed blocks) retain their own boundary.
+ * The family identifies the HTTP discovery plugin, never the plugin used to run a model.
  */
+const modelSwitchFamily = (plugin: string): string =>
+  plugin === modelCodexSubscription.name ? modelOpenAiCompat.name : plugin;
+
 /** The endpoint a hand-written entry points at, e.g. "api.deepseek.com"; its name when that cannot be read. */
 const hostOf = (entry: ModelEntry): string => {
   const baseUrl = (entry.config as { baseUrl?: unknown }).baseUrl;
@@ -93,8 +95,8 @@ const effortLevelsFor = (entry: ModelEntry, plugin: PluginDefinition<unknown>, s
   return perModel ?? provider?.effortLevels ?? plugin.modelEffortLevels;
 };
 
-export const modelEntries = (settings: Settings, only?: string): ModelEntrySpec[] => settings.models
-  .filter((entry) => only === undefined || entry.plugin === only)
+export const modelEntries = (settings: Settings, selectedPlugin?: string): ModelEntrySpec[] => settings.models
+  .filter((entry) => selectedPlugin === undefined || modelSwitchFamily(entry.plugin) === modelSwitchFamily(selectedPlugin))
   .map((entry) => {
     const plugin = BUILTIN_PLUGINS[entry.plugin] as PluginDefinition<unknown>;
     const effortLevels = effortLevelsFor(entry, plugin, settings);
@@ -121,10 +123,10 @@ export const modelEntries = (settings: Settings, only?: string): ModelEntrySpec[
  * at most; the key is the endpoint's own, resolved by the plugin from its env var.
  */
 export const discoveryPluginEntries = (dataDir: string, settings: Settings): PluginEntry[] => {
-  // Only the plugin the session starts on: a model from another plugin cannot resume a
-  // conversation whose history holds that plugin's `message.raw` (model-switch resume rule).
-  const wanted = selectedModel(settings).plugin;
-  const providers = (settings.providers ?? []).filter((entry) => entry.discover && entry.plugin === wanted);
+  // Selecting Codex must not remove the HTTP sources that let the user switch back.
+  // Codex itself has its own /codex/models source below, not a generic GET /models.
+  const httpPlugin = modelSwitchFamily(selectedModel(settings).plugin);
+  const providers = (settings.providers ?? []).filter((entry) => entry.discover && entry.plugin === httpPlugin);
   const entries: PluginEntry[] = [];
   if (providers.length > 0) entries.push({
     plugin: modelSourceHttp,

@@ -3,7 +3,11 @@ import type { PluginDefinition } from './plugin.ts';
 
 /** One model an endpoint says it serves, ready for the directory to load. */
 export interface DiscoveredModel {
-  /** The name `/model` takes: lowercase letters, digits and dashes. */
+  /**
+   * Canonical directory key `/model` takes. Discovery uses
+   * {@link modelKeyFor} so equal raw ids from different providers do not
+   * collapse; hand-written `[models.<name>]` entries still use their short alias.
+   */
   name: string;
   /** The endpoint it came from, e.g. "relay": every model of one endpoint shares its key. */
   provider: string;
@@ -44,6 +48,23 @@ const hash = (text: string): string => {
 const normalizeModelId = (id: string): string =>
   id.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 
+/** Separates the stable provider identity from the endpoint's own raw model id. */
+export const MODEL_KEY_SEPARATOR = '/';
+
+/**
+ * Builds the canonical key for a discovered model. Unlike {@link modelNameFor},
+ * it preserves the endpoint's raw id (dots, case and extra slashes) and includes
+ * the provider, so `codex/demo-1.2` and `gateway/demo-1.2` are distinct.
+ */
+export const modelKeyFor = (provider: string, id: string): string => `${provider}${MODEL_KEY_SEPARATOR}${id}`;
+
+/** Splits a {@link modelKeyFor} key at the first separator; raw ids may contain slashes. */
+export const parseModelKey = (key: string): { provider: string; id: string } | undefined => {
+  const separator = key.indexOf(MODEL_KEY_SEPARATOR);
+  if (separator <= 0 || separator === key.length - 1) return undefined;
+  return { provider: key.slice(0, separator), id: key.slice(separator + 1) };
+};
+
 /**
  * A vendor id as a `/model` name: lowercase letters, digits and dashes. The whole
  * id is preserved; there is no length cap. The pre-0.1 rule truncated long ids
@@ -59,8 +80,8 @@ export const modelNameFor = (id: string): string => {
 
 /**
  * The pre-0.1 naming rule: a 32-char cap with a 3-char hash tail. Kept only to
- * resolve model names persisted by older session logs during resume; new names
- * come from {@link modelNameFor}.
+ * resolve model names persisted by older session logs during resume; new keys
+ * come from {@link modelKeyFor}.
  */
 export const legacyModelNameFor = (id: string): string => {
   const cleaned = normalizeModelId(id);

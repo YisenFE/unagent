@@ -1,11 +1,11 @@
-import { HarnessError, modelNameFor, type PluginDefinition } from '@unagent/contracts';
+import { HarnessError, modelKeyFor, type PluginDefinition } from '@unagent/contracts';
 import { readProviders, readSelectedProvider, type ProviderEntry } from './provider-settings.ts';
 
 /** Used only when settings.toml omits context_window; the file's explicit value always wins. */
 export const DEFAULT_CONTEXT_WINDOW = 1_000_000;
 export const PLACEHOLDER_KEY = 'replace-with-your-key';
 const DEFAULT_PLUGIN = 'model-openai-compat';
-// No length cap: discovered names preserve the full vendor id (see modelNameFor).
+// Only hand-written aliases use this rule; discovery uses modelKeyFor(provider, rawId).
 const NAME = /^[a-z][a-z0-9-]*$/;
 /** Keys of a [models.<name>] table that are not the plugin's own config. */
 const OWN_KEYS = new Set(['plugin', 'description', 'context_window', 'effort_levels']);
@@ -102,7 +102,7 @@ const readSelectedEffort = (file: string, raw: unknown): string | undefined => {
 
 /** The `[models.x]` entry a `[selected_model] provider + model` pair means: the endpoint's config, one model id. */
 export const entryFromProvider = (provider: ProviderEntry, id: string): ModelEntry => ({
-  name: modelNameFor(id),
+  name: modelKeyFor(provider.name, id),
   plugin: provider.plugin,
   description: '',
   contextWindow: provider.contextWindow ?? DEFAULT_CONTEXT_WINDOW,

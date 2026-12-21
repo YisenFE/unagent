@@ -56,6 +56,8 @@ export const cacheHitRate = (totals: UsageTotals): number | null => (totals.cach
 /** Static facts about a session for status displays; sent when a client attaches. */
 export interface SessionInfo {
   model: string;
+  /** Provider that owns `model`; absent for older daemon projections or provider-native ids. */
+  modelProvider?: string;
   /** Thinking setting label; `null` means the provider default. */
   reasoning: string | null;
   /** `null` when no approver is configured: every tool call is denied. */

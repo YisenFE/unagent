@@ -13,7 +13,11 @@ export interface ModelInfo {
 }
 
 export interface ModelChoice {
-  /** The name `/model <name>` takes: lowercase letters, digits and dashes. */
+  /**
+   * The key `/model <name>` takes. Discovered models use
+   * {@link modelKeyFor} (`provider/raw-id`); explicit `[models.<name>]`
+   * entries keep their operator-chosen lowercase alias.
+   */
   name: string;
   /** The endpoint it comes from, e.g. "deepseek"; the same for every model that endpoint serves. */
   provider: string;
@@ -29,6 +33,10 @@ export interface OpenedModel {
   choice: ModelChoice;
   provider: ModelProvider;
 }
+
+/** Human-facing selection label: provider bracket plus the endpoint's raw id when known. */
+export const modelChoiceLabel = (choice: ModelChoice): string =>
+  `[${choice.provider}] ${choice.info?.id ?? choice.name}`;
 
 /**
  * Every model the daemon may run, and how to get a provider for one. The kernel

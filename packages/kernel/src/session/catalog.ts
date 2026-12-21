@@ -130,15 +130,15 @@ export class PreparedCatalog {
   }
 }
 
-// Model names preserve the full vendor id (no length cap, see modelNameFor);
-// capability/preset names remain short operator-chosen identifiers.
+// Operator aliases stay short lowercase identifiers. Discovered models use a
+// provider-qualified key (`provider/raw-id`) so equal ids from different providers coexist.
 const ITEM_NAME = /^[a-z][a-z0-9-]{0,31}$/;
-const MODEL_NAME = /^[a-z][a-z0-9-]*$/;
+const MODEL_NAME = /^(?:[a-z][a-z0-9-]*|[A-Za-z0-9][A-Za-z0-9_-]*\/\S+)$/;
 
 const checkNames = (items: readonly CatalogItem[], kind: string, pattern: RegExp = ITEM_NAME): void => {
   const seen = new Set<string>();
   for (const item of items) {
-    if (!pattern.test(item.name)) throw invalid(`subagent catalog: ${kind} name "${item.name}" must be lowercase letters, digits and dashes`);
+    if (!pattern.test(item.name)) throw invalid(`subagent catalog: ${kind} name "${item.name}" must be a lowercase identifier or a provider/raw-model key`);
     if (seen.has(item.name)) throw invalid(`subagent catalog: two ${kind}s are named "${item.name}"`);
     seen.add(item.name);
   }
