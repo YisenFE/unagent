@@ -898,6 +898,7 @@ impl App {
                             preview(approval.get("args").unwrap_or(&Value::Null), 100)
                         ),
                         session_id: Some(agent_id.clone()),
+                        guard_reason: guard_reason_from(approval),
                     });
                 }
             }
@@ -3644,6 +3645,7 @@ mod user_input_tests {
             request_id: id.to_string(),
             title: format!("tool {id}"),
             session_id: None,
+            guard_reason: None,
         }
     }
 
