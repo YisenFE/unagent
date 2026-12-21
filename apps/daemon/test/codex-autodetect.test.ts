@@ -1,6 +1,7 @@
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Scope, loadPlugins } from '@unagent/kernel';
 import { afterEach, describe, expect, it } from 'vitest';
 import { discoveryPluginEntries } from '../src/profile.ts';
 import { loadSettings, parseSettings, type Settings } from '../src/settings.ts';
@@ -21,6 +22,31 @@ describe('codex auto-discovery', () => {
     process.env.CODEX_HOME = dir;
     const entries = discoveryPluginEntries('/data', settings);
     expect(entries.some((e) => (e.plugin as { name?: string }).name === 'model-codex-source')).toBe(true);
+  });
+
+  it('combines Codex with HTTP discovery instead of registering duplicate model sources', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'codex-with-http-')); dirs.push(dir);
+    await writeFile(join(dir, 'auth.json'), JSON.stringify({ tokens: { access_token: 'x', refresh_token: 'r' } }));
+    process.env.CODEX_HOME = dir;
+    const settings = parseSettings('/tmp/settings.toml', `
+[providers.relay]
+base_url = "https://relay.example.com/v1"
+api_key = "sk-test"
+discover = true
+[selected_model]
+provider = "relay"
+model = "example-pro"
+`, process.env);
+    const entries = discoveryPluginEntries('/data', settings);
+    expect(entries.map((entry) => entry.plugin.name)).toEqual(['model-source-multi']);
+
+    const scope = new Scope('test');
+    try {
+      await loadPlugins(scope, entries);
+      expect(scope.tryGet('modelSource')).toBeDefined();
+    } finally {
+      await scope.dispose();
+    }
   });
 
   it('resolves a persisted provider+model selection on restart', async () => {

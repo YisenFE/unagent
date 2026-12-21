@@ -31,6 +31,7 @@ import { validatorAjv } from '@unagent/plugin-validator-ajv';
 import { workspaceLocal } from '@unagent/plugin-workspace-local';
 import type { Settings } from './settings.ts';
 import { DEFAULT_CONTEXT_WINDOW, selectedModel, type ModelEntry } from './model-settings.ts';
+import { combineModelSources } from './model-discovery.ts';
 
 /** Plugins a profile file may reference by name. */
 export const BUILTIN_PLUGINS: Record<string, PluginDefinition<unknown>> = {
@@ -165,7 +166,7 @@ export const discoveryPluginEntries = (dataDir: string, settings: Settings): Plu
       },
     });
   }
-  return entries;
+  return combineModelSources(entries);
 };
 
 /** Map daemon [memory] settings into the memory-local plugin's strict config. */

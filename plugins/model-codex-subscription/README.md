@@ -28,7 +28,8 @@ first-run setup wizard and starts on a default Codex model (switch any time in
 (`gpt-5.6-sol` → `gpt-5-6-sol`) while the original slug is sent on the wire. A chosen
 model is persisted as a virtual `provider = "codex"` + model id and resolves on restart.
 Discovery fails soft (expired/offline auth yields no entries and never blocks startup);
-without an auth file the integration is not registered at all.
+without an auth file the integration is not registered at all. It can run alongside
+HTTP `/models` discovery: the daemon merges both catalogs into `/model`.
 
 ## Optional: pin a default in settings.toml
 
