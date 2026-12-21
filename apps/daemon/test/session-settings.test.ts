@@ -25,7 +25,7 @@ mode = "${mode}"
 allow_tools = ["read_file", "grep"]
 deny_tools = ["shell"]
 `));
-    expect(result.approvalBaseline).toEqual({ mode, allowTools: ['read_file', 'grep'], denyTools: ['shell'] });
+    expect(result.approvalBaseline).toEqual({ mode, allowTools: ['read_file', 'grep'], denyTools: ['shell'], allowCriticalRemoval: false });
   });
 
   it('returns a fresh partial carrying only maxSteps and the full approval baseline', () => {
@@ -53,7 +53,7 @@ args = ["-y", "server-github"]
     expect(first).not.toBe(second);
     expect(first.maxSteps).toBe(200);
     expect(first.maxContextTokens).toBe(1_000_000);
-    expect(first.approvalBaseline).toEqual({ mode: 'ask', allowTools: ['read_file'], denyTools: ['shell'] });
+    expect(first.approvalBaseline).toEqual({ mode: 'ask', allowTools: ['read_file'], denyTools: ['shell'], allowCriticalRemoval: false });
     expect(Object.keys(first).sort()).toEqual(['approvalBaseline', 'maxContextTokens', 'maxSteps', 'pluginSettings']);
     expect(first.pluginSettings).toEqual({
       'memory-local': { mode: 'manual', useMemories: true, maxSectionChars: 12000, registerTools: true },

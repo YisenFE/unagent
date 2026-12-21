@@ -35,6 +35,10 @@ export interface SessionHostApproval {
   mode: SessionApprovalMode;
   allowTools?: readonly string[];
   denyTools?: readonly string[];
+  /** Shell OS-sandbox override for this ephemeral session. */
+  sandbox?: 'on' | 'off';
+  /** Structured-file root scope override for this ephemeral session. */
+  fsScope?: 'workspace' | 'full';
 }
 
 /**

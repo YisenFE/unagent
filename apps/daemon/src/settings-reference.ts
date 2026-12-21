@@ -137,8 +137,13 @@ export const SETTINGS_REFERENCE_TEMPLATE = `# ==================================
 # #   "ask"        - confirm EVERY tool call (safest).
 # #   "read-only"  - read-only tools (read/search/list/fetch) run without asking;
 # #                  write/exec tools still ask. This is the built-in default.
-# #   "allow-all"  - never ask; full access. This also lifts the OS sandbox for
-# #                  shell commands. Use only in trusted environments.
+# #   "allow-all"  - never ask; full access like Claude Code bypassPermissions:
+# #                  file tools and shell reach the whole machine as this user,
+# #                  and the shell OS sandbox is lifted. Recognized critical-path
+# #                  rm/rmdir (root, system directories, home, the working
+# #                  directory and its parents) still asks unless
+# #                  allow_critical_removal is true. Use only in trusted or
+# #                  isolated environments.
 # mode = "read-only"
 #
 # # Tool names that always run without asking, e.g. ["read_file", "grep", "glob"].
@@ -147,6 +152,28 @@ export const SETTINGS_REFERENCE_TEMPLATE = `# ==================================
 # # Tool names that are always denied. Deny wins over allow and over the mode.
 # # Example: deny shell entirely: ["shell", "shell_output", "shell_kill"]
 # deny_tools = []
+#
+# # Set true to also skip the critical-path rm/rmdir prompt under allow-all
+# # (Claude Code parity for CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS).
+# # Prefer the UNAGENT_ALLOW_CRITICAL_REMOVAL=1 launch env var for one-offs.
+# # allow_critical_removal = false
+#
+# # Isolation axis (orthogonal to mode). Recommended sandboxed yolo:
+# # set sandbox = "on" and fs_scope = "workspace" under mode = "allow-all".
+# # Omit both for whole-machine allow-all (Claude bare-metal default).
+# # sandbox: "on"|"off"; fs_scope: "workspace"|"full".
+
+
+# -----------------------------------------------------------------------------
+# 2b) SHELL SANDBOX
+# -----------------------------------------------------------------------------
+# OS shell isolation (macOS sandbox-exec / Linux bubblewrap; no native Windows).
+# Separate from approval mode: ask/read-only are sandboxed; allow-all is not
+# unless you set sandbox="on" above or use /approval sandbox on + fs workspace.
+# [sandbox]
+# mode = "auto"   # "auto" (error if no sandbox) | "off" (native shell)
+# network = false # outbound network for sandboxed commands
+# writable = []   # extra dirs writable besides cwd/tmp
 
 
 # =============================================================================

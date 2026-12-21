@@ -1,4 +1,4 @@
-import type { CallId, ExecContext, ShellCapability, Risk, SessionApprovalPolicy, SessionId, SpawnHandle, ToolCall, ToolDefinition, ToolResult, TurnId, Workspace } from '@unagent/contracts';
+import type { ApprovalGuard, CallId, ExecContext, ShellCapability, Risk, SessionApprovalPolicy, SessionId, SpawnHandle, ToolCall, ToolDefinition, ToolResult, TurnId, Workspace } from '@unagent/contracts';
 import { runWaterfall } from '../host/hooks.ts';
 import type { Scope } from '../host/scope.ts';
 import type { EventLog } from '../log/event-log.ts';
@@ -6,6 +6,8 @@ import type { MountTable } from '../mounts/table.ts';
 import { PLUGIN_CALL, PLUGIN_LOAD } from '../mounts/tools.ts';
 import { RUN_SCRIPT } from '../scripts/tool.ts';
 import { requestApproval } from './approval.ts';
+import { criticalGuardForCommand } from './critical-command.ts';
+import { isolationForMode } from './session-policy.ts';
 import { requestUserInput } from './user-input.ts';
 import { runAfterExecute, runBeforeApproval } from './stages.ts';
 
@@ -151,28 +153,49 @@ export class ToolPipeline {
     if (gate.deny !== null) return error('denied', `${gate.deny}; the call was not executed`);
     // Delegating to a child with another model or more tools always asks, even when `agent` is allowed for the session.
     const widens = loadsSaved || (this.options.teamTools.has(tool.name) && this.options.spawnRisk(call.args) === 'high');
-    // A script's declared read-only tool runs without asking, unless a gate raised its risk.
-    const granted = grant !== undefined && tool.annotations.readOnly === true && gate.risk === 'low' && !widens;
-    const denied = granted ? null : await this.approve(call, this.approvalTool(tool), widens ? 'high' : gate.risk, signal, widens);
+    // Critical-path deletion guards survive allow-all and session-wide allows.
+    const guard = this.guardFor(call, tool);
+    // A script's declared read-only tool runs without asking, unless a gate raised its risk or a guard applies.
+    const granted = grant !== undefined && tool.annotations.readOnly === true && gate.risk === 'low' && !widens && guard === undefined;
+    const denied = granted ? null : await this.approve(call, this.approvalTool(tool), widens ? 'high' : gate.risk, signal, widens, guard);
     if (denied !== null) return denied;
     if (signal.aborted) return NOT_EXECUTED;
     await this.options.log.append({ type: 'tool/started', callId: call.id });
     return this.execute(call, tool, turnId, signal);
   }
 
-  private async approve(call: ToolCall, tool: ToolDefinition, risk: Risk, signal: AbortSignal, widens = false): Promise<ToolResult | null> {
+  /** Resolves the shell sandbox and file scope from mode plus explicit overrides. */
+  private resolveIsolation(): { sandbox: 'on' | 'off'; useFullFs: boolean } {
+    const sessionPolicy = this.options.sessionPolicy();
+    const described = this.options.scope.tryGet('approver')?.describe?.();
+    return isolationForMode(sessionPolicy?.mode ?? described?.mode, {
+      sandbox: sessionPolicy?.sandbox ?? described?.sandbox,
+      fsScope: sessionPolicy?.fsScope ?? described?.fsScope,
+    });
+  }
+
+  private guardFor(call: ToolCall, tool: ToolDefinition): ApprovalGuard | undefined {
+    if (tool.name !== 'shell') return undefined;
+    const command = (call.args as { command?: unknown }).command;
+    if (typeof command !== 'string') return undefined;
+    return criticalGuardForCommand(command, { cwd: this.options.cwd }) ?? undefined;
+  }
+
+  private async approve(call: ToolCall, tool: ToolDefinition, risk: Risk, signal: AbortSignal, widens = false, guard?: ApprovalGuard): Promise<ToolResult | null> {
     // A gate that raised the risk makes the approver ask, even for a tool allowed for the session.
-    const raised = (risk === 'high' && tool.annotations.readOnly === true) || widens;
+    // A guard always asks: a session-wide "allow shell" must not silence later critical deletions.
+    const guarded = guard !== undefined;
+    const raised = (risk === 'high' && tool.annotations.readOnly === true) || widens || guarded;
     const allowKey = this.allowKeyOf(tool, call);
     if (this.allowedForSession.has(allowKey) && !raised) return null;
     const { scope, log, sessionId, approvalTimeoutMs, now } = this.options;
     const outcome = await requestApproval({
       log, sessionId, call, tool, signal, now, risk, approver: scope.tryGet('approver'), timeoutMs: approvalTimeoutMs,
-      session: this.options.sessionPolicy(),
+      session: this.options.sessionPolicy(), guard,
     });
     if (outcome.decision === 'allow') {
-      // "For this session" never extends to later spawns that widen capabilities.
-      if (outcome.scope === 'session' && !widens) this.allowedForSession.add(allowKey);
+      // "For this session" never extends to later spawns that widen capabilities or guarded calls.
+      if (outcome.scope === 'session' && !widens && !guarded) this.allowedForSession.add(allowKey);
       return null;
     }
     if (signal.aborted) return NOT_EXECUTED;
@@ -197,9 +220,10 @@ export class ToolPipeline {
 
   private async execute(call: ToolCall, tool: ToolDefinition, turnId: TurnId, signal: AbortSignal): Promise<ToolResult> {
     const { scope, log, sessionId, cwd, workspace } = this.options;
-    // Full access (allow-all) also lifts the OS sandbox, like Codex's full-access mode; every other mode keeps it.
-    const fullAccess = (this.options.sessionPolicy()?.mode ?? scope.tryGet('approver')?.describe?.().mode) === 'allow-all';
-    const sandbox = fullAccess ? 'off' as const : 'on' as const;
+    // The prompt axis (mode) and the isolation axis (sandbox / file scope) are
+    // independent, matching Claude Code's permission modes vs sandbox layers.
+    const { sandbox, useFullFs } = this.resolveIsolation();
+    const fs = useFullFs ? (workspace.fullFs ?? workspace.fs) : workspace.fs;
     const base = workspace.shell;
     const shell: ShellCapability = {
       exec: (command, options) => base.exec(command, { ...options, sandbox }),
@@ -215,7 +239,7 @@ export class ToolPipeline {
       askHuman: (request) => requestUserInput({
         log, sessionId, callId: call.id, request, signal, prompter: scope.tryGet('userInput'),
       }),
-      fs: workspace.fs,
+      fs,
       shell,
       storeImage: async ({ mediaType, bytes }) => {
         // Content-addressed blob: the ref only carries locator/metadata and is

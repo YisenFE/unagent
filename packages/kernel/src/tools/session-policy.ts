@@ -10,14 +10,46 @@ const toolList = (value: unknown, field: string): string[] => {
   return [...new Set(value as string[])];
 };
 
+const SANDBOX_STATES = ['on', 'off'] as const;
+const FS_SCOPES = ['workspace', 'full'] as const;
+
 /** Validates a policy from a plugin at run time; a tool in both lists stays only in denyTools. */
 export const normalizePolicy = (policy: SessionApprovalPolicy): SessionApprovalPolicy => {
   if (policy.mode !== undefined && !MODES.includes(policy.mode)) {
     throw new HarnessError('config_invalid', `session approval mode must be one of ${MODES.join(', ')}`);
   }
+  if (policy.sandbox !== undefined && !(SANDBOX_STATES as readonly string[]).includes(policy.sandbox)) {
+    throw new HarnessError('config_invalid', 'session approval sandbox must be one of on, off');
+  }
+  if (policy.fsScope !== undefined && !(FS_SCOPES as readonly string[]).includes(policy.fsScope)) {
+    throw new HarnessError('config_invalid', 'session approval fsScope must be one of workspace, full');
+  }
   const denyTools = toolList(policy.denyTools, 'denyTools');
   const allowTools = toolList(policy.allowTools, 'allowTools').filter((tool) => !denyTools.includes(tool));
-  return { ...(policy.mode === undefined ? {} : { mode: policy.mode }), allowTools, denyTools };
+  return {
+    ...(policy.mode === undefined ? {} : { mode: policy.mode }),
+    allowTools,
+    denyTools,
+    ...(policy.sandbox === undefined ? {} : { sandbox: policy.sandbox }),
+    ...(policy.fsScope === undefined ? {} : { fsScope: policy.fsScope }),
+  };
+};
+
+/** Shell/file isolation resolved from the prompt mode plus explicit overrides. */
+export interface IsolationChoice {
+  sandbox: 'on' | 'off';
+  useFullFs: boolean;
+}
+
+export const isolationForMode = (
+  mode: string | undefined,
+  overrides: { sandbox?: 'on' | 'off'; fsScope?: 'workspace' | 'full' },
+): IsolationChoice => {
+  const fullAccess = mode === 'allow-all';
+  const sandbox = overrides.sandbox ?? (fullAccess ? 'off' : 'on');
+  let useFullFs = fullAccess;
+  if (overrides.fsScope !== undefined) useFullFs = overrides.fsScope === 'full';
+  return { sandbox, useFullFs };
 };
 
 /** The override in effect after replaying a log: the last approval/policy-changed wins. */

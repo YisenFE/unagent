@@ -25,6 +25,10 @@ interface Waiting {
 
 const PLUGIN = 'approval-client';
 
+/** Safety guards force a client prompt unless the operator disabled them. */
+const guardRequiresPrompt = (config: ApprovalClientConfig, request: ApprovalRequest): boolean =>
+  request.guard !== undefined && config.allowCriticalRemoval !== true;
+
 /** Policy answer, or null when a client has to decide. */
 export const policyDecision = (config: ApprovalClientConfig, request: ApprovalRequest): ApprovalResponse | null => {
   const session = request.session;
@@ -32,6 +36,9 @@ export const policyDecision = (config: ApprovalClientConfig, request: ApprovalRe
   if (config.denyTools.includes(request.toolName) || session?.denyTools.includes(request.toolName) === true) {
     return { decision: 'deny', scope: 'once', by: `${PLUGIN}:deny-list` };
   }
+  // Safety guards survive allow-all and allow rules (Claude Code parity): the
+  // call falls through to the client unless the operator explicitly disabled it.
+  if (guardRequiresPrompt(config, request)) return null;
   // ask_human already presents the actual user decision UI and has no side effect.
   if (request.toolName === 'ask_human') return { decision: 'allow', scope: 'once', by: `${PLUGIN}:interactive-tool` };
   if (config.allowTools.includes(request.toolName) || session?.allowTools.includes(request.toolName) === true) {
@@ -60,7 +67,13 @@ export interface ApprovalHub {
 export const createApprovalHub = (): ApprovalHub => {
   const waiting = new Map<string, Waiting>();
   const approverFor = (config: ApprovalClientConfig): Approver => ({
-    describe: () => ({ mode: config.mode, allowTools: [...config.allowTools], denyTools: [...config.denyTools] }),
+    describe: () => ({
+      mode: config.mode,
+      allowTools: [...config.allowTools],
+      denyTools: [...config.denyTools],
+      ...(config.sandbox === undefined ? {} : { sandbox: config.sandbox }),
+      ...(config.fsScope === undefined ? {} : { fsScope: config.fsScope }),
+    }),
     request(request, signal) {
       const decided = policyDecision(config, request);
       if (decided !== null) return Promise.resolve(decided);
@@ -110,9 +123,34 @@ const readMode = (config: Record<string, unknown>): ApprovalMode => {
   return mode as ApprovalMode;
 };
 
+const readBool = (config: Record<string, unknown>, key: string): boolean | undefined => {
+  const value = config[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== 'boolean') throw new HarnessError('config_invalid', `${PLUGIN}: "${key}" must be a boolean`);
+  return value;
+};
+
+const readChoice = <T extends string>(config: Record<string, unknown>, key: string, choices: readonly T[]): T | undefined => {
+  const value = config[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || !choices.includes(value as T)) {
+    throw new HarnessError('config_invalid', `${PLUGIN}: "${key}" must be one of ${choices.join(', ')}`);
+  }
+  return value as T;
+};
+
 export const resolveApprovalConfig = (raw: unknown): ApprovalClientConfig => {
   const config = configObject(PLUGIN, raw);
-  return { mode: readMode(config), allowTools: readToolList(config, 'allowTools'), denyTools: readToolList(config, 'denyTools') };
+  const sandbox = readChoice(config, 'sandbox', ['on', 'off'] as const);
+  const fsScope = readChoice(config, 'fsScope', ['workspace', 'full'] as const);
+  return {
+    mode: readMode(config),
+    allowTools: readToolList(config, 'allowTools'),
+    denyTools: readToolList(config, 'denyTools'),
+    allowCriticalRemoval: readBool(config, 'allowCriticalRemoval') ?? false,
+    ...(sandbox === undefined ? {} : { sandbox }),
+    ...(fsScope === undefined ? {} : { fsScope }),
+  };
 };
 
 export const approvalClient = definePlugin<ApprovalClientConfig>({

@@ -2,7 +2,7 @@ import { chmod, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { SETTINGS_TEMPLATE, applyEnvOverrides, defaultProfile, loadSettings, parseSettings } from '../src/index.ts';
+import { SETTINGS_TEMPLATE, allowAllRootWarning, applyEnvOverrides, defaultProfile, loadSettings, parseSettings } from '../src/index.ts';
 import { DEFAULT_MEMORY_SETTINGS, readMemorySettings } from '../src/memory-settings.ts';
 
 const tempDir = async (): Promise<string> => mkdtemp(join(tmpdir(), 'unagent-settings-'));
@@ -31,7 +31,8 @@ describe('settings.toml', () => {
         config: { baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash', apiKey: 'sk-secret', headers: { 'x-team': 'a' }, reasoningEffort: 'max', thinking: 'enabled' },
       }],
       selectedModel: 'default',
-      approval: { mode: 'allow-all', allowTools: [], denyTools: ['shell'] },
+      approval: { mode: 'allow-all', allowTools: [], denyTools: ['shell'], allowCriticalRemoval: false },
+      sandbox: { mode: 'auto', network: false, writable: [] },
       memory: DEFAULT_MEMORY_SETTINGS,
     });
     // No [agent] table: the loop runs without a step limit.
@@ -47,7 +48,8 @@ describe('settings.toml', () => {
     expect(parse(MODEL)).toEqual({
       models: [{ name: 'default', plugin: 'model-openai-compat', description: '', contextWindow: 1_000_000, config: { baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash', apiKey: 'sk-secret' } }],
       selectedModel: 'default',
-      approval: { mode: 'read-only', allowTools: [], denyTools: [] },
+      approval: { mode: 'read-only', allowTools: [], denyTools: [], allowCriticalRemoval: false },
+      sandbox: { mode: 'auto', network: false, writable: [] },
       memory: DEFAULT_MEMORY_SETTINGS,
     });
   });
@@ -97,7 +99,8 @@ describe('settings.toml', () => {
     expect(loaded.settings).toEqual({
       models: [{ name: 'default', plugin: 'model-openai-compat', description: '', contextWindow: 500_000, config: { baseUrl: 'https://api.deepseek.com', model: 'deepseek-v4-pro', apiKey: 'sk-old', thinking: 'disabled' } }],
       selectedModel: 'default',
-      approval: { mode: 'ask', allowTools: [], denyTools: ['shell'] },
+      approval: { mode: 'ask', allowTools: [], denyTools: ['shell'], allowCriticalRemoval: false },
+      sandbox: { mode: 'auto', network: false, writable: [] },
       memory: DEFAULT_MEMORY_SETTINGS,
     });
     if (process.platform !== 'win32') expect((await stat(file)).mode & 0o777).toBe(0o600);
@@ -111,9 +114,45 @@ describe('settings.toml', () => {
     expect(applyEnvOverrides(settings, { UNAGENT_MODEL: 'deepseek-v4-pro', UNAGENT_API_KEY_ENV: 'DS_KEY' }).models[0]?.config).toEqual({
       baseUrl: 'https://api.deepseek.com', model: 'deepseek-v4-pro', apiKeyEnv: 'DS_KEY',
     });
+    expect(applyEnvOverrides(settings, { UNAGENT_ALLOW_CRITICAL_REMOVAL: '1' }).approval.allowCriticalRemoval).toBe(true);
+    expect(applyEnvOverrides(settings, { UNAGENT_ALLOW_CRITICAL_REMOVAL: 'false' }).approval.allowCriticalRemoval).toBe(false);
     expect(applyEnvOverrides(settings, {})).toEqual(settings);
   });
+
+  it('warns only when allow-all runs as root', () => {
+    expect(allowAllRootWarning(0, 'allow-all')).toContain('root');
+    expect(allowAllRootWarning(1000, 'allow-all')).toBeNull();
+    expect(allowAllRootWarning(0, 'ask')).toBeNull();
+    expect(allowAllRootWarning(undefined, 'allow-all')).toBeNull();
+  });
 });
+
+it('parses [sandbox] defaults, overrides and validation', () => {
+    expect(parse(MODEL).sandbox).toEqual({ mode: 'auto', network: false, writable: [] });
+    const custom = parse(`${MODEL}
+[sandbox]
+mode = "off"
+network = true
+writable = ["/tmp/x", "/data/w"]
+`);
+    expect(custom.sandbox).toEqual({ mode: 'off', network: true, writable: ['/tmp/x', '/data/w'] });
+    expect(() => parse(`${MODEL}[sandbox]\nmode = "nope"\n`)).toThrow(/sandbox.mode/);
+    expect(() => parse(`${MODEL}[sandbox]\nnetwork = "yes"\n`)).toThrow(/sandbox.network/);
+  });
+
+it('parses persistent approval sandbox/fs_scope isolation overrides', () => {
+    expect(parse(MODEL).approval.sandbox).toBeUndefined();
+    expect(parse(MODEL).approval.fsScope).toBeUndefined();
+    const locked = parse(`${MODEL}
+[approval]
+mode = "allow-all"
+sandbox = "on"
+fs_scope = "workspace"
+`);
+    expect(locked.approval).toMatchObject({ mode: 'allow-all', sandbox: 'on', fsScope: 'workspace' });
+    expect(() => parse(`${MODEL}[approval]\nsandbox = "maybe"\n`)).toThrow(/approval\.sandbox/);
+    expect(() => parse(`${MODEL}[approval]\nfs_scope = "root"\n`)).toThrow(/approval\.fs_scope/);
+  });
 
 describe('[memory] settings', () => {
   it('fills every default when [memory] is absent', () => {

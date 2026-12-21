@@ -1,4 +1,4 @@
-import type { ApprovalDecision, ApprovalScope, Approver, Risk, SessionApprovalPolicy, SessionId, ToolCall, ToolDefinition } from '@unagent/contracts';
+import type { ApprovalDecision, ApprovalGuard, ApprovalScope, Approver, Risk, SessionApprovalPolicy, SessionId, ToolCall, ToolDefinition } from '@unagent/contracts';
 import type { EventLog } from '../log/event-log.ts';
 import { newRequestId } from '../ids.ts';
 
@@ -21,6 +21,8 @@ interface ApprovalInput {
   risk: Risk;
   /** The user's override for this session, passed to the approver. */
   session: SessionApprovalPolicy | null;
+  /** Kernel-computed safety guard forcing a prompt under allow-all. */
+  guard?: ApprovalGuard;
 }
 
 /**
@@ -34,7 +36,7 @@ export const requestApproval = async (input: ApprovalInput): Promise<ApprovalOut
   // answer or turn interrupt only.
   const expiresAt = input.timeoutMs > 0 ? input.now() + input.timeoutMs : null;
   const { risk } = input;
-  await log.append({ type: 'approval/requested', requestId, callId: call.id, name: tool.name, args: call.args, risk, expiresAt });
+  await log.append({ type: 'approval/requested', requestId, callId: call.id, name: tool.name, args: call.args, risk, expiresAt, ...(input.guard === undefined ? {} : { guard: input.guard }) });
   const outcome = await decide(input, { requestId, expiresAt, risk });
   await log.append({ type: 'approval/resolved', requestId, callId: call.id, ...outcome });
   return outcome;
@@ -73,6 +75,7 @@ const decide = async (
       risk: request.risk,
       expiresAt: request.expiresAt,
       ...(input.session === null ? {} : { session: input.session }),
+      ...(input.guard === undefined ? {} : { guard: input.guard }),
     }, controller.signal)
     .then(
       (response): ApprovalOutcome => ({ decision: response.decision, scope: response.scope, by: response.by }),

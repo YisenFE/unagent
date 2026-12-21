@@ -19,6 +19,8 @@ export interface Settings {
   /** `[selected_model] reasoning_effort`: the effort fresh top-level sessions start with. */
   selectedEffort?: string;
   approval: ApprovalClientConfig;
+  /** `[sandbox]` OS shell isolation defaults. */
+  sandbox: SandboxSettings;
   /** `[memory]` local memory extraction/consolidation; defaults filled when absent; see memory-settings.ts. */
   memory: MemorySettings;
   /** `[capabilities]` and `[presets]` a collaborating agent may be composed from; see agent-settings.ts. */
@@ -57,6 +59,7 @@ export interface ModelSettings {
 export { DEFAULT_CONTEXT_WINDOW };
 
 import { DEFAULT_VALUES, SETTINGS_TEMPLATE, renderSettings, type TemplateValues } from './settings-template.ts';
+import { DEFAULT_SANDBOX_SETTINGS, parseSandboxSettings, type SandboxSettings } from './sandbox-settings.ts';
 
 export { SETTINGS_TEMPLATE, renderSettings, type TemplateValues };
 
@@ -131,17 +134,40 @@ const readModel = (file: string, raw: unknown): ModelSettings => {
   };
 };
 
-const FIELD_NAMES: Record<string, string> = { '"allowTools"': 'allow_tools', '"denyTools"': 'deny_tools', '"mode"': 'mode' };
+const FIELD_NAMES: Record<string, string> = {
+  '"allowTools"': 'allow_tools',
+  '"denyTools"': 'deny_tools',
+  '"mode"': 'mode',
+  '"fsScope"': 'fs_scope',
+  '"sandbox"': 'sandbox',
+};
 
 /** Approval policy; validated by the approval-client plugin so the rules live in one place. */
 const readApproval = (file: string, raw: unknown): Settings['approval'] => {
   const table = raw === undefined ? {} : readTable(file, raw, 'approval');
   try {
-    return resolveApprovalConfig({ mode: table.mode, allowTools: table.allow_tools, denyTools: table.deny_tools });
+    return resolveApprovalConfig({
+      mode: table.mode,
+      allowTools: table.allow_tools,
+      denyTools: table.deny_tools,
+      allowCriticalRemoval: table.allow_critical_removal,
+      sandbox: table.sandbox,
+      fsScope: table.fs_scope,
+    });
   } catch (error) {
     if (!isHarnessError(error)) throw error;
-    const message = error.message.replace(/^approval-client: /, '').replace(/"(allowTools|denyTools|mode)"/, (name) => FIELD_NAMES[name] ?? name);
+    const message = error.message.replace(/^approval-client: /, '').replace(/"(allowTools|denyTools|mode|sandbox|fsScope)"/, (name) => FIELD_NAMES[name] ?? name);
     return fail(file, `approval.${message}`);
+  }
+};
+
+const readSandbox = (file: string, raw: unknown): SandboxSettings => {
+  if (raw === undefined) return { ...DEFAULT_SANDBOX_SETTINGS };
+  try {
+    return parseSandboxSettings(readTable(file, raw, 'sandbox'));
+  } catch (error) {
+    if (isHarnessError(error)) fail(file, error.message);
+    throw error;
   }
 };
 
@@ -206,7 +232,7 @@ export const parseSettings = (file: string, text: string, env: NodeJS.ProcessEnv
   const mcp = readMcpServers(file, root.mcp, env);
   const memory = readMemorySettings(file, root.memory);
   return {
-    models, selectedModel, ...(selectedEffort === undefined ? {} : { selectedEffort }), approval: readApproval(file, root.approval), memory,
+    models, selectedModel, ...(selectedEffort === undefined ? {} : { selectedEffort }), approval: readApproval(file, root.approval), sandbox: readSandbox(file, root.sandbox), memory,
     ...(agents === undefined ? {} : { agents }),
     ...(maxSteps === undefined ? {} : { maxSteps }),
     ...(maxScriptCalls === undefined ? {} : { maxScriptCalls }),
@@ -230,7 +256,11 @@ export const applyEnvOverrides = (settings: Settings, env: NodeJS.ProcessEnv): S
     }
     return { ...entry, config };
   });
-  return { ...settings, models };
+  const approval = { ...settings.approval };
+  const criticalEnv = env.UNAGENT_ALLOW_CRITICAL_REMOVAL;
+  if (criticalEnv === '1' || criticalEnv === 'true') approval.allowCriticalRemoval = true;
+  else if (criticalEnv === '0' || criticalEnv === 'false') approval.allowCriticalRemoval = false;
+  return { ...settings, models, approval };
 };
 
 export type LoadResult =
@@ -298,6 +328,14 @@ const createSettings = async (file: string): Promise<{ converted: string | null 
   return { converted: values === null ? null : legacyFile };
 };
 
+/** Advisory warning when allow-all runs as root (Claude Code refuses this outright; we warn and confirm in the TUI). */
+export const allowAllRootWarning = (uid: number | undefined, mode: string): string | null => {
+  if (mode === 'allow-all' && uid === 0) {
+    return 'running as root with approval.mode "allow-all": the agent has unrestricted root access; prefer a non-root user or an isolated container/VM';
+  }
+  return null;
+};
+
 /**
  * Reads settings.toml. When it does not exist, converts an earlier
  * settings.json (left in place, no longer read) or writes the template;
@@ -314,7 +352,10 @@ export const loadSettings = async (file: string): Promise<LoadResult> => {
   }
   const settings = parseSettings(file, text);
   if (settings.approval.mode === 'allow-all') {
-    warnings.push('approval.mode is "allow-all": every tool call (including shell and write_file) runs without asking');
+    warnings.push('approval.mode is "allow-all": tool calls run without asking and file tools/shell run with full user access (no workspace or OS sandbox confinement); critical-path rm/rmdir still asks unless allow_critical_removal is true');
+    const uid = process.platform === 'win32' || typeof process.getuid !== 'function' ? undefined : process.getuid();
+    const rootWarning = allowAllRootWarning(uid, settings.approval.mode);
+    if (rootWarning !== null) warnings.push(rootWarning);
   }
   // POSIX permission bits are meaningful and enforced here. On Windows the
   // mode bits are emulated from the read-only attribute and always look

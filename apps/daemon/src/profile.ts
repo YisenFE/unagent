@@ -195,7 +195,7 @@ export const defaultProfile = (dataDir: string, settings: Settings): PluginEntry
   { plugin: loopDefault, ...(settings.maxSteps === undefined ? {} : { config: { maxSteps: settings.maxSteps } }) },
   // Compaction context: same full-history projection as context-default until /compact writes a checkpoint.
   { plugin: compaction },
-  { plugin: workspaceLocal },
+  { plugin: workspaceLocal, config: settings.sandbox },
   { plugin: promptDefault, config: { home: dataDir } },
   // Global tool registration is off: the plugin's session/ready hook registers
   // memory tools per session from the fresh register_tools setting (via
