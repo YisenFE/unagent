@@ -16,9 +16,9 @@ export const GLOBAL_SKILLS_DIR = 'skills';
 /** Absolute root of user-global skills for the plugin's unAgent home. */
 export const globalSkillsRoot = (home: string): string => join(home, GLOBAL_SKILLS_DIR);
 
-/** Scans `<home>/skills`: a direct SKILL.md or one folder per skill. */
+/** Scans `<home>/skills`: a direct SKILL.md or one folder per skill, which may be a symlink to a folder kept elsewhere. */
 export const discoverGlobalSkills = async (home: string): Promise<Skill[]> =>
-  scanSkillConvention(home, GLOBAL_SKILLS_DIR, 'user');
+  scanSkillConvention(home, GLOBAL_SKILLS_DIR, 'user', { followLinks: true });
 
 /** Registers user-global skills as session commands; failures are skipped. */
 export const registerGlobalSkills = async (

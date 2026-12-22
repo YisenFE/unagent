@@ -57,8 +57,21 @@ export const readScopedSkill = async (skillDir: string, prefix: string): Promise
   };
 };
 
-/** Scan one convention directory: a direct SKILL.md or one folder per skill. Symlinked folders are not followed. */
-export const scanSkillConvention = async (base: string, entry: string, prefix: string): Promise<Skill[]> => {
+export interface SkillScanOptions {
+  /**
+   * Accept skill folders that are symlinks. Only for directories the user owns:
+   * in a project the repository's author controls where a link points.
+   */
+  followLinks?: boolean;
+}
+
+/** Scan one convention directory: a direct SKILL.md or one folder per skill. Symlinked folders are skipped unless `followLinks` is set. */
+export const scanSkillConvention = async (
+  base: string,
+  entry: string,
+  prefix: string,
+  options: SkillScanOptions = {},
+): Promise<Skill[]> => {
   const dir = resolve(base, entry);
   if (!(await isDir(dir))) return [];
   const out: Skill[] = [];
@@ -66,8 +79,10 @@ export const scanSkillConvention = async (base: string, entry: string, prefix: s
   if (direct) out.push(direct);
   const children = await readdir(dir, { withFileTypes: true }).catch(() => []);
   for (const child of children) {
-    if (!child.isDirectory()) continue;
-    const skill = await readScopedSkill(join(dir, child.name), prefix);
+    const path = join(dir, child.name);
+    const linked = options.followLinks === true && child.isSymbolicLink() && (await isDir(path));
+    if (!child.isDirectory() && !linked) continue;
+    const skill = await readScopedSkill(path, prefix);
     if (skill) out.push(skill);
   }
   return out;
