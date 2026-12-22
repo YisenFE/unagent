@@ -184,21 +184,35 @@ export const discoveryPluginEntries = (dataDir: string, settings: Settings): Plu
   const providers = (settings.providers ?? []).filter((entry) => entry.discover && modelSwitchFamily(entry.plugin) === httpPlugin);
   const entries = discoverySourceEntries(dataDir, providers);
 
-  // Auto-detect a Codex subscription login: any local `codex login` state makes
-  // the full account catalog available in /model with zero settings. An explicit
-  // [models.*] codex entry can override authFile/baseUrl. The source fails soft
-  // (expired/offline auth yields no entries) and is omitted entirely when no
-  // auth file exists, so users without Codex see no change. With `[codex]
-  // auto_detect = false` only an explicit [models.*] or [providers.*] entry counts.
-  const codex = (settings.models ?? []).find((entry) => entry.plugin === 'model-codex-subscription');
-  const codexAuthFile = codex ? (codex.config as Record<string, unknown>).authFile : undefined;
-  const hasCodexLogin = typeof codexAuthFile === 'string'
-    ? existsSync(codexAuthFile)
-    : existsSync(defaultCodexAuthPath());
-  const mayUseLogin = settings.codexAutoDetect !== false
-    || (settings.providers ?? []).some((entry) => entry.plugin === modelCodexSubscription.name);
-  if (codex || (hasCodexLogin && mayUseLogin)) {
-    const cfg = (codex?.config ?? {}) as Record<string, unknown>;
+  // Codex catalog source (`/codex/models`) registration.
+  //
+  // Default (auto_detect on): any local `codex login` state makes the full
+  // account catalog available in /model with zero settings. The source fails
+  // soft (expired/offline auth yields no entries) and is omitted when no auth
+  // file exists, so users without Codex see no change.
+  //
+  // `[codex] auto_detect = false`: the login file is never probed and nothing
+  // is auto-injected; only an explicit hand-written [models.*] codex table or
+  // [providers.*] codex endpoint registers the source. A Codex entry synthesized
+  // from a persisted `[selected_model] provider = "codex"` pair has `source`
+  // set and is selection-only (e.g. the legacy opt-out compatibility fallback),
+  // so it must not register discovery on its own.
+  const codexModel = (settings.models ?? []).find((entry) => entry.plugin === modelCodexSubscription.name);
+  const explicitCodexModel = (settings.models ?? []).some(
+    (entry) => entry.plugin === modelCodexSubscription.name && entry.source === undefined,
+  );
+  const explicitCodexProvider = (settings.providers ?? []).some(
+    (entry) => entry.plugin === modelCodexSubscription.name,
+  );
+  let hasCodexLogin = false;
+  if (settings.codexAutoDetect !== false) {
+    const codexAuthFile = codexModel ? (codexModel.config as Record<string, unknown>).authFile : undefined;
+    hasCodexLogin = typeof codexAuthFile === 'string'
+      ? existsSync(codexAuthFile)
+      : existsSync(defaultCodexAuthPath());
+  }
+  if (explicitCodexModel || explicitCodexProvider || hasCodexLogin) {
+    const cfg = (codexModel?.config ?? {}) as Record<string, unknown>;
     entries.push({
       plugin: codexModelSource as unknown as PluginDefinition<unknown>,
       config: {

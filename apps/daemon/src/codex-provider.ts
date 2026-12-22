@@ -1,23 +1,46 @@
 import { existsSync } from 'node:fs';
 import { HarnessError } from '@unagent/contracts';
 import { CODEX_DEFAULT_BASE_URL, DEFAULT_CODEX_MODEL, defaultCodexAuthPath } from '@unagent/plugin-model-codex-subscription';
+import type { ProviderEntry } from './provider-settings.ts';
 
 export const CODEX_PROVIDER_NAME = 'codex';
 
 export const hasCodexLogin = (env: NodeJS.ProcessEnv = process.env): boolean => existsSync(defaultCodexAuthPath(env));
 
 /**
- * `[codex] auto_detect`: false ignores a local `codex login` unless the file
- * configures Codex itself. Anything but a boolean is rejected, so a typo never
- * leaves detection on for someone who meant to turn it off.
+ * The built-in Codex endpoint every persisted `provider = "codex"` selection
+ * resolves to. It is a selection-only fallback: it is never written into
+ * `settings.providers`, so it neither registers the Codex catalog source nor
+ * probes the login file. Explicit `[providers.codex]` tables replace it.
+ */
+export const builtinCodexProvider: ProviderEntry = {
+  name: CODEX_PROVIDER_NAME,
+  plugin: 'model-codex-subscription',
+  baseUrl: CODEX_DEFAULT_BASE_URL,
+  discover: false,
+};
+
+const failCodex = (file: string, message: string): never => {
+  throw new HarnessError('config_invalid', `${file}: ${message}`);
+};
+
+/**
+ * Parses `[codex]`. Only `auto_detect` is accepted, and it must be a boolean:
+ * a typo in the key (e.g. `auto_detecte = false`) or value is rejected instead
+ * of being silently ignored, so an operator can never believe detection is off
+ * while it stays on. Absent `[codex]` means detection is enabled.
  */
 const readCodexAutoDetect = (file: string, raw: unknown): boolean => {
   if (raw === undefined) return true;
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new HarnessError('config_invalid', `${file}: [codex] must be a table`);
-  const value = (raw as Record<string, unknown>).auto_detect;
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) failCodex(file, '[codex] must be a table');
+  const table = raw as Record<string, unknown>;
+  for (const key of Object.keys(table)) {
+    if (key !== 'auto_detect') failCodex(file, `[codex].${key} is not a known key (expected only "auto_detect")`);
+  }
+  const value = table.auto_detect;
   if (value === undefined) return true;
-  if (typeof value !== 'boolean') throw new HarnessError('config_invalid', `${file}: codex.auto_detect must be true or false`);
-  return value;
+  if (typeof value !== 'boolean') failCodex(file, 'codex.auto_detect must be true or false');
+  return value as boolean;
 };
 
 /**
@@ -56,7 +79,7 @@ export const injectAutoCodexProvider = (root: Record<string, unknown>, env: Node
 };
 
 export interface CodexDetection {
-  /** `[codex] auto_detect = false`: a local Codex login is used only when Codex is configured explicitly. Absent means detect. */
+  /** `[codex] auto_detect = false`: a local Codex login is ignored unless Codex is configured explicitly. Absent means detect. */
   codexAutoDetect?: false;
 }
 

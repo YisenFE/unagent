@@ -38,6 +38,19 @@ Discovery fails soft (expired/offline auth yields no entries and never blocks st
 without an auth file the integration is not registered at all. It can run alongside
 HTTP `/models` discovery: the daemon merges both catalogs into `/model`.
 
+## Opt out of automatic detection
+
+Set `[codex] auto_detect = false` in `settings.toml` to ignore a local Codex
+login entirely: no provider is injected and the account catalog is not probed,
+even when `auth.json` exists. Explicit `[models.codex]` and `[providers.codex]`
+tables still work. A `[codex]` table accepts only the boolean `auto_detect`
+key; unknown keys or non-boolean values are rejected as `config_invalid`.
+
+A selection an older build persisted as `[selected_model] provider = "codex"`
+keeps resolving to the built-in Codex endpoint after opting out (selection
+resolution only; it does not re-enable login discovery), so the daemon does not
+fall back to setup mode.
+
 ## Optional: pin a default in settings.toml
 
 Add this only to force the default model or override `auth_file`/`base_url`:

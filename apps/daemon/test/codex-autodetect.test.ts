@@ -2,8 +2,9 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Scope, loadPlugins } from '@unagent/kernel';
+import { CODEX_DEFAULT_BASE_URL } from '@unagent/plugin-model-codex-subscription';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { discoveryPluginEntries } from '../src/profile.ts';
+import { defaultProfile, discoveryPluginEntries } from '../src/profile.ts';
 import { createModelDiscovery, createSessionModelResolver } from '../src/session-models.ts';
 import { createSessionCatalogResolver } from '../src/session-catalog.ts';
 import { writeSelectedModel } from '../src/settings-write.ts';
@@ -169,5 +170,135 @@ model = "${id}"
       fetchMock.mockRestore();
       await root.dispose();
     }
+  });
+
+  it('resolves a legacy persisted codex selection under auto_detect=false without login discovery', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'codex-compat-')); dirs.push(dir);
+    // The login file exists, but opt-out must ignore it for discovery.
+    await writeFile(join(dir, 'auth.json'), JSON.stringify({ tokens: { access_token: 'x', refresh_token: 'r' } }));
+    process.env.CODEX_HOME = dir;
+    const id = 'gpt-5.6-sol';
+    const toml = `[codex]
+auto_detect = false
+[selected_model]
+provider = "codex"
+model = "${id}"
+`;
+    const parsed = parseSettings('/tmp/settings.toml', toml, process.env);
+    expect(parsed.codexAutoDetect).toBe(false);
+    expect(parsed.selectedModel).toBe(`codex/${id}`);
+    // The selection-only fallback must not appear as a configured provider.
+    expect(parsed.providers).toBeUndefined();
+    expect(parsed.models.some((m) => m.name === `codex/${id}`
+      && m.plugin === 'model-codex-subscription'
+      && m.source?.provider === 'codex'
+      && m.source.model === id)).toBe(true);
+
+    // The profile builds and pins the main model to the built-in Codex plugin.
+    const profile = defaultProfile('/data', parsed);
+    const mainCodex = profile.filter((entry) => entry.plugin.name === 'model-codex-subscription');
+    expect(mainCodex).toHaveLength(1);
+    expect(mainCodex[0]?.config).toMatchObject({ model: id, baseUrl: CODEX_DEFAULT_BASE_URL });
+    // Selection resolution only: even with auth.json present, no catalog source.
+    expect(discoveryPluginEntries('/data', parsed).some((entry) => entry.plugin.name === 'model-codex-source')).toBe(false);
+
+    // The main model plugin resolves its config and loads without discovery.
+    const scope = new Scope('compat');
+    try {
+      await loadPlugins(scope, mainCodex);
+      expect(scope.tryGet('model')).toBeDefined();
+    } finally {
+      await scope.dispose();
+    }
+
+    // loadSettings must succeed (the boot path would otherwise fall back to setup mode).
+    const file = join(dir, 'settings.toml');
+    await writeFile(file, toml);
+    const loaded = await loadSettings(file);
+    expect(loaded.status).toBe('loaded');
+    if (loaded.status !== 'loaded') throw new Error('expected settings to load, not setup mode');
+    expect(loaded.settings.selectedModel).toBe(`codex/${id}`);
+
+    // A fresh session keeps the persisted choice and performs no discovery fetch.
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('no discovery request expected'));
+    const root = new Scope('compat-session');
+    try {
+      const resolver = createSessionModelResolver(file, dir);
+      const resolved = await resolver({ scope: root.fork('new'), isNew: true });
+      expect(resolved?.defaultModel).toBe(`codex/${id}`);
+      expect(resolved?.directory.list().map((choice) => choice.name)).toContain(`codex/${id}`);
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      fetchMock.mockRestore();
+      await root.dispose();
+    }
+  });
+
+  it('keeps an explicit [models.codex] entry usable under auto_detect=false', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'codex-explicit-model-')); dirs.push(dir);
+    await writeFile(join(dir, 'auth.json'), JSON.stringify({ tokens: { access_token: 'x' } }));
+    process.env.CODEX_HOME = dir;
+    const toml = `[codex]
+auto_detect = false
+[models.codex]
+plugin = "model-codex-subscription"
+model = "gpt-5.6-sol"
+[selected_model]
+name = "codex"
+`;
+    const parsed = parseSettings('/tmp/settings.toml', toml, process.env);
+    expect(parsed.selectedModel).toBe('codex');
+    const profile = defaultProfile('/data', parsed);
+    const mainCodex = profile.filter((entry) => entry.plugin.name === 'model-codex-subscription');
+    expect(mainCodex).toHaveLength(1);
+    expect(mainCodex[0]?.config).toMatchObject({ model: 'gpt-5.6-sol' });
+    // Explicit configuration opts the Codex catalog source back in.
+    expect(discoveryPluginEntries('/data', parsed).some((entry) => entry.plugin.name === 'model-codex-source')).toBe(true);
+
+    const scope = new Scope('explicit-model');
+    try {
+      await loadPlugins(scope, mainCodex);
+      expect(scope.tryGet('model')).toBeDefined();
+    } finally {
+      await scope.dispose();
+    }
+  });
+
+  it('registers no codex source under auto_detect=false with no explicit codex config', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'codex-none-')); dirs.push(dir);
+    await writeFile(join(dir, 'auth.json'), JSON.stringify({ tokens: { access_token: 'x' } }));
+    process.env.CODEX_HOME = dir;
+    const parsed = parseSettings('/tmp/settings.toml', `[codex]
+auto_detect = false
+[models.main]
+base_url = "https://main.example/v1"
+api_key = "sk-test"
+model = "main"
+[selected_model]
+name = "main"
+`, process.env);
+    expect(parsed.providers).toBeUndefined();
+    expect(discoveryPluginEntries('/data', parsed).some((entry) => entry.plugin.name === 'model-codex-source')).toBe(false);
+  });
+
+  it('rejects unknown [codex] keys and non-boolean auto_detect values', () => {
+    expect(() => parseSettings('/tmp/settings.toml', '[codex]\nauto_detecte = false\n', process.env))
+      .toThrow('[codex].auto_detecte is not a known key');
+    expect(() => parseSettings('/tmp/settings.toml', '[codex]\nauto_detect = "no"\n', process.env))
+      .toThrow('codex.auto_detect must be true or false');
+    expect(() => parseSettings('/tmp/settings.toml', '[codex]\nauto_detect = 1\n', process.env))
+      .toThrow('codex.auto_detect must be true or false');
+    expect(() => parseSettings('/tmp/settings.toml', 'codex = "off"\n', process.env))
+      .toThrow('[codex] must be a table');
+    // An empty [codex] table is valid and keeps detection on by default.
+    const parsed = parseSettings('/tmp/settings.toml', `[codex]
+[models.main]
+base_url = "https://main.example/v1"
+api_key = "sk-test"
+model = "main"
+[selected_model]
+name = "main"
+`, process.env);
+    expect(parsed.codexAutoDetect).toBeUndefined();
   });
 });

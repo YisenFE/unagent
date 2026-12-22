@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { HarnessError, isHarnessError } from '@unagent/contracts';
 import { resolveApprovalConfig, type ApprovalClientConfig } from '@unagent/plugin-approval-client';
 import { TomlError, parse } from 'smol-toml';
-import { applyCodexDetection, hasCodexLogin, type CodexDetection } from './codex-provider.ts';
+import { applyCodexDetection, builtinCodexProvider, hasCodexLogin, type CodexDetection } from './codex-provider.ts';
 import { allowAllRootWarning } from './root-warning.ts';
 import { BUILTIN_PLUGINS } from './profile.ts';
 import { readAgentLimits } from './agent-limits-settings.ts';
@@ -210,7 +210,10 @@ export const parseSettings = (file: string, text: string, env: NodeJS.ProcessEnv
   const codexDetection = applyCodexDetection(file, root, env);
   rejectOldSubagents(file, root.subagents);
   const legacy = root.model === undefined ? undefined : legacyEntry(readModel(file, root.model));
-  const { models, selectedModel, selectedEffort, providers } = readModels(file, root, BUILTIN_PLUGINS, legacy);
+  // Opt-out still lets a selection persisted by an older version resolve to the
+  // built-in Codex endpoint (selection only; no login discovery).
+  const virtualProviders = codexDetection.codexAutoDetect === false ? [builtinCodexProvider] : [];
+  const { models, selectedModel, selectedEffort, providers } = readModels(file, root, BUILTIN_PLUGINS, legacy, virtualProviders);
   const agents = readAgentExtras(file, root, BUILTIN_PLUGINS);
   const agentLimits = readAgentLimits(file, root.agent);
   const steer = readSteerSettings(file, root.steer);

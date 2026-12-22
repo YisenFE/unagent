@@ -127,9 +127,9 @@ export const SETTINGS_REFERENCE_TEMPLATE = `# ==================================
 # # reasoning_effort = "high"
 # [selected_model]
 # name = "codex"
-# Any local codex login also adds its models to /model and start_agent. To opt out:
+# A local codex login adds its account models to /model and start_agent. To opt out:
 # [codex]
-# auto_detect = false
+# auto_detect = false  # strict: unknown [codex] keys or non-boolean values are config errors
 
 # One-off overrides without editing this file (override the SELECTED model):
 #   UNAGENT_MODEL_BASE_URL  - override base_url
