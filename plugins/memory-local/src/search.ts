@@ -31,6 +31,8 @@ export const scoreEntry = (entry: MemoryEntry, query: string): SearchHit => {
     const lower = field.text.toLowerCase();
     if (raw.trim().length >= 2 && lower.includes(raw.trim())) score += field.weight * 2.5;
   }
+  // Status and use only order entries that match; on their own they are not a match.
+  if (score === 0) return { entry, score, matches: [] };
   if (entry.status === 'active') score += 0.2;
   if (entry.lastUsedAt) score += 0.1;
   score += Math.min(entry.useCount, 10) * 0.03;

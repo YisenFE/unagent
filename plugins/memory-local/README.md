@@ -104,6 +104,8 @@ checks each switch independently. Manual `/memory extract` and
 
 - Prompt-injected memory is labelled as historical data, not instructions.
 - `memory_read` and `memory_search` are read-only.
+- `memory_search` returns only entries that match the query, best first; status and
+  use count only order them. `limit` can lower the configured `searchMaxResults`.
 - `memory_save` is a normal write tool and goes through tool approval.
 - `memory_forget` is marked destructive.
 - Reads and deletes by ID are scope-checked against the current cwd: user
