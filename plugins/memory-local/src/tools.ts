@@ -124,7 +124,7 @@ export const createMemorySearchTool = (deps: ToolDeps): ToolDefinition => ({
       const hits = searchEntries(scoped, {
         query,
         includeArchived: boolFrom(input, 'includeArchived') ?? false,
-        limit: deps.config.searchMaxResults,
+        limit: Math.min(numberFrom(input, 'limit') ?? deps.config.searchMaxResults, deps.config.searchMaxResults),
       });
       return { status: 'ok', output: { query, count: hits.length, results: hits.map((hit) => ({ score: hit.score, matches: hit.matches, entry: entryJson(hit.entry) })) } };
     } catch (error) {
