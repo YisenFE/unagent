@@ -46,6 +46,8 @@ export interface TreeDeps {
   compositionOf(id: SessionId): Composition | null;
   /** Tools of the default profile, the base of every composed agent. */
   baseTools(): string[];
+  /** Tools a session runs without; the agents it starts do too. */
+  disabledToolsOf(id: SessionId): readonly string[];
   /** Clock for background-task timestamps. */
   now?: () => number;
 }
@@ -78,7 +80,7 @@ export class AgentTree {
     const port: BackgroundTreePort = {
       reserveTeamSlot: (parent) => this.reserveSlot(parent),
       usedTeamNames: (root) => this.usedNames(root),
-      baseTools: () => this.deps.baseTools(),
+      agentTools: (parent, composition) => this.agentTools(parent, composition),
       compositionOf: (id) => this.deps.compositionOf(id),
       launchBackground: (parent, callId, plan, signal, registered) => this.launchRun(parent, callId, plan, signal, registered),
       closeChild: (id, by, reason) => this.close(id, by, reason),
@@ -275,11 +277,17 @@ export class AgentTree {
     const slot = this.reserveSlot(parent);
     try {
       const names = this.usedNames(slot.root);
-      const plan = await planChild(parent, spec, names, composition, [...this.deps.baseTools(), ...catalog.toolsOf(composition)], 'agent', (name) => names.add(name));
+      const plan = await planChild(parent, spec, names, composition, this.agentTools(parent, composition), 'agent', (name) => names.add(name));
       return await this.launch(parent, callId, plan, signal, slot.release);
     } finally {
       slot.release();
     }
+  }
+
+  /** What a composed agent may pick from: the default profile's tools plus its composition's, without those its launcher runs without. */
+  private agentTools(parent: Session, composition: Composition): string[] {
+    const disabled = new Set(this.deps.disabledToolsOf(parent.id));
+    return [...this.deps.baseTools(), ...parent.catalog.toolsOf(composition)].filter((name) => !disabled.has(name));
   }
 
   private async launch(parent: Session, callId: CallId, plan: ChildPlan, signal: AbortSignal, registered: () => void): Promise<ChildSession> {

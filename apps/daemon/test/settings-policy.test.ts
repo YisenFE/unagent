@@ -42,6 +42,12 @@ base_url = "https://example.test"
     expect(restartRequiredSettingsText(changed)).toBe(restartRequiredSettingsText(base));
   });
 
+  it('ignores disabled_tools changes because they apply to new sessions', () => {
+    const changed = base.replace('[agent]\nmax_steps = 12', '[agent]\nmax_steps = 12\ndisabled_tools = ["channel_open"]');
+    expect(changed).not.toBe(base);
+    expect(restartRequiredSettingsText(changed)).toBe(restartRequiredSettingsText(base));
+  });
+
   it('ignores default_presentation changes because they apply to new sessions', () => {
     const withDefault = base.replace('[agent]\nmax_steps = 12', '[agent]\nmax_steps = 12\ndefault_presentation = "native"');
     const changed = base.replace('[agent]\nmax_steps = 12', '[agent]\nmax_steps = 12\ndefault_presentation = "code"');

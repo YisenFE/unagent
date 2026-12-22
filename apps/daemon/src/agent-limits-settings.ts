@@ -1,4 +1,5 @@
 import { HarnessError } from '@unagent/contracts';
+import { isToolName } from '@unagent/kernel';
 
 /** `[agent]` numeric and presentation limits validated from settings.toml. */
 export interface AgentLimitsSettings {
@@ -10,6 +11,8 @@ export interface AgentLimitsSettings {
   scriptHintAfter?: number;
   /** `[agent] default_presentation`: presentation fresh sessions start with; absent means native. */
   defaultPresentation?: 'native' | 'code' | 'auto';
+  /** `[agent] disabled_tools`: tools left out of the model's schemas and of execution. */
+  disabledTools?: string[];
 }
 
 const fail = (file: string, message: string): never => {
@@ -52,16 +55,31 @@ const readDefaultPresentation = (file: string, raw: unknown): AgentLimitsSetting
   return value as 'native' | 'code' | 'auto';
 };
 
+/**
+ * `[agent] disabled_tools`: exact tool names. A name no tool has is accepted,
+ * because MCP and package tools are only known once a session runs.
+ */
+const readDisabledTools = (file: string, raw: unknown): string[] | undefined => {
+  const value = agentTable(file, raw)?.disabled_tools;
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.some((name) => typeof name !== 'string' || !isToolName(name))) {
+    fail(file, 'agent.disabled_tools must be a list of exact tool names, such as ["channel_open"]');
+  }
+  return [...new Set(value as string[])];
+};
+
 /** Reads every `[agent]` limit; absent keys stay absent so callers can distinguish unset. */
 export const readAgentLimits = (file: string, raw: unknown): AgentLimitsSettings => {
   const maxSteps = readAgentLimit(file, raw, 'max_steps');
   const maxScriptCalls = readAgentLimit(file, raw, 'max_script_calls');
   const scriptHintAfter = readHintAfter(file, raw);
   const defaultPresentation = readDefaultPresentation(file, raw);
+  const disabledTools = readDisabledTools(file, raw);
   return {
     ...(maxSteps === undefined ? {} : { maxSteps }),
     ...(maxScriptCalls === undefined ? {} : { maxScriptCalls }),
     ...(scriptHintAfter === undefined ? {} : { scriptHintAfter }),
     ...(defaultPresentation === undefined ? {} : { defaultPresentation }),
+    ...(disabledTools === undefined ? {} : { disabledTools }),
   };
 };

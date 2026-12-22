@@ -61,6 +61,8 @@ export interface SessionRuntimeConfig {
    * `presentation/changed` (the `/code` command) always wins on replay.
    */
   defaultPresentation?: ToolPresentation;
+  /** `[agent] disabled_tools` when the session was created: tools it neither sees nor runs. */
+  disabledTools?: readonly string[];
   /**
    * Session-scoped settings slices for prompt/section plugins keyed by plugin
    * name (for example `memory-local`). Generic and JSON-safe; plugins validate

@@ -36,6 +36,8 @@ export interface Settings {
   scriptHintAfter?: number;
   /** `[agent] default_presentation`: presentation fresh sessions start with; absent means native. */
   defaultPresentation?: 'native' | 'code' | 'auto';
+  /** `[agent] disabled_tools`: tools left out of the model's schemas and of execution. */
+  disabledTools?: string[];
   /** `[steer]`: mid-turn steer presentation options. */
   steer?: { envelope?: boolean };
   /** `[mcp.servers.<name>]`: the MCP servers the daemon connects to; see mcp-settings.ts. */
