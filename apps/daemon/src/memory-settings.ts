@@ -10,6 +10,7 @@ export interface MemoryExtractionSettings {
   minSessionIdleHours: number;
   maxSessionsPerTick: number;
   redactSecrets: boolean;
+  minConfidence: number;
 }
 
 /** `[memory.consolidation]`: merging and compacting stored memory records. */
@@ -41,6 +42,7 @@ export const DEFAULT_MEMORY_SETTINGS: MemorySettings = {
     minSessionIdleHours: 6,
     maxSessionsPerTick: 2,
     redactSecrets: true,
+    minConfidence: 0.55,
   },
   consolidation: {
     enabled: false,
@@ -120,6 +122,7 @@ const readExtraction = (file: string, raw: unknown): MemoryExtractionSettings =>
     minSessionIdleHours: readBoundedNumber(file, table, 'min_session_idle_hours', path, defaults.minSessionIdleHours, 0, 168),
     maxSessionsPerTick: readInteger(file, table, 'max_sessions_per_tick', path, defaults.maxSessionsPerTick, 1, 20),
     redactSecrets: readBoolean(file, table, 'redact_secrets', path, defaults.redactSecrets),
+    minConfidence: readBoundedNumber(file, table, 'min_confidence', path, defaults.minConfidence, 0, 1),
   };
 };
 

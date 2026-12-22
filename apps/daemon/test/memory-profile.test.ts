@@ -18,12 +18,14 @@ describe('daemon memory profile mapping', () => {
     const raw = memoryProfileConfig('/tmp/unagent-daemon', settingsWithMemory(memory));
     expect(raw.dir).toBe(join('/tmp/unagent-daemon', 'memory'));
     expect(raw.summaryMaxChars).toBe(22_222);
+    expect(raw.extraction.minConfidence).toBe(0.55);
     expect(raw.userMaxChars).toBe(8_000);
     expect(raw.projectMaxChars).toBe(15_000);
     expect(raw.scheduler.enabled).toBe(true);
 
     const resolved = resolveMemoryLocalConfig(raw);
     expect(resolved.summaryMaxChars).toBe(22_222);
+    expect(resolved.extraction.minConfidence).toBe(0.55);
     expect(resolved.scheduler.enabled).toBe(true);
     expect(resolved.userMaxChars).toBe(8_000);
     expect(resolved.projectMaxChars).toBe(15_000);

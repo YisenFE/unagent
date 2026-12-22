@@ -43,7 +43,8 @@ export const stringArray = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string' && item.trim() !== '') : [];
 
 export const guardExtractionJson = (value: unknown): value is {
-  summary: string; slug?: string; keywords?: unknown; tags?: unknown; preferences?: unknown; facts?: unknown;
-} => isObject(value) && typeof value.summary === 'string' && value.summary.trim() !== '';
+  summary: string; slug?: string; decision?: unknown; confidence?: unknown; outcome?: unknown; stability?: unknown;
+  keywords?: unknown; tags?: unknown; preferences?: unknown; facts?: unknown; evidence?: unknown; qualityReason?: unknown;
+} => isObject(value) && typeof value.summary === 'string';
 
 export const guardConsolidationJson = (value: unknown): value is Record<string, unknown> => isObject(value);

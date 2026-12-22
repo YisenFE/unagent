@@ -8,6 +8,7 @@ import type { JobStore } from './job-store.ts';
 import { withFileLock } from './locks.ts';
 import type { NoteStore } from './note-store.ts';
 import type { ProposalStore } from './proposal-store.ts';
+import { isRecordEligibleForConsolidation } from './quality.ts';
 import type { RecordStore } from './record-store.ts';
 import type { SafeFs } from './safe-fs.ts';
 import type { ExtractionRecord, Proposal, ProposalDraft } from './types.ts';
@@ -69,6 +70,9 @@ export const crossProjectPreferences = (records: readonly ExtractionRecord[]): s
 const selectInputs = async (deps: ConsolidationDeps, target: ConsolidateTarget): Promise<SelectedInputs> => {
   const [allEntries, allRecords, allNotes] = await Promise.all([deps.entries.list(), deps.records.list(), deps.notes.list()]);
   const projectKey = targetProjectKey(target);
+  const eligibleRecords = allRecords.filter((record) =>
+    isRecordEligibleForConsolidation(record, deps.config.extraction.minConfidence),
+  );
   const rankedEntries = rankEntries(allEntries.filter((entry) => entry.status === 'active'));
   const maxEntries = deps.config.consolidation.maxEntries;
   const maxNotes = deps.config.consolidation.maxNotes;
@@ -77,14 +81,14 @@ const selectInputs = async (deps: ConsolidationDeps, target: ConsolidateTarget):
     // Raw project records must not be dumped into USER_SUMMARY; only recurring preferences are exposed.
     records: [],
     notes: allNotes.filter((note) => note.scope === undefined || note.scope === 'user').slice(0, maxNotes),
-    crossProjectPreferences: crossProjectPreferences(allRecords),
+    crossProjectPreferences: crossProjectPreferences(eligibleRecords),
   };
   const project: SummarySelection | null = projectKey === undefined ? null : {
     entries: rankedEntries
       .filter((entry) => entry.scope === 'project' && entry.projectKey === projectKey)
       .slice(0, maxEntries),
     // Missing projectKey records are deliberately excluded: they cannot safely be attributed here.
-    records: allRecords.filter((record) => record.projectKey === projectKey).slice(0, deps.config.maxRecords),
+    records: eligibleRecords.filter((record) => record.projectKey === projectKey).slice(0, deps.config.maxRecords),
     // Legacy notes without scope are user/global and must not enter a project summary.
     notes: allNotes.filter((note) => note.scope === 'project' && note.projectKey === projectKey).slice(0, maxNotes),
   };

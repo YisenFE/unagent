@@ -15,12 +15,15 @@ export const buildMemorySection = async (deps: SectionDeps, cwd: string): Promis
   const project = await deriveProject(cwd);
   const [userSummary, projectSummary, allEntries] = await Promise.all([
     deps.fs.readText(['USER_SUMMARY.md']).catch(() => null),
-    deps.fs.readText(['projects', project.projectKey, 'PROJECT_SUMMARY.md']).catch(() => null),
+    // Home, filesystem root, and temp are too broad to act as one project.
+    // Their auto-generated summaries remain on disk for explicit retrieval but
+    // do not enter the always-on prompt.
+    project.broad ? Promise.resolve(null) : deps.fs.readText(['projects', project.projectKey, 'PROJECT_SUMMARY.md']).catch(() => null),
     deps.entries.list(),
   ]);
   const active = allEntries
     .filter((entry) => entry.status === 'active')
-    .filter((entry) => entry.scope === 'user' || entry.projectKey === project.projectKey)
+    .filter((entry) => entry.scope === 'user' || (!project.broad && entry.projectKey === project.projectKey))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   return renderMemorySection({
     userSummary: userSummary?.trim() ? userSummary : null,

@@ -246,7 +246,7 @@ export const SETTINGS_REFERENCE_TEMPLATE = `# ==================================
 # max_sessions_per_tick = 2
 # # Redact secrets (keys/tokens) before storing candidates.
 # redact_secrets = true
-#
+# min_confidence = 0.55 # 0..1; higher is stricter for background candidates
 # # Merging/compacting stored memory records on a cooldown.
 # [memory.consolidation]
 # enabled = false

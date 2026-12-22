@@ -175,15 +175,16 @@ export const createMemorySaveTool = (deps: ToolDeps): ToolDefinition => ({
   },
   annotations: { readOnly: false, destructive: false },
   sessionAllowKey(input) {
-    const scope = (input as SaveInput).scope ?? 'project';
+    const scope = (input as SaveInput).scope ?? 'default';
     return `memory_save:${scope}`;
   },
   async execute(rawInput, ctx) {
     try {
       const input = rawInput as unknown as SaveInput;
       if (!input.text?.trim()) return failed('text is required', 'invalid_input');
-      const scope = input.scope ?? 'project';
-      const project = scope === 'project' ? await deriveProject(ctx.cwd) : undefined;
+      const derivedProject = await deriveProject(ctx.cwd);
+      const scope: 'user' | 'project' = input.scope ?? (derivedProject.broad ? 'user' : 'project');
+      const project = scope === 'project' ? derivedProject : undefined;
       const title = input.title?.trim() || input.text.trim().split('\n')[0]?.slice(0, 80) || 'Memory';
       const entry = await deps.store.entries.create({
         scope,
