@@ -60,7 +60,9 @@ Workspace naming: directory `plugins/<kebab-name>` → package `@unagent/plugin-
 | `plugins/approval-client` | Default `approver` + `approvalInbox` that prompts through the daemon/TUI client. |
 | `plugins/model-anthropic` | `model` provider for Anthropic Messages; effort ladder and message/tool mapping. |
 | `plugins/model-openai-compat` | `model` provider for OpenAI-compatible chat/SSE endpoints. |
-| `plugins/model-source-http` | `modelSource`: discovers models from configured HTTP endpoints for `/model`. |
+| `plugins/model-openai-responses` | `model` provider for OpenAI Responses (`/responses`) SSE endpoints, with `input` items, reasoning summaries, function-call items and usage mapping. |
+| `plugins/model-source-http` | `modelSource`: discovers models from configured HTTP endpoints for `/model`. Reads `context_window`/`context_length`, modalities and standard `effort.supported_levels`; precedence is `effort_levels_by_model[id]` → endpoint metadata → provider-wide `effort_levels`. `allow` is optional and lists every served model when omitted. |
+| `plugins/model-source-reasoning-efforts` | `modelSource` for endpoints exposing per-model reasoning effort metadata in a nested JSON field. Providers select it with `source = "model-source-reasoning-efforts"` and configure the dotted field with `effort_path`; it owns its cache and keeps vendor-specific metadata shapes out of `model-source-http`. |
 | `plugins/mcp-client` | `mcp` hub for MCP servers; syncs MCP tools/commands, stdio/HTTP, OAuth login (`src/hub.ts`, `src/tools.ts`, `src/oauth.ts`). |
 | `plugins/packages-local` | Runtime package/skill installs from sources/marketplaces; `SKILL.md` loader and `skill` tool confined to the skill directory (`src/skills.ts`), project + user-global (`<home>/skills`, `user:` prefix) discovery (`src/project-skills.ts`, `src/global-skills.ts`), `/create-skill` scaffolding (`src/create-skill.ts`), package/MCP wiring (`src/manager.ts`, `src/mcp.ts`). |
 | `plugins/store-jsonl` | `store` service: JSONL session event log under the data directory. |
@@ -82,7 +84,7 @@ Workspace naming: directory `plugins/<kebab-name>` → package `@unagent/plugin-
 | Approval enforcement | `plugins/approval-auto`, `plugins/approval-client` |
 | Cross-session memory, extraction/consolidation, scope isolation | `plugins/memory-local/src/` + `plugins/memory-local/README.md` |
 | `ask_human` questions and the user-input inbox | `plugins/user-input/src/`, `apps/daemon/src/connection.ts`, `apps/tui-rs/src/ui.rs` |
-| Model providers, mapping, SSE, discovery | `plugins/model-anthropic`, `plugins/model-openai-compat`, `plugins/model-source-http` |
+| Model providers, mapping, SSE, discovery | `plugins/model-anthropic`, `plugins/model-openai-compat`, `plugins/model-openai-responses`, `plugins/model-source-http`, `plugins/model-source-reasoning-efforts` |
 | MCP servers/tools/OAuth | `plugins/mcp-client/src/` |
 | Skills `SKILL.md`, package installs, marketplace sources, project + user-global skill auto-discovery, `/create-skill` scaffolding | `plugins/packages-local/src/skills.ts`, `src/project-skills.ts`, `src/global-skills.ts`, `src/create-skill.ts`, `src/manager.ts` |
 | Session persistence/recovery | `plugins/store-jsonl/src/jsonl-store.ts` |

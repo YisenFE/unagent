@@ -13,6 +13,7 @@ import { loopDefault } from '@unagent/plugin-loop-default';
 import { mcpClient } from '@unagent/plugin-mcp-client';
 import { memoryLocal } from '@unagent/plugin-memory-local';
 import { modelSourceHttp } from '@unagent/plugin-model-source-http';
+import { modelSourceReasoningEfforts } from '@unagent/plugin-model-source-reasoning-efforts';
 import { packagesLocal } from '@unagent/plugin-packages-local';
 import { pluginRunnerNode } from '@unagent/plugin-plugin-runner-node';
 import { pluginStoreLocal } from '@unagent/plugin-plugin-store-local';
@@ -20,6 +21,8 @@ import { promptDefault } from '@unagent/plugin-prompt-default';
 import { modelAnthropic } from '@unagent/plugin-model-anthropic';
 import { codexModelSource, defaultCodexAuthPath, modelCodexSubscription } from '@unagent/plugin-model-codex-subscription';
 import { modelOpenAiCompat } from '@unagent/plugin-model-openai-compat';
+import { modelOpenAiResponses } from '@unagent/plugin-model-openai-responses';
+import { modelOpenAiAuto } from './model-auto.ts';
 import { storeJsonl } from '@unagent/plugin-store-jsonl';
 import { multiagentDefault } from '@unagent/plugin-multiagent-default';
 import { toolsFs } from '@unagent/plugin-tools-fs';
@@ -30,6 +33,7 @@ import { userInput } from '@unagent/plugin-user-input';
 import { validatorAjv } from '@unagent/plugin-validator-ajv';
 import { workspaceLocal } from '@unagent/plugin-workspace-local';
 import type { Settings } from './settings.ts';
+import type { ProviderEntry } from './provider-settings.ts';
 import { DEFAULT_CONTEXT_WINDOW, selectedModel, type ModelEntry } from './model-settings.ts';
 import { combineModelSources } from './model-discovery.ts';
 
@@ -50,6 +54,8 @@ export const BUILTIN_PLUGINS: Record<string, PluginDefinition<unknown>> = {
   'model-anthropic': modelAnthropic,
   'model-codex-subscription': modelCodexSubscription,
   'model-openai-compat': modelOpenAiCompat,
+  'model-openai-responses': modelOpenAiResponses,
+  'model-openai-auto': modelOpenAiAuto,
   'store-jsonl': storeJsonl,
   'multiagent-default': multiagentDefault,
   'tools-fs': toolsFs,
@@ -60,6 +66,12 @@ export const BUILTIN_PLUGINS: Record<string, PluginDefinition<unknown>> = {
   'validator-ajv': validatorAjv,
   'workspace-local': workspaceLocal,
 } as Record<string, PluginDefinition<unknown>>;
+
+/** Built-in model discovery plugins selectable by `[providers.<name>].source`. */
+const MODEL_SOURCE_PLUGINS: Record<string, PluginDefinition<unknown>> = {
+  [modelSourceHttp.name]: modelSourceHttp,
+  [modelSourceReasoningEfforts.name]: modelSourceReasoningEfforts,
+};
 
 /** The main agent's model: the `[selected_model]` entry, served by the plugin it names. */
 const mainModel = (settings: Settings): PluginEntry => {
@@ -72,8 +84,15 @@ const mainModel = (settings: Settings): PluginEntry => {
  * Other adapters (e.g. Anthropic with signed blocks) retain their own boundary.
  * The family identifies the HTTP discovery plugin, never the plugin used to run a model.
  */
+const OPENAI_MODEL_FAMILY = new Set([
+  modelOpenAiAuto.name,
+  modelOpenAiCompat.name,
+  modelOpenAiResponses.name,
+  modelCodexSubscription.name,
+]);
+
 const modelSwitchFamily = (plugin: string): string =>
-  plugin === modelCodexSubscription.name ? modelOpenAiCompat.name : plugin;
+  OPENAI_MODEL_FAMILY.has(plugin) ? modelOpenAiCompat.name : plugin;
 
 /** The endpoint a hand-written entry points at, e.g. "api.deepseek.com"; its name when that cannot be read. */
 const hostOf = (entry: ModelEntry): string => {
@@ -122,31 +141,48 @@ export const modelEntries = (settings: Settings, selectedPlugin?: string): Model
  * does the fetching and keeps a cache, so an endpoint that is down costs a warning
  * at most; the key is the endpoint's own, resolved by the plugin from its env var.
  */
+const modelSourceProvider = (entry: ProviderEntry) => ({
+  name: entry.name,
+  baseUrl: entry.baseUrl,
+  plugin: BUILTIN_PLUGINS[entry.plugin] as PluginDefinition<unknown>,
+  contextWindow: entry.contextWindow ?? DEFAULT_CONTEXT_WINDOW,
+  ...(entry.apiKey === undefined ? {} : { apiKey: entry.apiKey }),
+  ...(entry.apiKeyEnv === undefined ? {} : { apiKeyEnv: entry.apiKeyEnv }),
+  ...(entry.headers === undefined ? {} : { headers: entry.headers }),
+  ...(entry.allow === undefined ? {} : { allow: entry.allow }),
+  ...(entry.effortLevels === undefined ? {} : { effortLevels: entry.effortLevels }),
+  ...(entry.effortLevelsByModel === undefined ? {} : { effortLevelsByModel: entry.effortLevelsByModel }),
+  ...(entry.extra === undefined ? {} : { extra: entry.extra }),
+});
+
+const discoverySourceEntries = (dataDir: string, providers: readonly ProviderEntry[]): PluginEntry[] => {
+  const bySource = new Map<string, ProviderEntry[]>();
+  for (const entry of providers) {
+    const source = entry.source ?? modelSourceHttp.name;
+    const group = bySource.get(source);
+    if (group === undefined) bySource.set(source, [entry]);
+    else group.push(entry);
+  }
+  const entries: PluginEntry[] = [];
+  for (const [source, group] of bySource) {
+    const plugin = MODEL_SOURCE_PLUGINS[source];
+    if (plugin === undefined) {
+      throw new HarnessError('config_invalid', `providers.${group[0]?.name ?? '?'}.source: ${JSON.stringify(source)} is not a built-in model source`);
+    }
+    entries.push({
+      plugin,
+      config: { home: dataDir, providers: group.map(modelSourceProvider) },
+    });
+  }
+  return entries;
+};
+
 export const discoveryPluginEntries = (dataDir: string, settings: Settings): PluginEntry[] => {
   // Selecting Codex must not remove the HTTP sources that let the user switch back.
   // Codex itself has its own /codex/models source below, not a generic GET /models.
   const httpPlugin = modelSwitchFamily(selectedModel(settings).plugin);
-  const providers = (settings.providers ?? []).filter((entry) => entry.discover && entry.plugin === httpPlugin);
-  const entries: PluginEntry[] = [];
-  if (providers.length > 0) entries.push({
-    plugin: modelSourceHttp,
-    config: {
-      home: dataDir,
-      providers: providers.map((entry) => ({
-        name: entry.name,
-        baseUrl: entry.baseUrl,
-        plugin: BUILTIN_PLUGINS[entry.plugin] as PluginDefinition<unknown>,
-        contextWindow: entry.contextWindow ?? DEFAULT_CONTEXT_WINDOW,
-        ...(entry.apiKey === undefined ? {} : { apiKey: entry.apiKey }),
-        ...(entry.apiKeyEnv === undefined ? {} : { apiKeyEnv: entry.apiKeyEnv }),
-        ...(entry.headers === undefined ? {} : { headers: entry.headers }),
-        ...(entry.allow === undefined ? {} : { allow: entry.allow }),
-        ...(entry.effortLevels === undefined ? {} : { effortLevels: entry.effortLevels }),
-        ...(entry.effortLevelsByModel === undefined ? {} : { effortLevelsByModel: entry.effortLevelsByModel }),
-        ...(entry.extra === undefined ? {} : { extra: entry.extra }),
-      })),
-    },
-  });
+  const providers = (settings.providers ?? []).filter((entry) => entry.discover && modelSwitchFamily(entry.plugin) === httpPlugin);
+  const entries = discoverySourceEntries(dataDir, providers);
 
   // Auto-detect a Codex subscription login: any local `codex login` state makes
   // the full account catalog available in /model with zero settings. An explicit

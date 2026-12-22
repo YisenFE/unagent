@@ -1,0 +1,190 @@
+import type { FinishReason, JsonValue, ModelEvent } from '@unagent/contracts';
+
+interface ToolCallState {
+  id: string;
+  itemId: string;
+  name: string;
+  arguments: string;
+  emitted: boolean;
+}
+
+export interface ResponsesStreamState {
+  tools: Map<string, ToolCallState>;
+  toolOrder: string[];
+  finish?: FinishReason;
+  usage?: { input: number; output: number; cached?: number; reasoning?: number };
+  usageEmitted: boolean;
+  failed?: string;
+}
+
+export const createResponsesStreamState = (): ResponsesStreamState => ({
+  tools: new Map(),
+  toolOrder: [],
+  usageEmitted: false,
+});
+
+const asRecord = (value: unknown): Record<string, unknown> | undefined =>
+  typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : undefined;
+
+const parseArguments = (raw: string): JsonValue => {
+  if (raw.trim() === '') return {};
+  try {
+    return JSON.parse(raw) as JsonValue;
+  } catch {
+    return raw;
+  }
+};
+
+const itemIdOf = (event: Record<string, unknown>, item?: Record<string, unknown>): string =>
+  String(event.item_id ?? item?.id ?? asRecord(event.item)?.id ?? event.call_id ?? item?.call_id ?? '');
+
+const callIdOf = (event: Record<string, unknown>, item?: Record<string, unknown>): string =>
+  String(event.call_id ?? item?.call_id ?? item?.id ?? event.item_id ?? item?.id ?? '');
+
+const findTool = (state: ResponsesStreamState, event: Record<string, unknown>, item?: Record<string, unknown>): ToolCallState | undefined => {
+  const itemId = itemIdOf(event, item);
+  const callId = callIdOf(event, item);
+  return state.tools.get(itemId) ?? state.tools.get(callId)
+    ?? [...state.tools.values()].find((call) => call.itemId === itemId || call.id === callId);
+};
+
+const trackCall = (state: ResponsesStreamState, event: Record<string, unknown>, item: Record<string, unknown>): ToolCallState | undefined => {
+  if (item.type !== 'function_call') return undefined;
+  const itemId = itemIdOf(event, item);
+  const id = callIdOf(event, item);
+  const key = itemId || id;
+  return state.tools.get(key) ?? [...state.tools.values()].find((call) => call.id === id)
+    ?? createCall(state, key, id, String(item.name ?? ''));
+};
+
+const createCall = (state: ResponsesStreamState, key: string, id: string, name: string): ToolCallState => {
+  const call: ToolCallState = { id, itemId: key, name, arguments: '', emitted: false };
+  state.tools.set(key, call);
+  state.toolOrder.push(key);
+  return call;
+};
+
+const emitCall = (call: ToolCallState): ModelEvent | undefined => {
+  if (call.emitted) return undefined;
+  call.emitted = true;
+  return { type: 'tool.call', id: call.id, name: call.name, args: parseArguments(call.arguments) };
+};
+
+const usageFromResponse = (response: Record<string, unknown>): ResponsesStreamState['usage'] | undefined => {
+  const usage = asRecord(response.usage);
+  if (!usage) return undefined;
+  const inputDetails = asRecord(usage.input_tokens_details);
+  const outputDetails = asRecord(usage.output_tokens_details);
+  return {
+    input: Number(usage.input_tokens ?? 0),
+    output: Number(usage.output_tokens ?? 0),
+    ...(Number(inputDetails?.cached_tokens ?? 0) ? { cached: Number(inputDetails?.cached_tokens) } : {}),
+    ...(Number(outputDetails?.reasoning_tokens ?? 0) ? { reasoning: Number(outputDetails?.reasoning_tokens) } : {}),
+  };
+};
+
+const usageEvent = (state: ResponsesStreamState, usage: NonNullable<ResponsesStreamState['usage']>): ModelEvent[] => {
+  if (state.usageEmitted) return [];
+  state.usageEmitted = true;
+  return [{ type: 'usage', ...usage }];
+};
+
+const noteResponse = (event: Record<string, unknown>, state: ResponsesStreamState): ModelEvent[] => {
+  const response = asRecord(event.response);
+  if (!response) return [];
+  const usage = usageFromResponse(response);
+  if (usage) state.usage = usage;
+  if (response.status === 'incomplete') state.finish = 'length';
+  else if (state.toolOrder.some((key) => state.tools.get(key)?.emitted)) state.finish = 'tool_use';
+  else if (response.status === 'completed') state.finish = 'stop';
+  return usage ? usageEvent(state, usage) : [];
+};
+
+const noteFailure = (event: Record<string, unknown>, state: ResponsesStreamState): ModelEvent[] => {
+  const response = asRecord(event.response);
+  const error = asRecord(response?.error) ?? asRecord(event.error);
+  state.failed = typeof error?.message === 'string' ? error.message : 'Responses API stream failed';
+  return [];
+};
+
+const deltaEvent = (type: string, event: Record<string, unknown>): ModelEvent[] => {
+  const isText = type === 'response.output_text.delta';
+  const isReasoning = type === 'response.reasoning_text.delta' || type === 'response.reasoning_summary_text.delta';
+  if (typeof event.delta !== 'string' || event.delta === '' || (!isText && !isReasoning)) return [];
+  return [{ type: isText ? 'text.delta' : 'reasoning.delta', text: event.delta }];
+};
+
+const handleAdded = (event: Record<string, unknown>, state: ResponsesStreamState): ModelEvent[] => {
+  const item = asRecord(event.item);
+  if (item) trackCall(state, event, item);
+  return [];
+};
+
+const handleArgsDelta = (event: Record<string, unknown>, state: ResponsesStreamState): ModelEvent[] => {
+  const call = findTool(state, event);
+  if (call && typeof event.delta === 'string') call.arguments += event.delta;
+  return [];
+};
+
+const handleArgsDone = (event: Record<string, unknown>, state: ResponsesStreamState): ModelEvent[] => {
+  const call = findTool(state, event);
+  if (!call) return [];
+  if (typeof event.arguments === 'string') call.arguments = event.arguments;
+  const item = asRecord(event.item);
+  if (item?.name) call.name = String(item.name);
+  const emitted = emitCall(call);
+  return emitted ? [emitted] : [];
+};
+
+const handleItemDone = (event: Record<string, unknown>, state: ResponsesStreamState): ModelEvent[] => {
+  const item = asRecord(event.item);
+  if (!item || item.type !== 'function_call') return [];
+  const call = trackCall(state, event, item) ?? findTool(state, event, item);
+  if (!call) return [];
+  call.name = String(item.name ?? call.name);
+  if (typeof item.arguments === 'string') call.arguments = item.arguments;
+  const emitted = emitCall(call);
+  return emitted ? [emitted] : [];
+};
+
+const handleCallEvent = (type: string, event: Record<string, unknown>, state: ResponsesStreamState): ModelEvent[] => {
+  if (type === 'response.output_item.added') return handleAdded(event, state);
+  if (type === 'response.function_call_arguments.delta') return handleArgsDelta(event, state);
+  if (type === 'response.function_call_arguments.done') return handleArgsDone(event, state);
+  if (type === 'response.output_item.done') return handleItemDone(event, state);
+  return [];
+};
+
+/** Map one Responses SSE event into neutral ModelEvents. */
+export const mapResponsesEvent = (raw: unknown, state: ResponsesStreamState): ModelEvent[] => {
+  const event = asRecord(raw);
+  if (!event) return [];
+  const type = String(event.type ?? '');
+  if (type.includes('.delta')) return deltaEvent(type, event);
+  if (type.startsWith('response.output_item.') || type.startsWith('response.function_call_')) {
+    return handleCallEvent(type, event, state);
+  }
+  if (type === 'response.completed' || type === 'response.incomplete') return noteResponse(event, state);
+  if (type === 'response.failed' || type === 'error') return noteFailure(event, state);
+  return [];
+};
+
+/** Emit any calls/usage not delivered by terminal events, then the final finish. */
+export const closingResponsesEvents = (state: ResponsesStreamState): ModelEvent[] => {
+  const events: ModelEvent[] = [];
+  let emittedCalls = 0;
+  for (const key of state.toolOrder) {
+    const call = state.tools.get(key);
+    if (!call) continue;
+    const emitted = emitCall(call);
+    if (emitted) {
+      emittedCalls += 1;
+      events.push(emitted);
+    }
+  }
+  if (state.usage) events.push(...usageEvent(state, state.usage));
+  if (state.finish === undefined) state.finish = emittedCalls > 0 ? 'tool_use' : 'stop';
+  else if (emittedCalls > 0 && state.finish === 'stop') state.finish = 'tool_use';
+  events.push({ type: 'finish', reason: state.finish });
+  return events;
+};

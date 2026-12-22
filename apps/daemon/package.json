@@ -25,6 +25,8 @@
     "@unagent/plugin-model-anthropic": "workspace:*",
     "@unagent/plugin-model-codex-subscription": "workspace:*",
     "@unagent/plugin-model-openai-compat": "workspace:*",
+    "@unagent/plugin-model-openai-responses": "workspace:*",
+    "@unagent/plugin-model-source-reasoning-efforts": "workspace:*",
     "@unagent/plugin-model-source-http": "workspace:*",
     "@unagent/plugin-multiagent-default": "workspace:*",
     "@unagent/plugin-packages-local": "workspace:*",

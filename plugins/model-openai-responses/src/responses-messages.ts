@@ -1,0 +1,70 @@
+import { toolArgumentsJson, type ChatMessage, type ModelRequest, type ToolContentBlock, type ToolSpec, type UserContentBlock } from '@unagent/contracts';
+
+interface ResponsesItem {
+  type: string;
+  [key: string]: unknown;
+}
+
+const userContent = (content: string | readonly UserContentBlock[]): unknown[] => {
+  if (typeof content === 'string') return [{ type: 'input_text', text: content }];
+  return content.map((block): Record<string, unknown> => {
+    if (block.type === 'text') return { type: 'input_text', text: block.text };
+    if (typeof block.data !== 'string' || block.data === '') {
+      throw new Error('model-openai-responses: image block has no resolved base64 data');
+    }
+    return { type: 'input_image', image_url: `data:${block.mediaType};base64,${block.data}` };
+  });
+};
+
+const toolOutput = (content: string | readonly ToolContentBlock[]): string => {
+  if (typeof content === 'string') return content;
+  return content.map((block) => (block.type === 'text' ? block.text : `[image ${block.mediaType}]`)).join('\n');
+};
+
+const convertMessage = (message: ChatMessage): ResponsesItem[] => {
+  if (message.role === 'user') {
+    return [{ type: 'message', role: 'user', content: userContent(message.content) }];
+  }
+  if (message.role === 'tool') {
+    return [{ type: 'function_call_output', call_id: message.callId, output: toolOutput(message.content) }];
+  }
+  const items: ResponsesItem[] = [];
+  if (message.content.trim() !== '') {
+    items.push({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: message.content }] });
+  }
+  for (const call of message.toolCalls) {
+    items.push({ type: 'function_call', call_id: call.id, name: call.name, arguments: toolArgumentsJson(call.args) });
+  }
+  return items;
+};
+
+const convertTools = (tools: readonly ToolSpec[]): unknown[] =>
+  tools.map((tool) => ({ type: 'function', name: tool.name, description: tool.description, parameters: tool.input }));
+
+export interface ResponsesBodyOptions {
+  model: string;
+  reasoningEffort?: string | null;
+  reasoningSummary?: 'auto' | 'concise' | 'detailed' | null;
+}
+
+/** Build a stateless Responses request. unAgent owns history, so store=false. */
+export const buildResponsesBody = (request: ModelRequest, options: ResponsesBodyOptions): Record<string, unknown> => {
+  const effort = request.reasoningEffort ?? options.reasoningEffort ?? null;
+  const reasoning: Record<string, unknown> = {};
+  if (effort !== null && effort !== '') reasoning.effort = effort;
+  if (options.reasoningSummary !== null && options.reasoningSummary !== undefined) reasoning.summary = options.reasoningSummary;
+
+  const body: Record<string, unknown> = {
+    model: options.model,
+    stream: true,
+    store: false,
+    input: request.messages.flatMap(convertMessage),
+  };
+  if (request.system.trim() !== '') body.instructions = request.system;
+  if (request.tools.length > 0) {
+    body.tools = convertTools(request.tools);
+    body.tool_choice = 'auto';
+  }
+  if (Object.keys(reasoning).length > 0) body.reasoning = reasoning;
+  return body;
+};
