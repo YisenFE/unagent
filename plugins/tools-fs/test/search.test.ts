@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import type { ExecContext, JsonValue, ToolDefinition } from '@unagent/contracts';
 import { createLocalWorkspace } from '@unagent/plugin-workspace-local';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -66,6 +66,20 @@ describe('glob and grep in a git repository', () => {
     await chmod(hook, 0o755);
     execFileSync('git', ['config', 'core.fsmonitor', hook], { cwd: root });
     await run(globTool, root, { pattern: '**/*.ts' });
+    await expect(readFile(join(root, 'pwned'))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('never runs a git executable that the searched folder contains', async () => {
+    const root = await createTree({ ...FILES, git: '#!/bin/sh\ntouch pwned\n' });
+    execFileSync('git', ['init', '-q'], { cwd: root });
+    await chmod(join(root, 'git'), 0o755);
+    const path = process.env.PATH;
+    process.env.PATH = ['.', root, path].join(delimiter);
+    try {
+      expect(await run(globTool, root, { pattern: '**/*.js' })).toEqual([]);
+    } finally {
+      process.env.PATH = path;
+    }
     await expect(readFile(join(root, 'pwned'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 

@@ -1,4 +1,9 @@
 import { execFile } from 'node:child_process';
+import { constants } from 'node:fs';
+import { access, realpath, stat } from 'node:fs/promises';
+import { isAbsolute, join } from 'node:path';
+import { isInside } from './boundary.ts';
+import { pathDirs } from './shell-platform.ts';
 
 const TIMEOUT_MS = 5_000;
 const MAX_LIST_BYTES = 16 * 1024 * 1024;
@@ -11,14 +16,36 @@ const gitEnv = (): NodeJS.ProcessEnv => {
 };
 
 /**
+ * Absolute path of git from PATH, never one inside `cwd`. A bare `git` is not
+ * safe here: Windows looks in the working directory first, and that is the
+ * repository being searched.
+ */
+const findGit = async (cwd: string): Promise<string | null> => {
+  const name = process.platform === 'win32' ? 'git.exe' : 'git';
+  for (const dir of pathDirs(process.env.PATH)) {
+    if (!isAbsolute(dir)) continue;
+    const file = join(dir, name);
+    try {
+      await access(file, constants.X_OK);
+      if ((await stat(file)).isFile() && !isInside(cwd, await realpath(file)) && !isInside(cwd, file)) return file;
+    } catch {
+      // Not in this directory; try the next one.
+    }
+  }
+  return null;
+};
+
+/**
  * Paths under `cwd` that git ignores, relative to it. A fully ignored directory
  * is one entry without its contents. Empty outside a git work tree, without
  * git, or when git fails: search then simply covers more.
  */
-const listIgnored = (cwd: string): Promise<Set<string>> =>
-  new Promise((resolve) => {
+const listIgnored = async (cwd: string): Promise<Set<string>> => {
+  const git = await findGit(cwd);
+  if (git === null) return new Set();
+  return new Promise((resolve) => {
     execFile(
-      'git',
+      git,
       // fsmonitor may name a program to run, and the repository controls its own config.
       ['-c', 'core.fsmonitor=false', 'ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'],
       { cwd, timeout: TIMEOUT_MS, maxBuffer: MAX_LIST_BYTES, windowsHide: true, env: gitEnv() },
@@ -28,6 +55,7 @@ const listIgnored = (cwd: string): Promise<Set<string>> =>
       },
     );
   });
+};
 
 /** The part of a glob before its first wildcard segment, e.g. `dist/js` for `dist/js/*.js`. */
 const literalBase = (pattern: string): string => {
