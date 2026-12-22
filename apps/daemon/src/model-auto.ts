@@ -7,7 +7,12 @@ import {
   type ModelRequest,
 } from '@unagent/contracts';
 import { OpenAiCompatProvider } from '@unagent/plugin-model-openai-compat';
-import { OpenAiResponsesProvider, ResponsesHttpError } from '@unagent/plugin-model-openai-responses';
+import {
+  createResponsesReasoningCapabilities,
+  OpenAiResponsesProvider,
+  ResponsesHttpError,
+  type ResponsesReasoningCapabilities,
+} from '@unagent/plugin-model-openai-responses';
 
 export interface ModelAutoConfig {
   baseUrl: string;
@@ -45,6 +50,8 @@ export class ModelAutoProvider implements ModelProvider {
   readonly displayName: string;
   private readonly options: ModelAutoConfig;
   private responsesRouteUnsupported = false;
+  /** Shared reasoning-fidelity latch: survives across steps because providers are built per call. */
+  private readonly reasoningCapabilities: ResponsesReasoningCapabilities = createResponsesReasoningCapabilities();
 
   constructor(options: ModelAutoConfig) {
     this.options = options;
@@ -61,6 +68,7 @@ export class ModelAutoProvider implements ModelProvider {
       includeUsage: this.options.includeUsage,
       reasoningEffort: this.options.reasoningEffort,
       reasoningSummary: this.options.reasoningSummary,
+      capabilities: this.reasoningCapabilities,
     });
   }
 

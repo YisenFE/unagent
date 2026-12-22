@@ -1,4 +1,5 @@
 import type { FinishReason, JsonValue, ModelEvent } from '@unagent/contracts';
+import { isReasoningItem, reasoningRawEvent } from './reasoning.ts';
 
 interface ToolCallState {
   id: string;
@@ -9,17 +10,30 @@ interface ToolCallState {
 }
 
 export interface ResponsesStreamState {
+  model: string;
   tools: Map<string, ToolCallState>;
   toolOrder: string[];
+  /** All reasoning items of the step, keyed by item id (order preserved). */
+  reasoning: Map<string, Record<string, unknown>>;
+  reasoningOrder: string[];
+  reasoningRawEmitted: boolean;
   finish?: FinishReason;
   usage?: { input: number; output: number; cached?: number; reasoning?: number };
   usageEmitted: boolean;
   failed?: string;
 }
 
-export const createResponsesStreamState = (): ResponsesStreamState => ({
+export interface ResponsesStreamStateOptions {
+  model?: string;
+}
+
+export const createResponsesStreamState = (options: ResponsesStreamStateOptions = {}): ResponsesStreamState => ({
+  model: options.model ?? '',
   tools: new Map(),
   toolOrder: [],
+  reasoning: new Map(),
+  reasoningOrder: [],
+  reasoningRawEmitted: false,
   usageEmitted: false,
 });
 
@@ -70,6 +84,42 @@ const emitCall = (call: ToolCallState): ModelEvent | undefined => {
   return { type: 'tool.call', id: call.id, name: call.name, args: parseArguments(call.arguments) };
 };
 
+/** Store one complete reasoning item, merging later (richer) snapshots by id. */
+const captureReasoning = (state: ResponsesStreamState, item: Record<string, unknown>): void => {
+  if (!isReasoningItem(item)) return;
+  const explicitId = typeof item.id === 'string' && item.id !== '' ? item.id : '';
+  const key = explicitId || `reasoning-${state.reasoningOrder.length}`;
+  const previous = state.reasoning.get(key);
+  if (previous === undefined) {
+    state.reasoning.set(key, item);
+    state.reasoningOrder.push(key);
+  } else {
+    // Later snapshots (output_item.done / response.completed) carry encrypted_content.
+    state.reasoning.set(key, { ...previous, ...item });
+  }
+};
+
+/** Harvest every reasoning item from a terminal `response.output` array. */
+const captureReasoningFromResponse = (state: ResponsesStreamState, response: Record<string, unknown>): void => {
+  if (!Array.isArray(response.output)) return;
+  for (const entry of response.output) {
+    const item = asRecord(entry);
+    if (item !== undefined) captureReasoning(state, item);
+  }
+};
+
+/** Emit the single aggregated raw block once, before finish. */
+const emitReasoningRaw = (state: ResponsesStreamState): ModelEvent | undefined => {
+  if (state.reasoningRawEmitted) return undefined;
+  const items = state.reasoningOrder
+    .map((key) => state.reasoning.get(key))
+    .filter((item): item is Record<string, unknown> => item !== undefined);
+  const raw = reasoningRawEvent(state.model, items);
+  if (raw === undefined) return undefined;
+  state.reasoningRawEmitted = true;
+  return raw;
+};
+
 const usageFromResponse = (response: Record<string, unknown>): ResponsesStreamState['usage'] | undefined => {
   const usage = asRecord(response.usage);
   if (!usage) return undefined;
@@ -92,12 +142,16 @@ const usageEvent = (state: ResponsesStreamState, usage: NonNullable<ResponsesStr
 const noteResponse = (event: Record<string, unknown>, state: ResponsesStreamState): ModelEvent[] => {
   const response = asRecord(event.response);
   if (!response) return [];
+  captureReasoningFromResponse(state, response);
   const usage = usageFromResponse(response);
   if (usage) state.usage = usage;
   if (response.status === 'incomplete') state.finish = 'length';
   else if (state.toolOrder.some((key) => state.tools.get(key)?.emitted)) state.finish = 'tool_use';
   else if (response.status === 'completed') state.finish = 'stop';
-  return usage ? usageEvent(state, usage) : [];
+  const events = usage ? usageEvent(state, usage) : [];
+  const raw = emitReasoningRaw(state);
+  if (raw !== undefined) events.push(raw);
+  return events;
 };
 
 const noteFailure = (event: Record<string, unknown>, state: ResponsesStreamState): ModelEvent[] => {
@@ -116,7 +170,9 @@ const deltaEvent = (type: string, event: Record<string, unknown>): ModelEvent[] 
 
 const handleAdded = (event: Record<string, unknown>, state: ResponsesStreamState): ModelEvent[] => {
   const item = asRecord(event.item);
-  if (item) trackCall(state, event, item);
+  if (!item) return [];
+  if (item.type === 'reasoning') captureReasoning(state, item);
+  trackCall(state, event, item);
   return [];
 };
 
@@ -138,7 +194,12 @@ const handleArgsDone = (event: Record<string, unknown>, state: ResponsesStreamSt
 
 const handleItemDone = (event: Record<string, unknown>, state: ResponsesStreamState): ModelEvent[] => {
   const item = asRecord(event.item);
-  if (!item || item.type !== 'function_call') return [];
+  if (!item) return [];
+  if (item.type === 'reasoning') {
+    captureReasoning(state, item);
+    return [];
+  }
+  if (item.type !== 'function_call') return [];
   const call = trackCall(state, event, item) ?? findTool(state, event, item);
   if (!call) return [];
   call.name = String(item.name ?? call.name);
@@ -169,7 +230,7 @@ export const mapResponsesEvent = (raw: unknown, state: ResponsesStreamState): Mo
   return [];
 };
 
-/** Emit any calls/usage not delivered by terminal events, then the final finish. */
+/** Emit any calls/raw/usage not delivered by terminal events, then the final finish. */
 export const closingResponsesEvents = (state: ResponsesStreamState): ModelEvent[] => {
   const events: ModelEvent[] = [];
   let emittedCalls = 0;
@@ -182,6 +243,8 @@ export const closingResponsesEvents = (state: ResponsesStreamState): ModelEvent[
       events.push(emitted);
     }
   }
+  const raw = emitReasoningRaw(state);
+  if (raw !== undefined) events.push(raw);
   if (state.usage) events.push(...usageEvent(state, state.usage));
   if (state.finish === undefined) state.finish = emittedCalls > 0 ? 'tool_use' : 'stop';
   else if (emittedCalls > 0 && state.finish === 'stop') state.finish = 'tool_use';
