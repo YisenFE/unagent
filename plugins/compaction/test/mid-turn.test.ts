@@ -1,4 +1,4 @@
-import type { ChatMessage, ModelRequest, SessionEvent } from '@unagent/contracts';
+import { definePlugin, type ChatMessage, type ModelRequest, type SessionEvent } from '@unagent/contracts';
 import { createKernel, localPrincipal, type Kernel } from '@unagent/kernel';
 import { FakeModel, callTool, echoTool, say, testProfile, type FakeReply } from '@unagent/testkit';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -28,9 +28,16 @@ const longTurnModel = (steps: number): FakeModel => {
   return new FakeModel(Array.from({ length: steps * 3 }, () => reply));
 };
 
-const start = async (model: FakeModel): Promise<Kernel> => {
+/** Prompt text that compaction cannot remove, such as project instructions and tool schemas. */
+const fixedPrompt = (tokens: number) => definePlugin({
+  name: 'fixed-prompt',
+  resolveConfig: () => undefined,
+  apply: (ctx) => ctx.section(async () => 'y'.repeat(tokens * 4)),
+});
+
+const start = async (model: FakeModel, fixedTokens = 0): Promise<Kernel> => {
   const plugins = testProfile({ model, tools: [echoTool] }).plugins.filter((entry) => entry.plugin.name !== 'context-default');
-  kernel = await createKernel({ plugins: [...plugins, { plugin: compaction }], session: { maxContextTokens: LIMIT } });
+  kernel = await createKernel({ plugins: [...plugins, { plugin: compaction }, { plugin: fixedPrompt(fixedTokens) }], session: { maxContextTokens: LIMIT } });
   return kernel;
 };
 
@@ -69,6 +76,32 @@ describe('compaction inside a running turn', () => {
     expect(last[1]).toEqual({ role: 'user', content: TASK });
     // Replaying the log gives the history the model saw.
     expect(projectHistory(events).slice(0, last.length)).toEqual(last);
+  });
+
+  it('keeps compacting when the fixed part of the prompt fills half the window', async () => {
+    const model = longTurnModel(40);
+    const session = await (await start(model, LIMIT / 2)).sessions.create({ cwd: '/w' });
+    await session.submit(TASK, 'test');
+    await session.whenIdle();
+
+    expect(session.log.events.filter((event) => event.type === 'turn/completed').at(-1)).toMatchObject({ outcome: { status: 'completed' } });
+    const count = compactions(session.log.events);
+    expect(count).toBeGreaterThan(1);
+    expect(count).toBeLessThan(40);
+  });
+
+  it('does not ask for a summary on every step when compaction cannot shrink the request', async () => {
+    // Above the high-water mark from the first request, with small steps on top.
+    const model = new FakeModel(Array.from({ length: 60 }, (_, index) => (request: ModelRequest): FakeReply => {
+      if (isSummary(request)) return say('SUMMARY');
+      return index >= 20 ? say('all done') : callTool('echo', { text: 'ok' }, `call_${index}`);
+    }));
+    const session = await (await start(model, LIMIT * 0.88)).sessions.create({ cwd: '/w' });
+    await session.submit(TASK, 'test');
+    await session.whenIdle();
+    const summaries = model.requests.filter(isSummary).length;
+    expect(model.requests.length - summaries).toBeGreaterThan(10);
+    expect(summaries).toBeLessThanOrEqual(2);
   });
 
   it('does not compact again on the first request after /compact', async () => {

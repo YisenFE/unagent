@@ -25,7 +25,7 @@ import type { PluginEventRegistry } from '../host/profile-check.ts';
 import type { Scope } from '../host/scope.ts';
 import type { EventLog } from '../log/event-log.ts';
 import { newCallId } from '../ids.ts';
-import { latestObservedInput, measurePressure } from './context-pressure.ts';
+import { latestObservedInput, measurePressure, type SalvageState } from './context-pressure.ts';
 import { requireContext, resolveRequestMessages } from './context.ts';
 import { renderStructuredOutputNote } from './structured-output.ts';
 import { workflowNoteFor } from '../scripts/workflow.ts';
@@ -45,8 +45,8 @@ export interface ModelCallEnv {
   pluginEvents?: PluginEventRegistry;
   /** Ephemeral compaction progress, surfaced to clients without entering the log. */
   onCompactProgress?: (progress: CompactProgress) => void;
-  /** Per-turn guard: set by a salvage attempt, cleared once a request is well below the high-water mark. */
-  salvageState?: { attempted: boolean };
+  /** Per-turn guard: set by a salvage attempt, cleared once the request has grown again. */
+  salvageState?: SalvageState;
   onDelta: (turnId: TurnId, text: string) => void;
   onReasoning: (turnId: TurnId, text: string) => void;
   /** The session's approval override; provider-run tools it denies are not offered. */
@@ -265,7 +265,7 @@ const isEmptyTerminal = (message: AssistantMessage): boolean =>
   message.text.trim() === '' && message.toolCalls.length === 0;
 
 interface RecoveryDeps {
-  state: { attempted: boolean };
+  state: SalvageState;
   compactor: ContextCompactor | undefined;
   /** Best available token pressure for this request (estimate or observed usage). */
   pressure: number;
@@ -290,19 +290,20 @@ const streamWithRecovery = async (
   if (outcome.kind !== 'message' || !isEmptyTerminal(outcome.message)) return outcome;
 
   const { state, compactor, pressure } = deps;
-  if (!state.attempted && compactor !== undefined) {
-    state.attempted = true;
+  if (state.settledAt === undefined && compactor !== undefined) {
+    state.settledAt = estimateTokens(request);
     // The empty reply's own usage now records the real prompt size, so prefer it for the keep-pressure choice.
     const salvagePressure = Math.max(pressure, latestObservedInput(env.events(), compactor.owner) ?? 0);
     const salvaged = await trySalvage(env, salvagePressure, signal);
     if (salvaged) {
       const rebuilt = await buildRequest(env);
-      if (estimateTokens(rebuilt) <= env.maxContextTokens) {
+      state.settledAt = estimateTokens(rebuilt);
+      if (state.settledAt <= env.maxContextTokens) {
         const retry = await streamStep(env, rebuilt, step, signal);
         if (retry.kind === 'message' && isEmptyTerminal(retry.message)) return failEmptyStep(env, step, retry.message);
         return retry;
       }
-      return failStep(env, env.turnId, step, estimateTokens(rebuilt));
+      return failStep(env, env.turnId, step, state.settledAt);
     }
   }
 
@@ -320,14 +321,15 @@ export const runModelStep = async (env: ModelCallEnv, step: number, signal: Abor
   const request = await buildRequest(env);
   const estimate = estimateTokens(request);
   const compactor = getCompactor(env);
-  const state = env.salvageState ?? { attempted: false };
+  const state = env.salvageState ?? {};
   const { pressure, overLimit, salvageDue } = measurePressure(env, estimate, compactor, state);
   if (salvageDue) {
-    state.attempted = true;
+    state.settledAt = estimate;
     const salvaged = await trySalvage(env, pressure, signal);
     if (salvaged) {
       const rebuilt = await buildRequest(env);
       const rebuiltEstimate = estimateTokens(rebuilt);
+      state.settledAt = rebuiltEstimate;
       if (rebuiltEstimate > env.maxContextTokens) return failStep(env, turnId, step, rebuiltEstimate);
       return streamWithRecovery(env, rebuilt, step, signal, { state, compactor, pressure });
     }

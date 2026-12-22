@@ -19,6 +19,7 @@ import type { EventLog } from '../log/event-log.ts';
 import type { ToolPipeline } from '../tools/pipeline.ts';
 import { requireContext } from './context.ts';
 import { runModelStep, type ModelCallEnv } from './model-call.ts';
+import type { SalvageState } from './context-pressure.ts';
 import { evaluateStructuredOutput } from './structured-output.ts';
 import { HintCounter, withScriptHint } from '../scripts/hints.ts';
 import { RUN_SCRIPT } from '../scripts/tool.ts';
@@ -97,8 +98,8 @@ export class TurnController {
   private readonly waiters = new Map<CallId, Waiter>();
   private writing: Promise<void> = Promise.resolve();
   private readonly hints: HintCounter;
-  /** Shared by the turn's steps so automatic compaction is not retried until the context has shrunk. */
-  private readonly salvageState = { attempted: false };
+  /** Shared by the turn's steps so automatic compaction is not retried until the context has grown again. */
+  private readonly salvageState: SalvageState = {};
   /** Number of structured-output repairs already logged for this turn. */
   private outputRepairCount = 0;
 
