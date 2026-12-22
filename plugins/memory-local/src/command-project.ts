@@ -13,7 +13,15 @@ export const commandProject = async (ctx: CommandContext): Promise<{ cwd: string
     const canonical = resolve(cwd);
     return {
       cwd,
-      project: { cwd: canonical, root: canonical, projectKey: projectKeyForPath(canonical), projectName: basename(canonical), isGit: false },
+      project: {
+        cwd: canonical,
+        root: canonical,
+        projectKey: projectKeyForPath(canonical),
+        projectName: basename(canonical),
+        isGit: false,
+        kind: 'directory',
+        broad: false,
+      },
     };
   }
 };

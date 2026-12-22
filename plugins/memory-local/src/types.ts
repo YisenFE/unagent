@@ -99,6 +99,23 @@ export interface TranscriptMessage {
   error?: boolean;
 }
 
+export type MemoryDecision = 'store' | 'discard';
+export type MemoryStability = 'stable' | 'versioned' | 'ephemeral' | 'unknown';
+export type MemoryOutcome = 'success' | 'partial' | 'uncertain' | 'fail' | 'unknown';
+export type ProjectScopeKind = 'git' | 'directory' | 'broad';
+
+export interface ExtractionQuality {
+  decision: MemoryDecision;
+  eligible: boolean;
+  confidence: number;
+  outcome: MemoryOutcome;
+  stability: MemoryStability;
+  reason?: string;
+  evidence: string[];
+  ttlDays?: number;
+  expiresAt?: string;
+}
+
 export interface ExtractionResult {
   summary: string;
   slug: string;
@@ -106,6 +123,13 @@ export interface ExtractionResult {
   tags: string[];
   preferences: string[];
   facts: string[];
+  decision?: MemoryDecision;
+  confidence?: number;
+  outcome?: MemoryOutcome;
+  stability?: MemoryStability;
+  evidence?: string[];
+  qualityReason?: string;
+  ttlDays?: number;
 }
 
 export interface ExtractionRecord {
@@ -114,6 +138,7 @@ export interface ExtractionRecord {
   sessionId: string;
   projectKey?: string;
   projectName?: string;
+  projectScopeKind?: ProjectScopeKind;
   cwd?: string;
   createdAt: string;
   sourceCreatedAt?: string;
@@ -124,6 +149,7 @@ export interface ExtractionRecord {
   tags: string[];
   preferences: string[];
   facts: string[];
+  quality?: ExtractionQuality;
   redactionApplied: boolean;
 }
 

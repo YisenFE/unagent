@@ -4,7 +4,7 @@ export const MEMORY_LOCAL_PLUGIN = 'memory-local';
 export const MEMORY_MODES = ['off', 'manual', 'assist', 'auto'] as const;
 export type MemoryMode = (typeof MEMORY_MODES)[number];
 
-export interface MemoryExtractionConfig { enabled: boolean; maxSourceChars: number; timeoutMs: number }
+export interface MemoryExtractionConfig { enabled: boolean; maxSourceChars: number; timeoutMs: number; minConfidence: number }
 export interface MemoryConsolidationConfig { enabled: boolean; maxEntries: number; maxNotes: number; timeoutMs: number }
 export interface MemorySchedulerConfig { enabled: boolean; intervalMs: number; runOnStart: boolean }
 
@@ -36,7 +36,7 @@ export interface MemoryLocalConfig {
 const DEFAULTS: Omit<MemoryLocalConfig, 'dir'> = {
   mode: 'manual', useMemories: true, registerTools: true, maxSectionChars: 12000,
   summaryMaxChars: 10000, userMaxChars: 4000, projectMaxChars: 7000,
-  extraction: { enabled: false, maxSourceChars: 60000, timeoutMs: 120000 },
+  extraction: { enabled: false, maxSourceChars: 60000, timeoutMs: 120000, minConfidence: 0.55 },
   consolidation: { enabled: true, maxEntries: 80, maxNotes: 50, timeoutMs: 120000 },
   scheduler: { enabled: false, intervalMs: 1800000, runOnStart: false },
   redactSecrets: true, maxSessionAgeDays: 30, minSessionIdleHours: 6, maxSessionsPerTick: 2,
@@ -103,7 +103,7 @@ export const resolveMemoryLocalConfig = (raw: unknown): MemoryLocalConfig => {
   const modeValue = root.mode ?? DEFAULTS.mode;
   if (typeof modeValue !== 'string' || !(MEMORY_MODES as readonly string[]).includes(modeValue)) return fail('invalid mode');
   const extractionRaw = objectField(root.extraction, 'extraction');
-  allowedKeys(extractionRaw, ['enabled','maxSourceChars','timeoutMs'], 'extraction.');
+  allowedKeys(extractionRaw, ['enabled','maxSourceChars','timeoutMs','minConfidence'], 'extraction.');
   const consolidationRaw = objectField(root.consolidation, 'consolidation');
   allowedKeys(consolidationRaw, ['enabled','maxEntries','maxNotes','timeoutMs'], 'consolidation.');
   const schedulerRaw = objectField(root.scheduler, 'scheduler');
@@ -127,6 +127,7 @@ export const resolveMemoryLocalConfig = (raw: unknown): MemoryLocalConfig => {
       enabled: booleanField(extractionRaw,'enabled',false),
       maxSourceChars: numberField(extractionRaw,'maxSourceChars',60000,{integer:true,min:1000}),
       timeoutMs: numberField(extractionRaw,'timeoutMs',120000,{integer:true,min:1000}),
+      minConfidence: numberField(extractionRaw,'minConfidence',0.55,{min:0,max:1}),
     },
     consolidation: {
       enabled: booleanField(consolidationRaw,'enabled',true),

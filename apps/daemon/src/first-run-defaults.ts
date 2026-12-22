@@ -22,6 +22,7 @@ export interface FirstRunFeatureConfig {
       min_session_idle_hours: number;
       max_sessions_per_tick: number;
       redact_secrets: true;
+      min_confidence: number;
     };
     consolidation: {
       enabled: true;
@@ -45,6 +46,7 @@ export const FIRST_RUN_FEATURE_CONFIG: FirstRunFeatureConfig = {
       min_session_idle_hours: 6,
       max_sessions_per_tick: 2,
       redact_secrets: true,
+      min_confidence: 0.55,
     },
     consolidation: {
       enabled: true,

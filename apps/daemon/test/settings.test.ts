@@ -167,6 +167,7 @@ describe('[memory] settings', () => {
         minSessionIdleHours: 6,
         maxSessionsPerTick: 2,
         redactSecrets: true,
+        minConfidence: 0.55,
       },
       consolidation: {
         enabled: false,
@@ -192,6 +193,7 @@ max_session_age_days = 7
 min_session_idle_hours = 1.5
 max_sessions_per_tick = 4
 redact_secrets = false
+min_confidence = 0.42
 
 [memory.consolidation]
 enabled = true
@@ -210,6 +212,7 @@ summary_max_chars = 5000
         minSessionIdleHours: 1.5,
         maxSessionsPerTick: 4,
         redactSecrets: false,
+        minConfidence: 0.42,
       },
       consolidation: {
         enabled: true,

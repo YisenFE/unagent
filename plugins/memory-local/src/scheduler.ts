@@ -3,6 +3,7 @@ import { runConsolidation } from './consolidation.ts';
 import type { MemoryLocalConfig } from './config.ts';
 import { runExtraction } from './extraction.ts';
 import type { MemoryLocalStore } from './memory-local-store.ts';
+import { deriveProject } from './project.ts';
 
 export interface MemorySchedulerDeps {
   store: MemoryLocalStore;
@@ -27,7 +28,23 @@ const projectKeysWithData = async (deps: MemorySchedulerDeps): Promise<string[]>
   for (const record of records) if (record.projectKey) keys.add(record.projectKey);
   for (const entry of entries) if (entry.scope === 'project' && entry.projectKey) keys.add(entry.projectKey);
   for (const note of notes) if (note.scope === 'project' && note.projectKey) keys.add(note.projectKey);
-  return [...keys].filter((key) => /^p_[a-f0-9]{16}$/.test(key)).sort();
+
+  const broadKeys = new Set<string>();
+  await Promise.all(records.map(async (record) => {
+    if (!record.projectKey) return;
+    if (record.projectScopeKind === 'broad') {
+      broadKeys.add(record.projectKey);
+      return;
+    }
+    if (record.cwd) {
+      const project = await deriveProject(record.cwd).catch(() => undefined);
+      if (project?.broad) broadKeys.add(record.projectKey);
+    }
+  }));
+
+  return [...keys]
+    .filter((key) => /^p_[a-f0-9]{16}$/.test(key) && !broadKeys.has(key))
+    .sort();
 };
 
 /** Opt-in interval scheduler. It is safe by default because config.scheduler.enabled defaults to false. */
