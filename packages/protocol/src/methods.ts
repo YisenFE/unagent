@@ -233,8 +233,8 @@ export interface Notifications {
   'session.delta': { sessionId: SessionId; turnId: TurnId; text: string };
   /** Thinking text streamed before or between answer text; transport-only like deltas. */
   'session.reasoning': { sessionId: SessionId; turnId: TurnId; text: string };
-  /** Ephemeral automatic-compaction progress; not logged, absent on replay. */
-  'session.compact': { sessionId: SessionId; turnId: TurnId; progress: CompactProgress };
+  /** Ephemeral compaction progress (auto salvage or /compact); not logged, absent on replay. */
+  'session.compact': { sessionId: SessionId; turnId?: TurnId; progress: CompactProgress };
   /**
    * An event of a subagent below the attached session `sessionId`. Answer its
    * approvals with approval.respond and the subagent's own session id.

@@ -7,4 +7,6 @@ export type SessionUpdate =
   | { kind: 'event'; event: SessionEvent }
   | { kind: 'delta'; turnId: TurnId; text: string }
   | { kind: 'reasoning'; turnId: TurnId; text: string }
-  | { kind: 'compact'; turnId: TurnId; progress: CompactProgress };
+  // `turnId` is absent for progress emitted by a slash command (e.g. /compact)
+  // that runs outside a turn; automatic salvage always carries its turn.
+  | { kind: 'compact'; turnId?: TurnId; progress: CompactProgress };
