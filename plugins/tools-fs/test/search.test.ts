@@ -1,0 +1,80 @@
+import { execFileSync } from 'node:child_process';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import type { ExecContext, JsonValue, ToolDefinition } from '@unagent/contracts';
+import { createLocalWorkspace } from '@unagent/plugin-workspace-local';
+import { afterEach, describe, expect, it } from 'vitest';
+import { globTool, grepTool } from '../src/index.ts';
+
+const dirs: string[] = [];
+afterEach(async () => {
+  for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
+});
+
+const createTree = async (files: Record<string, string>): Promise<string> => {
+  const root = await mkdtemp(join(tmpdir(), 'unagent-search-'));
+  dirs.push(root);
+  for (const [path, text] of Object.entries(files)) {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), text);
+  }
+  return root;
+};
+
+const run = async (tool: ToolDefinition, cwd: string, input: JsonValue): Promise<JsonValue> => {
+  const { fs } = await createLocalWorkspace().open(cwd);
+  const result = await tool.execute(input, { fs, cwd, signal: new AbortController().signal } as unknown as ExecContext);
+  if (result.status !== 'ok') throw new Error(result.message);
+  return result.output;
+};
+
+const FILES = {
+  '.gitignore': 'dist/\n.env\n',
+  '.env': 'needle=1\n',
+  'src/a.ts': 'const needle = 1;\n',
+  'src/untracked.ts': 'needle();\n',
+  'packages/web/src/b.ts': 'needle\n',
+  'packages/web/dist/b.js': 'needle\n',
+  'dist/bundle.js': `${'x'.repeat(5_000)}needle${'y'.repeat(5_000)}\n`,
+};
+
+describe('glob and grep in a git repository', () => {
+  it('skip ignored files, and return them when the pattern names their path', async () => {
+    const root = await createTree(FILES);
+    execFileSync('git', ['init', '-q'], { cwd: root });
+
+    expect(await run(grepTool, root, { pattern: 'needle' })).toBe([
+      'packages/web/src/b.ts:1: needle',
+      'src/a.ts:1: const needle = 1;',
+      'src/untracked.ts:1: needle();',
+    ].join('\n'));
+    expect(await run(globTool, root, { pattern: '**/*.js' })).toEqual([]);
+    expect(await run(globTool, root, { pattern: 'dist/*.js' })).toEqual(['dist/bundle.js']);
+    expect(await run(globTool, root, { pattern: 'packages/web/dist/**' })).toEqual(['packages/web/dist/b.js']);
+    expect(await run(globTool, root, { pattern: '.env' })).toEqual(['.env']);
+    // From a subdirectory, and from inside a directory that is itself ignored.
+    expect(await run(globTool, join(root, 'packages/web'), { pattern: '**/b.*' })).toEqual(['src/b.ts']);
+    expect(await run(globTool, join(root, 'dist'), { pattern: '**/*.js' })).toEqual(['bundle.js']);
+  });
+
+  it('never runs a program the repository configured', async () => {
+    const root = await createTree(FILES);
+    execFileSync('git', ['init', '-q'], { cwd: root });
+    const hook = join(root, 'hook.sh');
+    await writeFile(hook, `#!/bin/sh\ntouch "${join(root, 'pwned')}"\n`);
+    await chmod(hook, 0o755);
+    execFileSync('git', ['config', 'core.fsmonitor', hook], { cwd: root });
+    await run(globTool, root, { pattern: '**/*.ts' });
+    await expect(readFile(join(root, 'pwned'))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('search everything outside git and shorten long lines around the match', async () => {
+    const root = await createTree(FILES);
+    const output = await run(grepTool, root, { pattern: 'needle', glob: 'dist/*' }) as string;
+    expect(output).toContain('needle');
+    expect(output).toContain('[line of 10006 chars]');
+    expect(output.length).toBeLessThan(500);
+    expect(await run(globTool, root, { pattern: '**/*.js' })).toEqual(['dist/bundle.js', 'packages/web/dist/b.js']);
+  });
+});
