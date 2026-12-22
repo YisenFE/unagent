@@ -312,10 +312,18 @@ class Hub implements McpHub {
     const dataDir = config.dataDir ?? join(this.home, 'mcp', server.spec.name);
     await mkdir(dataDir, { recursive: true });
     const { command, args } = confined(config.command, config.args, confinementFor(dataDir));
+    const proxyEnv = [
+      'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY',
+      'http_proxy', 'https_proxy', 'no_proxy',
+      'ALL_PROXY', 'all_proxy',
+    ].reduce<Record<string, string>>((env, key) => {
+      if (process.env[key] !== undefined) env[key] = process.env[key] as string;
+      return env;
+    }, {});
     return new StdioClientTransport({
       command,
       args,
-      env: { PATH: process.env.PATH ?? '', ...config.env },
+      env: { PATH: process.env.PATH ?? '', ...proxyEnv, ...config.env },
       cwd: config.cwd ?? dataDir,
       stderr: 'ignore',
     });

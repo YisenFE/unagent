@@ -14,6 +14,9 @@ import { applyEnvOverrides, loadSettings, type Settings } from './settings.ts';
 import { restartRequiredSettingsHash } from './settings-policy.ts';
 import { sessionConfigFromSettings } from './session-settings.ts';
 import { provideApprovalSession } from './session-services.ts';
+import { readNetworkSettingsFromToml } from './network-settings.ts';
+import { resolveNetworkProxy } from './network-proxy.ts';
+import { applyNetworkProxy } from './apply-network-proxy.ts';
 import { provideAttachmentReader } from './attachment-store.ts';
 import { attachSessionMcpServers, createSessionMcpHook } from './session-mcp.ts';
 import { createSessionCatalogResolver } from './session-catalog.ts';
@@ -47,6 +50,18 @@ const home = unagentHome();
 const dataDir = resolve(values['data-dir'] ?? home);
 const socketPath = resolve(values.socket ?? socketEndpoint(dataDir));
 const settingsFile = resolve(values.settings ?? settingsPath(home));
+
+// Proxy is process-wide and startup-only. Environment variables take precedence
+// over settings.toml; invalid settings are reported by the normal settings loader.
+const earlyNetworkSettings = await readNetworkSettingsFromToml(settingsFile, readFile).catch((error) => {
+  console.warn(`unagent-daemon: could not read network proxy settings: ${error instanceof Error ? error.message : String(error)}`);
+  return undefined;
+});
+try {
+  applyNetworkProxy(resolveNetworkProxy(earlyNetworkSettings));
+} catch (error) {
+  console.warn(`unagent-daemon: ignoring invalid proxy configuration: ${error instanceof Error ? error.message : String(error)}`);
+}
 
 /** Startup defaults. New sessions additionally re-read the few operator limits that are safe to scope per session. */
 let startupSessionConfig: Partial<SessionConfig> = {};
