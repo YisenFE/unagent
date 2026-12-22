@@ -131,9 +131,19 @@ const legacySelection = (file: string, legacy: ModelEntry | undefined): string =
  * `[models.<name>]` tables and `[selected_model]`, the model the main agent
  * runs on. An earlier `[model]` table still works: it is passed in as
  * `legacy` and becomes the model named "default".
+ *
+ * `virtualProviders` resolves a persisted `[selected_model] provider + model`
+ * pair to a built-in endpoint (e.g. the legacy `codex` selection under
+ * `[codex] auto_detect = false`). It participates only in selection
+ * resolution and is never returned as a configured provider, so it cannot
+ * trigger discovery.
  */
 export const readModels = (
-  file: string, root: Record<string, unknown>, builtins: Record<string, PluginDefinition<unknown>>, legacy?: ModelEntry,
+  file: string,
+  root: Record<string, unknown>,
+  builtins: Record<string, PluginDefinition<unknown>>,
+  legacy?: ModelEntry,
+  virtualProviders: readonly ProviderEntry[] = [],
 ): { models: ModelEntry[]; selectedModel: string; selectedEffort?: string; providers: ProviderEntry[] } => {
   const models = Object.entries(root.models === undefined ? {} : table(file, root.models, 'models')).map(([name, raw]) => readEntry(file, name, raw, builtins));
   const providers = readProviders(file, root.providers, builtins);
@@ -146,7 +156,8 @@ export const readModels = (
   // endpoint's config, so the main agent can run it without a hand-written [models.x] table.
   const named = readSelectedProvider(file, root.selected_model);
   if (named !== null) {
-    const provider = providers.find((item) => item.name === named.provider);
+    const provider = providers.find((item) => item.name === named.provider)
+      ?? virtualProviders.find((item) => item.name === named.provider);
     if (provider === undefined) {
       throw new HarnessError('config_invalid', `${file}: selected_model.provider "${named.provider}" is not a [providers.<name>] table`);
     }
