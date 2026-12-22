@@ -51,6 +51,7 @@ describe('glob and grep in a git repository', () => {
     ].join('\n'));
     expect(await run(globTool, root, { pattern: '**/*.js' })).toEqual([]);
     expect(await run(globTool, root, { pattern: 'dist/*.js' })).toEqual(['dist/bundle.js']);
+    expect(await run(globTool, root, { pattern: 'dist/bundle.js' })).toEqual(['dist/bundle.js']);
     expect(await run(globTool, root, { pattern: 'packages/web/dist/**' })).toEqual(['packages/web/dist/b.js']);
     expect(await run(globTool, root, { pattern: '.env' })).toEqual(['.env']);
     // From a subdirectory, and from inside a directory that is itself ignored.
@@ -77,6 +78,66 @@ describe('glob and grep in a git repository', () => {
     process.env.PATH = ['.', root, path].join(delimiter);
     try {
       expect(await run(globTool, root, { pattern: '**/*.js' })).toEqual([]);
+    } finally {
+      process.env.PATH = path;
+    }
+    await expect(readFile(join(root, 'pwned'))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('covers granular negation, recursive wildcards and braces', async () => {
+    const root = await createTree({
+      '.gitignore': 'dist/*\n!dist/keep.js\nbuild/\npackages/*/dist/\n',
+      'dist/keep.js': 'needle\n',
+      'dist/other.js': 'needle\n',
+      'build/b.js': 'needle\n',
+      'packages/web/dist/c.js': 'needle\n',
+      'packages/web/src/d.ts': 'needle\n',
+    });
+    execFileSync('git', ['init', '-q'], { cwd: root });
+
+    expect(await run(globTool, root, { pattern: '**/*.js' })).toEqual(['dist/keep.js']);
+    expect(await run(globTool, root, { pattern: 'dist/*' })).toEqual(['dist/keep.js', 'dist/other.js']);
+    expect(await run(globTool, root, { pattern: '**/dist/**' })).toEqual([
+      'dist/keep.js',
+      'dist/other.js',
+      'packages/web/dist/c.js',
+    ]);
+    expect(await run(globTool, root, { pattern: 'packages/*/dist/**' })).toEqual(['packages/web/dist/c.js']);
+    expect(await run(globTool, root, { pattern: '{dist,build}' })).toEqual(['build', 'dist']);
+    expect(await run(globTool, root, { pattern: '{dist,build}/**' })).toEqual([
+      'build/b.js',
+      'dist/keep.js',
+      'dist/other.js',
+    ]);
+  });
+
+  it('returns tracked files inside ignored directories by default', async () => {
+    const root = await createTree({
+      '.gitignore': 'dist/\n',
+      'dist/tracked.js': 'needle\n',
+      'dist/ignored.js': 'needle\n',
+    });
+    execFileSync('git', ['init', '-q'], { cwd: root });
+    execFileSync('git', ['add', '-f', 'dist/tracked.js'], { cwd: root });
+
+    expect(await run(globTool, root, { pattern: '**/*.js' })).toEqual(['dist/tracked.js']);
+    expect(await run(globTool, root, { pattern: 'dist/*.js' })).toEqual([
+      'dist/ignored.js',
+      'dist/tracked.js',
+    ]);
+  });
+
+  it('never runs a repository-root git candidate from a subdirectory cwd', async () => {
+    const root = await createTree(FILES);
+    execFileSync('git', ['init', '-q'], { cwd: root });
+    const maliciousGit = join(root, 'git');
+    await writeFile(maliciousGit, `#!/bin/sh\ntouch "${join(root, 'pwned')}"\n`);
+    await chmod(maliciousGit, 0o755);
+
+    const path = process.env.PATH;
+    process.env.PATH = [root, path].join(delimiter);
+    try {
+      expect(await run(globTool, join(root, 'packages/web'), { pattern: '**/*.js' })).toEqual([]);
     } finally {
       process.env.PATH = path;
     }
