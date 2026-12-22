@@ -25,6 +25,7 @@ import type { PluginEventRegistry } from '../host/profile-check.ts';
 import type { Scope } from '../host/scope.ts';
 import type { EventLog } from '../log/event-log.ts';
 import { newCallId } from '../ids.ts';
+import { latestObservedInput, measurePressure } from './context-pressure.ts';
 import { requireContext, resolveRequestMessages } from './context.ts';
 import { renderStructuredOutputNote } from './structured-output.ts';
 import { workflowNoteFor } from '../scripts/workflow.ts';
@@ -44,7 +45,7 @@ export interface ModelCallEnv {
   pluginEvents?: PluginEventRegistry;
   /** Ephemeral compaction progress, surfaced to clients without entering the log. */
   onCompactProgress?: (progress: CompactProgress) => void;
-  /** Per-turn guard so automatic salvage runs at most once even across many steps. */
+  /** Per-turn guard: set by a salvage attempt, cleared once a request is well below the high-water mark. */
   salvageState?: { attempted: boolean };
   onDelta: (turnId: TurnId, text: string) => void;
   onReasoning: (turnId: TurnId, text: string) => void;
@@ -243,6 +244,7 @@ const trySalvage = async (env: ModelCallEnv, estimate: number, signal: AbortSign
   if (compactor === undefined || env.pluginEvents === undefined) return false;
   try {
     return await compactor.salvage({
+      sessionId: env.log.sessionId,
       estimate,
       limit: env.maxContextTokens,
       events: env.events(),
@@ -256,22 +258,6 @@ const trySalvage = async (env: ModelCallEnv, estimate: number, signal: AbortSign
     env.onCompactProgress?.({ phase: 'failed', text: cause instanceof Error ? cause.message : String(cause) });
     return false;
   }
-};
-
-/**
- * Last provider-reported prompt size, i.e. the real tokenizer count of the
- * previous request. The char estimate can under-count dense code/CJK contexts
- * by ~10–15%, which would push the ratio trigger past the model's usable
- * window, so the observed count is the authoritative pressure signal.
- */
-const latestObservedInput = (events: readonly SessionEvent[]): number | undefined => {
-  for (let i = events.length - 1; i >= 0; i -= 1) {
-    const event = events[i];
-    if (event?.type === 'model/usage' && typeof event.usage.input === 'number' && event.usage.input > 0) {
-      return event.usage.input;
-    }
-  }
-  return undefined;
 };
 
 /** A terminal reply with neither answer text nor tool calls is a degenerate stop (often a long-context truncation). */
@@ -289,7 +275,7 @@ interface RecoveryDeps {
  * Runs one step and recovers from a degenerate empty terminal reply exactly
  * once. An empty reply (reasoning fragment only, no text or tool call) is the
  * long-context failure mode the manual /compact fixes, so the recovery runs the
- * same salvage once per turn; when salvage is unavailable or changes nothing it
+ * same salvage unless one was just attempted; when salvage is unavailable or changes nothing it
  * retries the identical request once for a transient provider stop. A second
  * empty reply is a failure so the turn never ends silently with only reasoning.
  */
@@ -307,7 +293,7 @@ const streamWithRecovery = async (
   if (!state.attempted && compactor !== undefined) {
     state.attempted = true;
     // The empty reply's own usage now records the real prompt size, so prefer it for the keep-pressure choice.
-    const salvagePressure = Math.max(pressure, latestObservedInput(env.events()) ?? 0);
+    const salvagePressure = Math.max(pressure, latestObservedInput(env.events(), compactor.owner) ?? 0);
     const salvaged = await trySalvage(env, salvagePressure, signal);
     if (salvaged) {
       const rebuilt = await buildRequest(env);
@@ -333,16 +319,10 @@ export const runModelStep = async (env: ModelCallEnv, step: number, signal: Abor
   const { turnId } = env;
   const request = await buildRequest(env);
   const estimate = estimateTokens(request);
-  const observedInput = latestObservedInput(env.events());
-  // The char estimate under-counts dense contexts; never trigger later than the real last usage.
-  const pressure = Math.max(estimate, observedInput ?? 0);
-  const overLimit = estimate > env.maxContextTokens;
   const compactor = getCompactor(env);
-  const ratio = compactor?.triggerRatio ?? 1;
-  const highWater = ratio > 0 && ratio <= 1 ? env.maxContextTokens * ratio : env.maxContextTokens;
-  // Automatic salvage: once per turn, either over the hard limit or past the compactor's high-water mark.
   const state = env.salvageState ?? { attempted: false };
-  if (!state.attempted && compactor !== undefined && (overLimit || pressure > highWater)) {
+  const { pressure, overLimit, salvageDue } = measurePressure(env, estimate, compactor, state);
+  if (salvageDue) {
     state.attempted = true;
     const salvaged = await trySalvage(env, pressure, signal);
     if (salvaged) {
@@ -351,7 +331,16 @@ export const runModelStep = async (env: ModelCallEnv, step: number, signal: Abor
       if (rebuiltEstimate > env.maxContextTokens) return failStep(env, turnId, step, rebuiltEstimate);
       return streamWithRecovery(env, rebuilt, step, signal, { state, compactor, pressure });
     }
-    if (overLimit) return failStep(env, turnId, step, estimate);
+    if (overLimit) {
+      // A concurrent /compact (serialized by the compaction lock) may have
+      // already applied a checkpoint while this salvage waited or declined.
+      const rebuilt = await buildRequest(env);
+      const rebuiltEstimate = estimateTokens(rebuilt);
+      if (rebuiltEstimate <= env.maxContextTokens) {
+        return streamWithRecovery(env, rebuilt, step, signal, { state, compactor, pressure });
+      }
+      return failStep(env, turnId, step, rebuiltEstimate);
+    }
   } else if (overLimit) {
     return failStep(env, turnId, step, estimate);
   }

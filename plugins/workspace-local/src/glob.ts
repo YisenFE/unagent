@@ -18,7 +18,7 @@ const REGEX_SPECIAL = /[.+^${}()|\\]/g;
 const escapeRegExp = (value: string): string => value.replace(REGEX_SPECIAL, '\\$&');
 
 /** Expand `{a,b}` groups into the cartesian product of alternatives. */
-const expandBraces = (pattern: string): string[] => {
+export const expandBraces = (pattern: string): string[] => {
   const match = /\{([^{}]*)\}/.exec(pattern);
   if (match === null) return [pattern];
   const alternatives = (match[1] ?? '').split(',');

@@ -209,10 +209,21 @@ export const listDirTool: ToolDefinition = {
 
 const MAX_GLOB_RESULTS = 500;
 const MAX_GREP_MATCHES = 200;
+const MAX_GREP_LINE = 400;
+/** Characters kept before the match when a long line is shortened. */
+const GREP_LEAD = 100;
+
+/** A matching line, or the part around the match when the line is very long (minified code, data files). */
+const grepExcerpt = (line: string, matchIndex: number): string => {
+  if (line.length <= MAX_GREP_LINE) return line;
+  const start = Math.max(0, Math.min(matchIndex - GREP_LEAD, line.length - MAX_GREP_LINE));
+  const end = start + MAX_GREP_LINE;
+  return `${start > 0 ? '…' : ''}${line.slice(start, end)}${end < line.length ? '…' : ''} [line of ${line.length} chars]`;
+};
 
 export const globTool: ToolDefinition = {
   name: 'glob',
-  description: 'List workspace files matching a glob pattern such as "src/**/*.ts".',
+  description: 'List workspace files matching a glob pattern such as "src/**/*.ts". Skips files git ignores unless the pattern names their path, e.g. "dist/**/*.js".',
   input: { type: 'object', properties: { pattern: { type: 'string' } }, required: ['pattern'], additionalProperties: false },
   annotations: { readOnly: true },
   execute: guarded(async (input, ctx) => {
@@ -224,7 +235,7 @@ export const globTool: ToolDefinition = {
 
 export const grepTool: ToolDefinition = {
   name: 'grep',
-  description: 'Search file contents with a JavaScript regular expression. Returns "path:line: text" lines.',
+  description: 'Search file contents with a JavaScript regular expression. Returns "path:line: text" lines. Skips files git ignores unless `glob` names their path.',
   input: {
     type: 'object',
     properties: { pattern: { type: 'string' }, glob: { type: 'string' } },
@@ -240,7 +251,9 @@ export const grepTool: ToolDefinition = {
       const text = await ctx.fs.readText(file).catch(() => null);
       if (text === null || text.includes('\u0000')) continue;
       text.split('\n').forEach((line, index) => {
-        if (matches.length < MAX_GREP_MATCHES && regex.test(line)) matches.push(`${file}:${index + 1}: ${line}`);
+        if (matches.length >= MAX_GREP_MATCHES) return;
+        const at = line.search(regex);
+        if (at >= 0) matches.push(`${file}:${index + 1}: ${grepExcerpt(line, at)}`);
       });
     }
     return ok(matches.length === 0 ? 'no matches' : matches.join('\n'));

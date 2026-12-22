@@ -1,6 +1,7 @@
 import { lstat, mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import { HarnessError, type DirEntry, type FsCapability, type WorkspaceProvider } from '@unagent/contracts';
+import { gitIgnoreFor } from './git-ignore.ts';
 import { walkGlob } from './glob.ts';
 import { isInside, resolveInside, resolveInsideAny, resolveUnconfined } from './boundary.ts';
 import { localShell } from './shell.ts';
@@ -8,6 +9,12 @@ import { DEFAULT_SANDBOX, type SandboxConfig } from './sandbox.ts';
 
 const IGNORED_DIRS = new Set(['node_modules', '.git']);
 const isIgnored = (path: string): boolean => path.split(/[\\/]/).some((segment) => IGNORED_DIRS.has(segment));
+
+/** Walks `cwd`, skipping dependency folders and whatever git ignores there. */
+const searchGlob = async (pattern: string, cwd: string): Promise<string[]> => {
+  const gitIgnored = await gitIgnoreFor(cwd, pattern);
+  return walkGlob(pattern, { cwd, ignore: (path) => isIgnored(path) || gitIgnored(path) });
+};
 
 const assertRelativePattern = (pattern: string): void => {
   if (isAbsolute(pattern) || pattern.split(/[\\/]/).includes('..')) {
@@ -18,7 +25,7 @@ const assertRelativePattern = (pattern: string): void => {
 const globConfined = async (pattern: string, root: string): Promise<string[]> => {
   assertRelativePattern(pattern);
   const matches: string[] = [];
-  for (const match of await walkGlob(pattern, { cwd: root, ignore: isIgnored })) {
+  for (const match of await searchGlob(pattern, root)) {
     const real = await realpath(join(root, match)).catch(() => null);
     if (real !== null && isInside(root, real)) matches.push(relative(root, join(root, match)));
   }
@@ -29,7 +36,7 @@ const globConfined = async (pattern: string, root: string): Promise<string[]> =>
 const globUnconfined = async (pattern: string, root: string): Promise<string[]> => {
   if (!isAbsolute(pattern)) {
     const matches: string[] = [];
-    for (const match of await walkGlob(pattern, { cwd: root, ignore: isIgnored })) {
+    for (const match of await searchGlob(pattern, root)) {
       const real = await realpath(join(root, match)).catch(() => null);
       if (real !== null) matches.push(real);
     }
@@ -46,7 +53,7 @@ const globUnconfined = async (pattern: string, root: string): Promise<string[]> 
   let relativePattern = pattern.slice(magic);
   while (relativePattern.startsWith('/')) relativePattern = relativePattern.slice(1);
   const matches: string[] = [];
-  for (const match of await walkGlob(relativePattern, { cwd: walkRoot, ignore: isIgnored })) {
+  for (const match of await searchGlob(relativePattern, walkRoot)) {
     const real = await realpath(join(walkRoot, match)).catch(() => null);
     if (real !== null) matches.push(real);
   }

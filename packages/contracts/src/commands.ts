@@ -1,4 +1,5 @@
 import type { SessionApprovalPolicy } from './approval.ts';
+import type { CompactProgress } from './context.ts';
 import type { ModelChoice } from './model-directory.ts';
 import type { InputMode, SessionEvent } from './events.ts';
 import type { Disposer, JsonValue, SessionId } from './ids.ts';
@@ -102,6 +103,12 @@ export interface CommandContext {
   /** Everything after the command name, trimmed; '' when none. */
   args: string;
   session: SessionHandle;
+  /**
+   * Ephemeral progress for long-running commands that support it (e.g.
+   * `/compact`). Routed to clients as the same `session.compact` notification
+   * automatic salvage uses; commands without progress simply omit it.
+   */
+  reportProgress?(progress: CompactProgress): void;
 }
 
 export interface CommandResult {

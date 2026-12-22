@@ -97,7 +97,7 @@ export class TurnController {
   private readonly waiters = new Map<CallId, Waiter>();
   private writing: Promise<void> = Promise.resolve();
   private readonly hints: HintCounter;
-  /** Automatic compaction may run at most once for this turn, across all steps. */
+  /** Shared by the turn's steps so automatic compaction is not retried until the context has shrunk. */
   private readonly salvageState = { attempted: false };
   /** Number of structured-output repairs already logged for this turn. */
   private outputRepairCount = 0;

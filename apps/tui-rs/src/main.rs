@@ -637,6 +637,7 @@ fn run(
                 || !app.stream_reasoning.is_empty()
                 || !app.running_tools.is_empty()
                 || app.copy_feedback.is_some()
+                || app.compact.as_ref().is_some_and(|state| state.active())
                 || app
                     .plan_steps
                     .iter()

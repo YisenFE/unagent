@@ -380,6 +380,26 @@ impl UserInputState {
     }
 }
 
+/// Live compaction progress from the `session.compact` notification. Terminal
+/// phases are rendered as persistent transcript rows instead of keeping the
+/// strip; this state exists only while `start`/`summarizing` is in flight.
+#[derive(Debug, Clone)]
+pub struct CompactProgressState {
+    pub phase: String,
+    pub text: String,
+    /// Estimated tokens of the summarizer source request (kernel heuristic).
+    pub source_tokens: Option<u64>,
+    /// Summary tokens streamed so far, an observable lower bound.
+    pub output_tokens: Option<u64>,
+    pub updated_at: Instant,
+}
+
+impl CompactProgressState {
+    pub fn active(&self) -> bool {
+        self.phase == "start" || self.phase == "summarizing"
+    }
+}
+
 /// Formats a model for the status bar/intro. The kernel key is `provider/raw-id`;
 /// attach info may instead supply the raw id and a separate provider field.
 pub fn display_model(model: &str, provider: Option<&str>) -> String {
@@ -448,6 +468,8 @@ pub struct App {
     pub link_regions: Vec<LinkRegion>,
     pub copy_feedback: Option<CopyFeedback>,
     pub connection_status: Option<String>,
+    /// In-flight compaction strip; terminal results become transcript rows.
+    pub compact: Option<CompactProgressState>,
     pub transcript_render_cache: Option<TranscriptRenderCache>,
     pub commands: Vec<Value>,
     /// Client-side slash commands that are not provided by the daemon
@@ -581,6 +603,7 @@ impl App {
             link_regions: Vec::new(),
             copy_feedback: None,
             connection_status: None,
+            compact: None,
             transcript_render_cache: None,
             commands: Vec::new(),
             client_commands: vec![json!({
@@ -724,6 +747,7 @@ impl App {
                     }
                 }
             }
+            "session.compact" => self.apply_compact(params),
             "agent.changed" => {
                 let change = params
                     .get("change")
@@ -745,6 +769,63 @@ impl App {
             _ => {}
         }
         self.prune_rows();
+    }
+
+    /// Handles ephemeral compaction progress. Active phases update the strip;
+    /// terminal phases become visible transcript rows so success/failure survive
+    /// the strip being cleared. A failed compaction never changes turn state here:
+    /// the kernel already decides whether the turn can continue.
+    fn apply_compact(&mut self, params: Value) {
+        let progress = params.get("progress").cloned().unwrap_or(Value::Null);
+        let phase = progress
+            .get("phase")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let text = progress
+            .get("text")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let source_tokens = progress.get("sourceTokens").and_then(Value::as_u64);
+        let output_tokens = progress.get("outputTokens").and_then(Value::as_u64);
+
+        match phase.as_str() {
+            "done" => {
+                self.push_line(format!("✓ Compaction complete — {text}"), Tone::Ok);
+                self.compact = None;
+            }
+            "failed" => {
+                self.push_line(format!("✗ Compaction failed — {text}"), Tone::Error);
+                self.compact = None;
+            }
+            "skipped" => {
+                self.push_line(format!("Compaction skipped — {text}"), Tone::Dim);
+                self.compact = None;
+            }
+            "start" | "summarizing" => {
+                let now = Instant::now();
+                if let Some(state) = self.compact.as_mut() {
+                    state.phase = phase;
+                    if !text.is_empty() {
+                        state.text = text;
+                    }
+                    state.source_tokens = source_tokens.or(state.source_tokens);
+                    state.output_tokens = output_tokens.or(state.output_tokens);
+                    state.updated_at = now;
+                } else {
+                    self.compact = Some(CompactProgressState {
+                        phase,
+                        text,
+                        source_tokens,
+                        output_tokens,
+                        updated_at: now,
+                    });
+                }
+            }
+            // Unknown future phases are ignored rather than showing an empty strip.
+            _ => {}
+        }
     }
 
     pub fn replace_writer(&mut self, writer: Stream) {
@@ -772,6 +853,9 @@ impl App {
 
     fn apply_attach(&mut self, result: Value) {
         self.clear_stream_reasoning();
+        // Compaction progress is ephemeral and absent from replay; never carry a
+        // stale strip across a reconnect/session switch.
+        self.compact = None;
         // A reconnect may replay only the tail after the last usage event.
         if result.get("sessionId").and_then(Value::as_str) != Some(self.session_id.as_str())
             || result.get("snapshot").is_some_and(|v| !v.is_null())
@@ -4599,5 +4683,104 @@ mod model_display_tests {
         );
         assert_eq!(display_model("beta", Some("beta")), "[beta] beta");
         assert_eq!(display_model("beta", None), "beta");
+    }
+}
+
+#[cfg(test)]
+mod compact_progress_tests {
+    use super::*;
+
+    fn test_app() -> App {
+        let (writer, _reader) = crate::transport::test_pair().expect("unix socket pair");
+        App::new("/tmp".to_string(), writer, json!({}))
+    }
+
+    fn notify(app: &mut App, progress: Value) {
+        app.handle_server_message(json!({
+            "method": "session.compact",
+            "params": {"sessionId": "s1", "turnId": "t1", "progress": progress}
+        }));
+    }
+
+    #[test]
+    fn start_and_summarizing_update_live_strip_with_observable_tokens() {
+        let mut app = test_app();
+        notify(
+            &mut app,
+            json!({"phase": "start", "text": "starting", "sourceTokens": 12_000}),
+        );
+        let state = app.compact.as_ref().expect("strip active");
+        assert_eq!(state.phase, "start");
+        assert_eq!(state.source_tokens, Some(12_000));
+        assert!(state.active());
+
+        notify(
+            &mut app,
+            json!({"phase": "summarizing", "text": "working", "sourceTokens": 12_000, "outputTokens": 300}),
+        );
+        let state = app.compact.as_ref().expect("strip still active");
+        assert_eq!(state.output_tokens, Some(300));
+        // Later updates without sourceTokens keep the earlier value.
+        notify(
+            &mut app,
+            json!({"phase": "summarizing", "text": "working", "outputTokens": 600}),
+        );
+        let state = app.compact.as_ref().unwrap();
+        assert_eq!(state.output_tokens, Some(600));
+        assert_eq!(state.source_tokens, Some(12_000));
+    }
+
+    #[test]
+    fn done_clears_strip_and_pushes_visible_success_row() {
+        let mut app = test_app();
+        notify(&mut app, json!({"phase": "start", "text": "starting"}));
+        notify(
+            &mut app,
+            json!({"phase": "done", "text": "compacted through event #16"}),
+        );
+        assert!(app.compact.is_none());
+        let last = app.rows.last().expect("result row");
+        assert!(last.text.contains("Compaction complete"));
+        assert!(last.text.contains("event #16"));
+        assert_eq!(last.tone, Tone::Ok);
+    }
+
+    #[test]
+    fn failed_clears_strip_and_pushes_error_row_without_touching_running_state() {
+        let mut app = test_app();
+        app.running = true;
+        notify(&mut app, json!({"phase": "start", "text": "starting"}));
+        notify(
+            &mut app,
+            json!({"phase": "failed", "text": "model returned an empty summary"}),
+        );
+        assert!(app.compact.is_none());
+        let last = app.rows.last().expect("failure row");
+        assert!(last.text.contains("Compaction failed"));
+        assert!(last.text.contains("empty summary"));
+        assert_eq!(last.tone, Tone::Error);
+        // The turn's running flag is owned by turn events, not compaction progress.
+        assert!(app.running);
+    }
+
+    #[test]
+    fn skipped_pushes_dim_row_and_clears_strip() {
+        let mut app = test_app();
+        notify(&mut app, json!({"phase": "start", "text": "starting"}));
+        notify(
+            &mut app,
+            json!({"phase": "skipped", "text": "nothing old enough"}),
+        );
+        assert!(app.compact.is_none());
+        assert_eq!(app.rows.last().unwrap().tone, Tone::Dim);
+    }
+
+    #[test]
+    fn attach_clears_stale_compact_strip() {
+        let mut app = test_app();
+        notify(&mut app, json!({"phase": "summarizing", "text": "working"}));
+        assert!(app.compact.is_some());
+        app.apply_attach(json!({"sessionId": "s1"}));
+        assert!(app.compact.is_none());
     }
 }
