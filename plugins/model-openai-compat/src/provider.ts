@@ -1,4 +1,4 @@
-import { asModelNetwork, httpErrorOptions, ModelRequestError, type FinishReason, type JsonValue, type ModelEvent, type ModelProvider, type ModelRequest } from '@unagent/contracts';
+import { asModelNetwork, httpErrorOptions, isTransientCode, isTransientStatus, ModelRequestError, replyEndedEarly, type FinishReason, type JsonValue, type ModelEvent, type ModelProvider, type ModelRequest } from '@unagent/contracts';
 import { DEEPSEEK_SERVER_TOOLS, WEB_SEARCH, buildBody, mapFinish, parseArguments, type ThinkingOptions } from './mapping.ts';
 import type { StructuredOutputMode } from './structured-output.ts';
 import { readSseData } from './sse.ts';
@@ -38,7 +38,7 @@ interface Chunk {
     prompt_cache_hit_tokens?: number;
     completion_tokens_details?: { reasoning_tokens?: number } | null;
   } | null;
-  error?: { message?: string };
+  error?: { message?: string; code?: string | number | null; type?: string | null };
 }
 
 interface DeltaToolCall {
@@ -112,9 +112,14 @@ const choiceEvents = (choice: Choice, state: StreamState): ModelEvent[] => {
   return textEvents(delta);
 };
 
+const streamError = ({ message = 'unknown', code, type }: NonNullable<Chunk['error']>): ModelRequestError =>
+  new ModelRequestError(`model stream error: ${message}`, {
+    transient: isTransientCode(code) || isTransientCode(type) || isTransientStatus(Number(code), message),
+  });
+
 /** Events carried by one chunk; tool call fragments are buffered in `state` until the stream ends. */
 const chunkEvents = (chunk: Chunk, state: StreamState): ModelEvent[] => {
-  if (chunk.error !== undefined) throw new Error(`model stream error: ${chunk.error.message ?? 'unknown'}`);
+  if (chunk.error !== undefined) throw streamError(chunk.error);
   const events = (chunk.choices ?? []).flatMap((choice) => choiceEvents(choice, state));
   if (chunk.usage) events.push(usageEvent(chunk.usage));
   return events;
@@ -148,10 +153,16 @@ export class OpenAiCompatProvider implements ModelProvider {
   async *stream(request: ModelRequest, signal: AbortSignal): AsyncIterable<ModelEvent> {
     const body = await this.open(request, signal);
     const state: StreamState = { pending: new Map(), finish: undefined, server: undefined };
+    let done = false;
     for await (const data of readSseData(body, signal)) {
-      if (data.trim() === '[DONE]') break;
+      if (data.trim() === '[DONE]') {
+        done = true;
+        break;
+      }
       yield* chunkEvents(JSON.parse(data) as Chunk, state);
     }
+    // Either marker is enough: some gateways leave one of them out.
+    if (!done && state.finish === undefined && !signal.aborted) throw replyEndedEarly();
     yield* closingEvents(state);
   }
 

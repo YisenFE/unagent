@@ -33,6 +33,12 @@ export class ModelNetworkError extends ModelRequestError {
   }
 }
 
+/**
+ * The stream closed normally but neither a finish marker nor `[DONE]` arrived.
+ * What came so far is not an answer, and a tool call in it may be incomplete.
+ */
+export const replyEndedEarly = (): ModelNetworkError => new ModelNetworkError(new Error('the reply ended before it was complete'));
+
 /** Marks a rejection of `work`, a fetch or a body read, as a connection failure. */
 export const asModelNetwork = <T>(work: Promise<T>): Promise<T> =>
   work.catch((cause: unknown) => {

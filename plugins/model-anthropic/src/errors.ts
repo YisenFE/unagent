@@ -1,5 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { httpErrorOptions, isTransientCode, ModelNetworkError, ModelRequestError } from '@unagent/contracts';
+import { httpErrorOptions, isTransientCode, ModelNetworkError, ModelRequestError, replyEndedEarly } from '@unagent/contracts';
 
 /** Classifies what the SDK throws, so the kernel knows which failures may pass. */
 export const toModelError = (error: unknown): unknown => {
@@ -12,5 +12,6 @@ export const toModelError = (error: unknown): unknown => {
   }
   // The stream helper wraps a connection that broke off, a TypeError from fetch, in a plain SDK error.
   if (error instanceof Anthropic.AnthropicError && error.cause instanceof TypeError) return new ModelNetworkError(error.cause);
+  if (error instanceof Anthropic.AnthropicError && /^(stream|request) ended without/.test(error.message)) return replyEndedEarly();
   return error;
 };

@@ -15,6 +15,8 @@ export interface CodexStreamState {
   toolOrder: string[];
   finish: 'stop' | 'tool_use' | 'length';
   usage?: { input: number; output: number; cached?: number; reasoning?: number };
+  /** The backend said the response is over. */
+  ended?: boolean;
   failed?: string;
   failedCode?: unknown;
 }
@@ -134,6 +136,7 @@ export const mapCodexEvent = (raw: unknown, state: CodexStreamState): ModelEvent
     case 'response.output_item.done':
       return finishCallItem(event, state);
     case 'response.completed':
+      state.ended = true;
       return noteUsage(event, state);
     default:
       return [];

@@ -1,4 +1,4 @@
-import { asModelNetwork, httpErrorOptions, ModelRequestError, type ModelEvent, type ModelProvider, type ModelRequest } from '@unagent/contracts';
+import { asModelNetwork, httpErrorOptions, ModelRequestError, replyEndedEarly, type ModelEvent, type ModelProvider, type ModelRequest } from '@unagent/contracts';
 import { buildCodexBody } from './codex-messages.ts';
 import {
   CODEX_DEFAULT_BASE_URL,
@@ -51,11 +51,15 @@ export class CodexSubscriptionProvider implements ModelProvider {
     }
     const state = createCodexStreamState();
     for await (const data of readSseData(response.body, signal)) {
-      if (data.trim() === '[DONE]') break;
+      if (data.trim() === '[DONE]') {
+        state.ended = true;
+        break;
+      }
       let event: unknown;
       try { event = JSON.parse(data); } catch { continue; }
       yield* mapCodexEvent(event, state);
     }
+    if (state.failed === undefined && state.ended !== true && !signal.aborted) throw replyEndedEarly();
     yield* closingEvents(state);
   }
 

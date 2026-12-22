@@ -87,6 +87,25 @@ describe.each(Object.keys(PROVIDERS))('model errors of %s', (name) => {
   });
 });
 
+const event = (data: object): string => `${'type' in data ? `event: ${String(data.type)}\n` : ''}data: ${JSON.stringify(data)}\n\n`;
+
+/** The first half of a reply, as each protocol streams it. */
+const HALF: Record<string, string> = {
+  compat: event({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'c', function: { name: 'shell', arguments: '{"command":"ls"}' } }] }, finish_reason: null }] }),
+  responses: event({ type: 'response.output_text.delta', delta: 'half an ans' }),
+  anthropic: event({ type: 'message_start', message: { id: 'm', type: 'message', role: 'assistant', model: 'm', content: [], stop_reason: null, usage: { input_tokens: 1, output_tokens: 1 } } }),
+};
+
+describe.each(Object.keys(HALF))('a reply of %s that stops half way', (name) => {
+  it('is a passing failure, not an answer, even when the connection closes normally', async () => {
+    const { base } = await listen((response) => {
+      response.writeHead(200, { 'content-type': 'text/event-stream' });
+      response.end(HALF[name]);
+    });
+    expect(await failureOf(PROVIDERS[name]!(base))).toMatchObject({ transient: true, message: expect.stringContaining('ended before it was complete') });
+  });
+});
+
 describe('model errors of the auto provider', () => {
   it('reports the passing /responses failure when the endpoint has no chat route', async () => {
     const { base, paths } = await listen((response, path) => status(path === '/responses' ? 503 : 404)(response, path));

@@ -20,6 +20,8 @@ export interface ResponsesStreamState {
   finish?: FinishReason;
   usage?: { input: number; output: number; cached?: number; reasoning?: number };
   usageEmitted: boolean;
+  /** The endpoint said the response is over, complete or not. */
+  ended?: boolean;
   failed?: string;
   failedCode?: unknown;
 }
@@ -227,7 +229,10 @@ export const mapResponsesEvent = (raw: unknown, state: ResponsesStreamState): Mo
   if (type.startsWith('response.output_item.') || type.startsWith('response.function_call_')) {
     return handleCallEvent(type, event, state);
   }
-  if (type === 'response.completed' || type === 'response.incomplete') return noteResponse(event, state);
+  if (type === 'response.completed' || type === 'response.incomplete') {
+    state.ended = true;
+    return noteResponse(event, state);
+  }
   if (type === 'response.failed' || type === 'error') return noteFailure(event, state);
   return [];
 };

@@ -1,4 +1,4 @@
-import { asModelNetwork, httpErrorOptions, isTransientCode, ModelRequestError, type ModelEvent, type ModelProvider, type ModelRequest, type ModelRequestErrorOptions } from '@unagent/contracts';
+import { asModelNetwork, httpErrorOptions, isTransientCode, ModelRequestError, replyEndedEarly, type ModelEvent, type ModelProvider, type ModelRequest, type ModelRequestErrorOptions } from '@unagent/contracts';
 import { buildResponsesBody, type ResponsesBodyOptions } from './responses-messages.ts';
 import {
   closingResponsesEvents,
@@ -119,7 +119,10 @@ export class OpenAiResponsesProvider implements ModelProvider {
     const events = (events: ModelEvent[]): ModelEvent[] =>
       this.options.includeUsage ? events : events.filter((event) => event.type !== 'usage');
     for await (const data of readSseData(responseBody, signal)) {
-      if (data.trim() === '[DONE]') break;
+      if (data.trim() === '[DONE]') {
+        state.ended = true;
+        break;
+      }
       let event: unknown;
       try {
         event = JSON.parse(data);
@@ -129,6 +132,7 @@ export class OpenAiResponsesProvider implements ModelProvider {
       yield* events(mapResponsesEvent(event, state));
     }
     if (state.failed !== undefined) throw new ModelRequestError(`model-openai-responses: ${state.failed}`, { transient: isTransientCode(state.failedCode) });
+    if (state.ended !== true && !signal.aborted) throw replyEndedEarly();
     yield* events(closingResponsesEvents(state));
   }
 }
