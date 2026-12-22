@@ -24,6 +24,7 @@ import { appendPluginEvent } from '../host/plugin-events.ts';
 import type { PluginEventRegistry } from '../host/profile-check.ts';
 import type { Scope } from '../host/scope.ts';
 import type { EventLog } from '../log/event-log.ts';
+import { streamWithRetry } from './model-retry.ts';
 import { newCallId } from '../ids.ts';
 import { latestObservedInput, measurePressure, type SalvageState } from './context-pressure.ts';
 import { requireContext, resolveRequestMessages } from './context.ts';
@@ -31,7 +32,6 @@ import { renderStructuredOutputNote } from './structured-output.ts';
 import { workflowNoteFor } from '../scripts/workflow.ts';
 import { codeProjectionEnabled, isCodeDirectTool, renderCodeModeNote } from '../scripts/code-mode.ts';
 import { routeTask } from '../scripts/route.ts';
-import { streamWithRetry } from './model-retry.ts';
 
 export interface ModelCallEnv {
   scope: Scope;
