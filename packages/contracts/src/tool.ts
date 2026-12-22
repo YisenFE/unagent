@@ -83,6 +83,11 @@ export interface ExecContext {
    * tools use it to attach images without ever handling base64 themselves.
    */
   storeImage?(input: { mediaType: ImageMediaType; bytes: Uint8Array }): Promise<ToolImageRef>;
+  /**
+   * Full text of a tool result of this session, as the model would have seen it
+   * uncut, by the seq of the event that logged it; null when there is none.
+   */
+  readResult?(seq: number): Promise<string | null>;
   /** Present only for tools declared by a multiagent@1 plugin. */
   spawn?: SpawnHandle;
   /** Present only for the kernel's plugin_* tools; acts on the calling agent. */

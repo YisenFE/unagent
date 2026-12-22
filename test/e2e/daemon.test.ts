@@ -83,6 +83,25 @@ describe('daemon end to end', () => {
     expect(client.events.find((event) => event.type === 'model/usage')).toMatchObject({ usage: { input: 100, output: 5, cached: 40 } });
   });
 
+  it('reads the omitted part of a long command output without running the command again', async () => {
+    const script = "require('fs').appendFileSync('runs.txt', 'x'); for (let i = 0; i < 4000; i += 1) console.log('line ' + i + (i === 2000 ? ' NEEDLE' : ''))";
+    const idIn = (request: MockRequest): number => Number(/read_output id (\d+)/.exec(JSON.stringify(request.messages))?.[1]);
+    const run = await start((index, request) => {
+      if (index === 0) return { tool: 'shell', args: { command: `"${process.execPath}" -e "${script}"` } };
+      return index === 1 ? { tool: 'read_output', args: { id: idIn(request), find: 'NEEDLE' } } : { text: 'done' };
+    }, compat);
+    const { client } = run.daemon;
+    const { sessionId } = await client.client.call('session.create', { cwd: run.sandbox.workspace });
+    await client.client.call('turn.submit', { sessionId, text: 'find the needle' });
+
+    expect(outcomeOf(await client.waitFor('turn/completed'))).toEqual({ status: 'completed' });
+    const [cut, found] = texts(run.model.requests.at(-1), 'tool');
+    expect(cut).toContain('omitted; read_output id');
+    expect(cut).not.toContain('NEEDLE');
+    expect(found).toContain('line 2000 NEEDLE');
+    expect(await readFile(join(run.sandbox.workspace, 'runs.txt'), 'utf8')).toBe('x');
+  });
+
   it('does not run a tool the user denies, and lets the model go on', async () => {
     const run = await start((index) => (index === 0
       ? { tool: 'shell', args: { command: 'echo leaked > denied.txt' } }

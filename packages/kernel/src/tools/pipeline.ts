@@ -9,6 +9,7 @@ import { requestApproval } from './approval.ts';
 import { criticalGuardForCommand } from './critical-command.ts';
 import { isolationForMode } from './session-policy.ts';
 import { requestUserInput } from './user-input.ts';
+import { readResultText, spillResult } from './result-text.ts';
 import { runAfterExecute, runBeforeApproval } from './stages.ts';
 
 export interface PipelineOptions {
@@ -247,6 +248,7 @@ export class ToolPipeline {
         const { locator, sha256 } = await log.putBlobBytes(bytes);
         return { kind: 'image', mediaType, locator, sha256, size: bytes.length };
       },
+      readResult: (seq) => readResultText(log, seq),
     };
     if (this.options.teamTools.has(tool.name)) ctx.spawn = this.options.spawnHandle(call.id, signal, call.args);
     if (this.options.mountTools.has(tool.name)) ctx.mounts = this.options.mounts.handle();
@@ -269,23 +271,11 @@ export class ToolPipeline {
     const result = await Promise.race([running, interrupted]);
     settled = true;
     const rewritten = await runAfterExecute(scope, { sessionId, callId: call.id, tool: tool.name, args: call.args, result });
-    return this.spill(rewritten);
+    return spillResult(this.options.log, rewritten, this.options.spillChars);
   }
 
   private async finishScript(call: ToolCall, result: ToolResult): Promise<ToolResult> {
     const rewritten = await runAfterExecute(this.options.scope, { sessionId: this.options.sessionId, callId: call.id, tool: call.name, args: call.args, result });
-    return this.spill(rewritten);
-  }
-
-  private async spill(result: ToolResult): Promise<ToolResult> {
-    if (result.status !== 'ok' || typeof result.output !== 'string' || result.output.length <= this.options.spillChars) return result;
-    const locator = await this.options.log.putBlob(result.output);
-    return {
-      status: 'ok',
-      output: result.output.slice(0, this.options.spillChars),
-      truncated: { locator, totalChars: result.output.length },
-      // Image refs are independent of the text spill and must survive projection.
-      ...(result.images === undefined ? {} : { images: result.images }),
-    };
+    return spillResult(this.options.log, rewritten, this.options.spillChars);
   }
 }

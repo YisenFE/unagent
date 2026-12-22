@@ -1,4 +1,4 @@
-import { deriveMessages, type ChatMessage, type ContextProvider, type SessionEvent, type TurnId } from '@unagent/contracts';
+import { deriveMessages, renderToolResult, type ChatMessage, type ContextProvider, type SessionEvent, type ToolResult, type TurnId } from '@unagent/contracts';
 
 /** Plugin name and event name; the event prefix must equal the plugin name (profile-check). */
 export const COMPACTION_PLUGIN = 'compaction';
@@ -81,6 +81,25 @@ export const capToolMessages = (messages: ChatMessage[], maxChars: number): Chat
   });
 };
 
+/**
+ * One tool result as the model sees it: whole when it fits `maxChars`, else its
+ * start and end around a note saying what is missing and the id `read_output`
+ * takes. The id is the event's seq, because providers may reuse call ids.
+ */
+export const projectResult = (result: ToolResult, seq: number, maxChars: number): string => {
+  const spill = result.status === 'ok' ? result.truncated : undefined;
+  const text = spill !== undefined && result.status === 'ok' ? String(result.output) : renderToolResult(result);
+  if (maxChars <= 0) return renderToolResult(result);
+  if (spill === undefined && text.length <= maxChars) return text;
+  const total = spill?.totalChars ?? text.length;
+  // A spilled output is itself a start and an end; older logs kept only the start.
+  const kept = spill === undefined ? { head: total, tail: total } : { head: spill.headChars ?? text.length, tail: spill.tailChars ?? 0 };
+  const tailChars = Math.min(Math.floor(maxChars / 2), kept.tail);
+  const headChars = Math.min(maxChars - tailChars, kept.head);
+  const note = `…[chars ${headChars}-${total - tailChars} of ${total} omitted; read_output id ${seq}]…`;
+  return [text.slice(0, headChars), note, ...(tailChars === 0 ? [] : [text.slice(text.length - tailChars)])].join('\n');
+};
+
 export interface ProjectOptions {
   maxToolResultChars?: number;
 }
@@ -111,15 +130,18 @@ export const eventsAfter = (events: readonly SessionEvent[], throughSeq: number)
     || (open !== null && (event.type === 'turn/started' || event.type === 'turn/steered') && event.turnId === open));
 };
 
+const cappedMessages = (events: readonly SessionEvent[], maxChars: number): ChatMessage[] =>
+  deriveMessages(events, { renderResult: (result, seq) => projectResult(result, seq, maxChars) });
+
 /** Messages left after a cut at `throughSeq`, without the summary. */
 export const projectFrom = (events: readonly SessionEvent[], throughSeq: number, maxToolResultChars: number): ChatMessage[] =>
-  capToolMessages(deriveMessages(eventsAfter(events, throughSeq)), maxToolResultChars);
+  cappedMessages(eventsAfter(events, throughSeq), maxToolResultChars);
 
 /** Projects model history: the latest summary first, then every event after its coverage boundary. */
 export const createProjectHistory = (options: ProjectOptions = {}): ContextProvider['project'] => (events) => {
   const anchor = latestCompaction(events);
   const maxChars = options.maxToolResultChars ?? 0;
-  if (anchor === null) return capToolMessages(deriveMessages(events), maxChars);
+  if (anchor === null) return cappedMessages(events, maxChars);
   return [summaryMessage(anchor.summary), ...projectFrom(events, anchor.throughSeq, maxChars)];
 };
 

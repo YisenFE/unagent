@@ -103,6 +103,10 @@ export class EventLog {
     return this.handle.putBlob(text);
   }
 
+  getBlob(locator: string): Promise<string> {
+    return this.handle.getBlob(locator);
+  }
+
   putBlobBytes(data: Uint8Array): Promise<{ locator: string; sha256: string }> {
     return this.handle.putBlobBytes(data);
   }

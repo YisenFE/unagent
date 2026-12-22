@@ -9,8 +9,9 @@ import { COMPACTION_EVENT, COMPACTION_PLUGIN, createCompactContext } from './pro
 import { createCompactCommand } from './command.ts';
 import { createCompactionSalvage } from './salvage.ts';
 import { CompactionCoordinator } from './coordinator.ts';
+import { createReadOutputTool } from './read-output.ts';
 
-export { COMPACTION_EVENT, COMPACTION_PLUGIN, latestCompaction, projectHistory, createProjectHistory, capToolMessages, summaryMessage, type CompactionAnchor, type CompactionPayload, type ProjectOptions } from './project.ts';
+export { COMPACTION_EVENT, COMPACTION_PLUGIN, latestCompaction, projectHistory, createProjectHistory, capToolMessages, projectResult, summaryMessage, type CompactionAnchor, type CompactionPayload, type ProjectOptions } from './project.ts';
 export { planCompaction, planSalvage, groupMessages, type CompactPlan } from './plan.ts';
 export { createCompactionSalvage, keepForPressure } from './salvage.ts';
 export { createCompactCommand, parseKeepRecentTurns, type CompactCommandConfig } from './command.ts';
@@ -84,11 +85,13 @@ export const compactionEventSpec = {
 export const compaction = definePlugin<CompactionConfig>({
   name: COMPACTION_PLUGIN,
   provides: ['context', 'contextCompactor'],
-  inject: ['commands', 'model'],
+  inject: ['commands', 'model', 'tools'],
   events: [compactionEventSpec],
   resolveConfig: resolveCompactionConfig,
   apply(ctx, config) {
     ctx.provide('context', createCompactContext({ maxToolResultChars: config.maxToolResultChars }));
+    // Only this projection leaves parts of results out, so it also brings the tool that reads them.
+    if (config.maxToolResultChars > 0) ctx.effect(() => ctx.get('tools').register(createReadOutputTool(config.maxToolResultChars)));
     // One coordinator shared by the manual command and automatic salvage so the
     // two paths are mutually exclusive per session and share generation checks.
     const coordinator = new CompactionCoordinator();

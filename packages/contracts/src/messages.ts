@@ -109,11 +109,20 @@ export const toolContentToText = (content: string | readonly ToolContentBlock[])
 
 export type ToolErrorCode = 'unknown_tool' | 'unknown_task' | 'invalid_input' | 'denied' | 'failed' | 'timeout' | 'interrupted';
 
+/** A result too large for the log: `output` keeps its start and end, the blob the whole text. */
+export interface ToolOutputSpill {
+  locator: string;
+  totalChars: number;
+  /** Characters of the text at the start and at the end of `output`. Absent in older logs, which kept only the start. */
+  headChars?: number;
+  tailChars?: number;
+}
+
 export type ToolResult =
   | {
       status: 'ok';
       output: JsonValue;
-      truncated?: { locator: string; totalChars: number };
+      truncated?: ToolOutputSpill;
       /** Images produced by the tool; persisted as metadata refs, never bytes. */
       images?: readonly ToolImageRef[];
     }
