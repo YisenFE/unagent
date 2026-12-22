@@ -1,6 +1,6 @@
 {
   "name": "@unagent/cli",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "description": "unAgent terminal coding agent — installable CLI (Rust/Ratatui TUI + Node daemon)",
   "type": "module",
   "bin": {
@@ -23,7 +23,8 @@
     "@anthropic-ai/sdk": "^1.11.0",
     "@modelcontextprotocol/sdk": "1.32.2",
     "ajv": "^8.20.0",
-    "smol-toml": "1.9.0"
+    "smol-toml": "1.9.0",
+    "undici": "^6.29.2"
   },
   "devDependencies": {
     "@unagent/protocol": "workspace:*",

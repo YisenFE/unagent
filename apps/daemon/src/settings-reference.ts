@@ -134,7 +134,6 @@ export const SETTINGS_REFERENCE_TEMPLATE = `# ==================================
 #   UNAGENT_MODEL_BASE_URL  - override base_url
 #   UNAGENT_MODEL           - override model id
 #   UNAGENT_API_KEY_ENV     - name of env var holding the key (replaces api_key)
-# Example:
 #   UNAGENT_MODEL=gpt-4o UNAGENT_API_KEY_ENV=OPENAI_API_KEY unagent
 
 
@@ -186,6 +185,7 @@ export const SETTINGS_REFERENCE_TEMPLATE = `# ==================================
 # mode = "auto"   # "auto" (error if no sandbox) | "off" (native shell)
 # network = false # outbound network for sandboxed commands
 # writable = []   # extra dirs writable besides cwd/tmp
+# [network] proxy_url = "http://127.0.0.1:1086"; no_proxy = ["localhost", "127.0.0.1", ".byted.org"]; env UNAGENT_PROXY/HTTPS_PROXY/HTTP_PROXY wins at startup.
 
 
 # =============================================================================
