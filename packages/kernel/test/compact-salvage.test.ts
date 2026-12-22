@@ -75,6 +75,38 @@ describe('automatic compaction salvage', () => {
     expect(finalRequest?.messages).toEqual([{ role: 'user', content: 'checkpoint' }]);
   });
 
+  it('rebuilds and continues when salvage declines after a concurrent compaction shrank history', async () => {
+    // Simulates the serialized race ordering: another (/compact) checkpoint was
+    // already applied, so this salvage reports false but the rebuilt request fits.
+    const model = new FakeModel([say('x'.repeat(6000)), say('recovered answer')]);
+    const state = { shrunk: false, calls: 0 };
+    const compactor: ContextCompactor = {
+      contract: 'context-compactor@1',
+      owner: 'late-shrink-compactor',
+      async salvage(ctx) {
+        state.calls += 1;
+        state.shrunk = true;
+        ctx.report({ phase: 'skipped', text: 'already compacted' });
+        return false;
+      },
+    };
+    kernel = await createKernel({
+      plugins: [...profileWithoutDefaultContext(model), shrinkableContext(state), compactorPlugin(compactor)],
+      session: { maxContextTokens: 1000 },
+    });
+    const session = await kernel.sessions.create({ cwd: '/w' });
+    await session.submit('build a long history', 'test');
+    await session.whenIdle();
+    await session.submit('next question', 'test');
+    await session.whenIdle();
+
+    expect(state.calls).toBe(1);
+    const lastTurn = session.log.events.filter((e) => e.type === 'turn/completed').at(-1);
+    expect(lastTurn).toMatchObject({ type: 'turn/completed', outcome: { status: 'completed' } });
+    const finalRequest = model.requests.at(-1);
+    expect(finalRequest?.messages).toEqual([{ role: 'user', content: 'checkpoint' }]);
+  });
+
   it('triggers at the compactor high-water ratio even below the hard limit', async () => {
     const model = new FakeModel([say('y'.repeat(20_000)), say('answer')]);
     const state = { shrunk: false, calls: 0 };

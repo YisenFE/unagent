@@ -35,7 +35,7 @@ For a small, single-area change, a targeted test plus `pnpm typecheck` and
 
 - `node-checks` on `ubuntu-latest` (Node 22, pnpm 11 via
   `pnpm/action-setup`): `pnpm install --frozen-lockfile`, `pnpm typecheck`,
-  `pnpm lint`, then `pnpm test` (`vitest run`).
+  `pnpm lint`, then `pnpm test` (`vitest run`, end-to-end tests included).
 - `rust-tests` on `ubuntu-latest`: `cargo test --manifest-path
   apps/tui-rs/Cargo.toml`.
 - `cli-runtime-smoke` on `ubuntu-latest` with a Node 20/22 runtime matrix:
@@ -77,6 +77,27 @@ pnpm vitest run packages/kernel/test/commands.test.ts -t "case name"
 
 Prefer `@unagent/testkit` fakes (`FakeModel`, `say(...)`, test profiles) over
 real models in kernel and plugin tests (`AGENTS.md`).
+
+## End-to-end daemon tests
+
+`pnpm test:e2e` runs `test/e2e/` alone; `pnpm test` and the `node-checks` CI job
+include it. Each case starts the real `apps/daemon/src/main.ts` process and
+talks to it over its socket, so settings parsing, the default plugin profile and
+the model wire protocol are covered together. No model key is needed:
+
+- `test/support/mock-model.ts` is a local Chat Completions endpoint. A callback
+  picks each reply (text, a tool call or an HTTP error), and every request is
+  recorded for assertions.
+- `test/support/daemon-process.ts` creates a throwaway home and workspace and
+  starts the daemon with a minimal environment, so host settings, proxies and
+  Codex logins cannot leak in. `kill('SIGKILL')` stands in for a crash.
+
+Add a case here when a bug needs the assembled daemon to show up. Behavior that
+one kernel or plugin can show belongs in that package's tests.
+
+```sh
+pnpm vitest run test/e2e/daemon.test.ts -t "resumes a session"
+```
 
 ## Lint failures
 

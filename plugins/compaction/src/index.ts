@@ -3,18 +3,19 @@ import {
   configObject,
   definePlugin,
   HarnessError,
-  type CommandDefinition,
-  type ModelProvider,
   type PluginEventSpec,
 } from '@unagent/contracts';
-import { COMPACTION_EVENT, COMPACTION_PLUGIN, createCompactContext, latestCompaction, type CompactionPayload } from './project.ts';
-import { planCompaction } from './plan.ts';
-import { buildSummaryRequest } from './summary.ts';
+import { COMPACTION_EVENT, COMPACTION_PLUGIN, createCompactContext } from './project.ts';
+import { createCompactCommand } from './command.ts';
 import { createCompactionSalvage } from './salvage.ts';
+import { CompactionCoordinator } from './coordinator.ts';
 
 export { COMPACTION_EVENT, COMPACTION_PLUGIN, latestCompaction, projectHistory, createProjectHistory, capToolMessages, summaryMessage, type CompactionAnchor, type CompactionPayload, type ProjectOptions } from './project.ts';
-export { planCompaction, groupMessages, type CompactPlan } from './plan.ts';
+export { planCompaction, planSalvage, groupMessages, type CompactPlan } from './plan.ts';
 export { createCompactionSalvage, keepForPressure } from './salvage.ts';
+export { createCompactCommand, parseKeepRecentTurns, type CompactCommandConfig } from './command.ts';
+export { CompactionCoordinator, commitCompaction, compactionGeneration, type CommitResult } from './coordinator.ts';
+export { collectSummary, estimateSummaryTokens, SUMMARY_PROGRESS_INTERVAL_MS } from './summary.ts';
 
 export interface CompactionConfig {
   /** Completed turns kept verbatim after the summarized boundary. `/compact [n]` overrides per run. */
@@ -23,7 +24,7 @@ export interface CompactionConfig {
   maxSourceChars: number;
   /** Tool results longer than this many chars are head/tail capped in projection; 0 disables. */
   maxToolResultChars: number;
-  /** Auto-salvage starts above this ratio of the guard limit, once per turn. */
+  /** Auto-salvage starts above this ratio of the guard limit. */
   triggerRatio: number;
   /** Register the automatic contextCompactor service. */
   auto: boolean;
@@ -80,56 +81,6 @@ export const compactionEventSpec = {
   },
 } as const satisfies PluginEventSpec;
 
-const print = (text: string) => ({ actions: [{ type: 'print' as const, text }] });
-
-/** Collects the summarizer's text deltas; aborts with the command handle. */
-const summarize = async (model: ModelProvider, payload: Parameters<typeof buildSummaryRequest>[0], signal: AbortSignal): Promise<string> => {
-  let text = '';
-  for await (const event of model.stream(buildSummaryRequest(payload), signal)) {
-    if (event.type === 'text.delta') text += event.text;
-  }
-  return text.trim();
-};
-
-export const createCompactCommand = (config: CompactionConfig, model: ModelProvider): CommandDefinition => ({
-  name: 'compact',
-  description: 'Summarize older completed turns into a logged compaction checkpoint',
-  argumentHint: '[recentTurns]',
-  selection: 'run',
-  async run(ctx) {
-    const parsed = Number.parseInt(ctx.args.trim(), 10);
-    const keepRecentTurns = ctx.args.trim() === ''
-      ? config.keepRecentTurns
-      : Number.isInteger(parsed) && parsed >= 0
-        ? parsed
-        : Number.NaN;
-    if (Number.isNaN(keepRecentTurns)) return print('usage: /compact [recentTurns] — non-negative integer, e.g. /compact 4');
-
-    const events = ctx.session.events();
-    const anchor = latestCompaction(events);
-    const plan = planCompaction(events, anchor, { keepRecentTurns, maxSourceChars: config.maxSourceChars });
-    if (plan === null) {
-      return print(`nothing to compact: need at least one completed turn older than the ${keepRecentTurns} most recent turn(s)`);
-    }
-
-    const summary = await summarize(model, plan.sourceMessages, ctx.session.signal);
-    if (summary === '') return print('compaction cancelled: the model returned an empty summary; log unchanged');
-
-    const payload: CompactionPayload = {
-      version: 1,
-      throughSeq: plan.throughSeq,
-      summary,
-      keepRecentTurns,
-      sourceMessages: plan.sourceMessages.length,
-      omittedGroups: plan.omittedGroups,
-      model: model.displayName ?? model.id,
-    };
-    await ctx.session.appendEvent(COMPACTION_EVENT, payload);
-    const dropped = plan.omittedGroups > 0 ? `; ${plan.omittedGroups} oldest source group(s) skipped to fit the summarizer budget` : '';
-    return print(`compacted through event #${plan.throughSeq}; kept the latest ${keepRecentTurns} completed turn(s) verbatim${dropped}`);
-  },
-});
-
 export const compaction = definePlugin<CompactionConfig>({
   name: COMPACTION_PLUGIN,
   provides: ['context', 'contextCompactor'],
@@ -138,15 +89,19 @@ export const compaction = definePlugin<CompactionConfig>({
   resolveConfig: resolveCompactionConfig,
   apply(ctx, config) {
     ctx.provide('context', createCompactContext({ maxToolResultChars: config.maxToolResultChars }));
-    ctx.effect(() => ctx.get('commands').register(createCompactCommand(config, ctx.get('model'))));
+    // One coordinator shared by the manual command and automatic salvage so the
+    // two paths are mutually exclusive per session and share generation checks.
+    const coordinator = new CompactionCoordinator();
+    ctx.effect(() => ctx.get('commands').register(createCompactCommand(config, ctx.get('model'), coordinator)));
     // `provides` declares contextCompactor, so a disabled auto mode still gets a noop service:
     // the kernel verifies every declared key was actually provided after apply.
     ctx.provide('contextCompactor', config.auto
       ? createCompactionSalvage(ctx.get('model'), {
         keepRecentTurns: config.keepRecentTurns,
         maxSourceChars: config.maxSourceChars,
+        maxToolResultChars: config.maxToolResultChars,
         triggerRatio: config.triggerRatio,
-      })
+      }, coordinator)
       : { contract: 'context-compactor@1', owner: COMPACTION_PLUGIN, triggerRatio: 0, salvage: async () => false });
   },
 });

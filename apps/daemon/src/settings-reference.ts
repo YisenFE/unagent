@@ -65,12 +65,10 @@ export const SETTINGS_REFERENCE_TEMPLATE = `# ==================================
 # # "low"/"high"/"max"). Invalid levels are reported when you switch live.
 # reasoning_effort = "high"
 #
-# # Whether extended thinking is on: "enabled" or "disabled".
-# # Omit to use the provider default.
+# # Extended thinking: "enabled" or "disabled"; omit for the provider default.
 # thinking = "enabled"
 #
-# # Human description shown to the main agent when it picks a model for a
-# # collaborating subagent.
+# # Description the main agent sees when it picks a model for a subagent.
 # description = "Fast general-purpose model"
 #
 # # Levels advertised for /model when the endpoint does not expose /models.
@@ -129,6 +127,9 @@ export const SETTINGS_REFERENCE_TEMPLATE = `# ==================================
 # # reasoning_effort = "high"
 # [selected_model]
 # name = "codex"
+# A local codex login adds its account models to /model and start_agent. To opt out:
+# [codex]
+# auto_detect = false  # strict: unknown [codex] keys or non-boolean values are config errors
 
 # One-off overrides without editing this file (override the SELECTED model):
 #   UNAGENT_MODEL_BASE_URL  - override base_url

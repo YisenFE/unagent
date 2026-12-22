@@ -50,6 +50,10 @@ lives in the root `test/acceptance/crash-recovery.test.ts`.
   (`DURABLE_EVENTS` in `@unagent/contracts`). Deltas are transport-only
   `SessionUpdate`s. Bump `SESSION_FORMAT_VERSION` and the upgrade path when the
   log format changes.
+- EventLog notifications are ordered by `seq`. A durable event is notified only
+  after the batch containing it fsyncs; non-durable events may be notified
+  before a later durable fsync finishes, but the serial notification chain keeps
+  every subscriber-visible order equal to `seq`.
 - Exactly one `turn/completed` is appended per `turn/started`. Command
   `SessionHandle`s revoke when the command returns and `TurnHandle` rejects
   after finish; never retain and call them past their scope.

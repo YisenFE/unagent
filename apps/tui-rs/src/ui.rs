@@ -52,7 +52,14 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     } else {
         0
     };
+    // Live compaction strip (percentage + observable tokens), one row.
+    let compact_height = if app.agent_history.is_none() && app.compact.is_some() {
+        1
+    } else {
+        0
+    };
     let aux_height = plan_height
+        .saturating_add(compact_height)
         .saturating_add(attachment_height)
         .saturating_add(pending_height);
     let composer_width = area.width.saturating_sub(COMPOSER_PAD_X * 2);
@@ -150,9 +157,18 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         width: aux.width,
         height: plan_height,
     };
-    let attach_rect = Rect {
+    let compact_rect = Rect {
         x: aux.x,
         y: aux.y.saturating_add(plan_height),
+        width: aux.width,
+        height: compact_height,
+    };
+    let attach_rect = Rect {
+        x: aux.x,
+        y: aux
+            .y
+            .saturating_add(plan_height)
+            .saturating_add(compact_height),
         width: aux.width,
         height: attachment_height,
     };
@@ -161,6 +177,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         y: aux
             .y
             .saturating_add(plan_height)
+            .saturating_add(compact_height)
             .saturating_add(attachment_height),
         width: aux.width,
         height: pending_height,
@@ -168,6 +185,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     if show_plan {
         draw_plan(frame, app, plan_rect);
     }
+    draw_compact(frame, app, compact_rect);
     draw_presentation_badge(frame, app, aux);
     draw_attachment_tray(frame, app, attach_rect);
     draw_pending_dock(frame, app, dock_rect);
@@ -652,6 +670,79 @@ fn visible_plan_steps(steps: &[PlanStep]) -> &[PlanStep] {
         .saturating_sub(MAX_VISIBLE_PLAN_STEPS / 2)
         .min(steps.len() - MAX_VISIBLE_PLAN_STEPS);
     &steps[start..start + MAX_VISIBLE_PLAN_STEPS]
+}
+
+/// Approximate completion percentage for the live compaction strip.
+///
+/// The summarizer stream reports text deltas but never the total summary
+/// length, so an exact model-progress fraction is unknowable. This is an
+/// explicit, bounded estimate: observed output tokens over a conservative
+/// dense-checkpoint budget (about 1/8 of the source), mapped into 12..=90 for
+/// the `summarizing` phase. It never reaches 100 until the terminal `done`
+/// event; the strip prefixes the number with `~` to mark it as an estimate.
+pub fn compact_progress_percent(
+    phase: &str,
+    output_tokens: Option<u64>,
+    source_tokens: Option<u64>,
+) -> u8 {
+    match phase {
+        "done" => 100,
+        "start" => 8,
+        "summarizing" => {
+            let observed = output_tokens.unwrap_or(0) as f64;
+            let source = source_tokens.unwrap_or(0);
+            let budget = (source / 8).clamp(200, 4_000).max(200) as f64;
+            let fraction = (observed / budget).clamp(0.0, 1.0);
+            (12.0 + 78.0 * fraction).round() as u8
+        }
+        _ => 0,
+    }
+}
+
+/// Filled/empty block bar for the approximate compact percentage.
+pub fn compact_bar(percent: u8, width: usize) -> String {
+    let width = width.max(4);
+    let filled = (width * usize::from(percent)).div_ceil(100).min(width);
+    let mut bar = String::with_capacity(width);
+    bar.extend(std::iter::repeat('█').take(filled));
+    bar.extend(std::iter::repeat('░').take(width - filled));
+    bar
+}
+
+fn draw_compact(frame: &mut Frame, app: &App, area: Rect) {
+    let Some(state) = &app.compact else { return };
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    let percent = compact_progress_percent(&state.phase, state.output_tokens, state.source_tokens);
+    let spinner = SPINNER[(app.tick / 2) % SPINNER.len()];
+    let bar_width = usize::from(area.width).saturating_sub(36).clamp(8, 20);
+    let mut spans = vec![
+        Span::styled(format!("  {spinner} "), Style::default().fg(Color::Cyan)),
+        Span::styled("Compacting", Style::default().fg(Color::Cyan).bold()),
+        Span::raw(" "),
+        Span::styled(
+            format!("[{}]", compact_bar(percent, bar_width)),
+            Style::default().fg(Color::Rgb(56, 189, 248)),
+        ),
+        Span::styled(
+            format!(" ~{percent}%"),
+            Style::default().fg(Color::Yellow).bold(),
+        ),
+    ];
+    if let Some(output) = state.output_tokens {
+        spans.push(Span::styled(
+            format!(" · {} summary tok", format_compact(output)),
+            Style::default().dark_gray(),
+        ));
+    }
+    if let Some(source) = state.source_tokens {
+        spans.push(Span::styled(
+            format!(" · {} source tok", format_compact(source)),
+            Style::default().dark_gray(),
+        ));
+    }
+    frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
 fn draw_plan(frame: &mut Frame, app: &App, area: Rect) {
@@ -4424,5 +4515,108 @@ mod attachment_chip_tests {
         assert!(joined.contains("vacation.webp"));
         assert!(joined.contains("2.0MB"));
         assert!(joined.contains("📎"));
+    }
+}
+
+#[cfg(test)]
+mod compact_strip_tests {
+    use super::*;
+    use ratatui::{backend::TestBackend, Terminal};
+    use serde_json::json;
+
+    fn app_with_compact(
+        phase: &str,
+        output_tokens: Option<u64>,
+        source_tokens: Option<u64>,
+    ) -> App {
+        let (writer, _reader) = crate::transport::test_pair().expect("unix socket pair");
+        let mut app = App::new("/tmp".to_string(), writer, json!({}));
+        app.compact = Some(crate::model::CompactProgressState {
+            phase: phase.to_string(),
+            text: "working".to_string(),
+            source_tokens,
+            output_tokens,
+            updated_at: Instant::now(),
+        });
+        app
+    }
+
+    #[test]
+    fn percent_is_bounded_approximate_and_only_hits_100_on_done() {
+        assert_eq!(compact_progress_percent("start", None, None), 8);
+        assert_eq!(compact_progress_percent("done", None, None), 100);
+        let p0 = compact_progress_percent("summarizing", Some(0), Some(10_000));
+        let p1 = compact_progress_percent("summarizing", Some(500), Some(10_000));
+        let p2 = compact_progress_percent("summarizing", Some(100_000), Some(10_000));
+        assert!(
+            p0 < p1,
+            "observed output must move the estimate: {p0} vs {p1}"
+        );
+        assert!(p1 <= 90, "summarizing must never claim completion: {p1}");
+        assert_eq!(p2, 90, "over-budget output caps below 100");
+        assert!(compact_progress_percent("summarizing", Some(10), None) <= 90);
+        assert_eq!(
+            compact_progress_percent("failed", Some(900), Some(10_000)),
+            0
+        );
+    }
+
+    #[test]
+    fn bar_has_exact_width_and_filled_cells() {
+        let bar = compact_bar(50, 10);
+        assert_eq!(bar.chars().count(), 10);
+        assert_eq!(bar.chars().filter(|c| *c == '█').count(), 5);
+        assert_eq!(compact_bar(100, 8).chars().filter(|c| *c == '█').count(), 8);
+        assert!(compact_bar(0, 6).chars().all(|c| c == '░'));
+    }
+
+    #[test]
+    fn compact_strip_renders_percentage_and_observed_tokens() {
+        let mut app = app_with_compact("summarizing", Some(1_200), Some(12_000));
+        let mut terminal = Terminal::new(TestBackend::new(120, 40)).expect("terminal");
+        terminal
+            .draw(|frame| draw(frame, &mut app))
+            .expect("draw compact strip");
+        let buffer_text: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(
+            buffer_text.contains("Compacting"),
+            "label missing: {buffer_text}"
+        );
+        assert!(buffer_text.contains("~"), "approximate marker missing");
+        assert!(buffer_text.contains("%"), "percent missing");
+        assert!(
+            buffer_text.contains("1.20k"),
+            "observed output tokens missing"
+        );
+    }
+
+    #[test]
+    fn compact_done_row_is_rendered_in_transcript() {
+        let mut app = app_with_compact("done", None, None);
+        // The model layer turns done into a row and clears the strip; emulate it.
+        app.compact = None;
+        app.push_line(
+            "✓ Compaction complete — compacted through event #16",
+            Tone::Ok,
+        );
+        let mut terminal = Terminal::new(TestBackend::new(120, 40)).expect("terminal");
+        terminal
+            .draw(|frame| draw(frame, &mut app))
+            .expect("draw done row");
+        let buffer_text: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(buffer_text.contains("Compaction complete"));
+        assert!(buffer_text.contains("#16"));
     }
 }

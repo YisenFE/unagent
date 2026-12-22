@@ -2,9 +2,19 @@ import { HarnessError, configObject, configString, definePlugin } from '@unagent
 import { OpenAiResponsesProvider } from './provider.ts';
 
 export { OpenAiResponsesProvider, ResponsesHttpError, type OpenAiResponsesOptions } from './provider.ts';
-export { buildResponsesBody } from './responses-messages.ts';
-export { closingResponsesEvents, createResponsesStreamState, mapResponsesEvent } from './responses-sse.ts';
+export { buildResponsesBody, type ResponsesBodyOptions } from './responses-messages.ts';
+export { closingResponsesEvents, createResponsesStreamState, mapResponsesEvent, type ResponsesStreamState } from './responses-sse.ts';
 export { readSseData } from './sse.ts';
+export {
+  RESPONSES_PROVIDER,
+  ENCRYPTED_CONTENT_INCLUDE,
+  createResponsesReasoningCapabilities,
+  degradeResponsesReasoning,
+  readReasoningItems,
+  reasoningRawEvent,
+  type ResponsesReasoningCapabilities,
+  type ResponsesReasoningRawContent,
+} from './reasoning.ts';
 
 export interface ModelOpenAiResponsesConfig {
   baseUrl: string;

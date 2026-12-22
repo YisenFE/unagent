@@ -1,4 +1,4 @@
-import { deriveMessages, type ChatMessage, type ContextProvider, type SessionEvent } from '@unagent/contracts';
+import { deriveMessages, type ChatMessage, type ContextProvider, type SessionEvent, type TurnId } from '@unagent/contracts';
 
 /** Plugin name and event name; the event prefix must equal the plugin name (profile-check). */
 export const COMPACTION_PLUGIN = 'compaction';
@@ -7,7 +7,7 @@ export const COMPACTION_EVENT = 'compaction/applied';
 /** Payload of a logged `compaction/applied` event. A type alias (not interface) so it is assignable to JsonValue. */
 export type CompactionPayload = {
   version: 1;
-  /** Last event seq covered by the summary (always a `turn/completed` seq when written by /compact). */
+  /** Last event seq covered by the summary: a `turn/completed` seq, or, from automatic compaction, the event before a `step/started`. */
   throughSeq: number;
   summary: string;
   keepRecentTurns: number;
@@ -85,19 +85,42 @@ export interface ProjectOptions {
   maxToolResultChars?: number;
 }
 
+/** The turn that was still running at `seq`, or null when the cut falls between turns. */
+const turnOpenAt = (events: readonly SessionEvent[], seq: number): TurnId | null => {
+  let open: TurnId | null = null;
+  for (const event of events) {
+    if (event.seq > seq) break;
+    if (event.type === 'turn/started') open = event.turnId;
+    else if (event.type === 'turn/completed') open = null;
+  }
+  return open;
+};
+
 /**
- * Projects model history: the latest summary first, then full derivation of
- * every event after its coverage boundary. All `input/accepted` events stay
- * in the filtered view: queued inputs are accepted before the turn that
- * references them, and keeping the id→text map complete costs no messages
- * unless a surviving `turn/started` references them.
+ * Events still projected after a cut at `throughSeq`. All `input/accepted`
+ * events stay: queued inputs are accepted before the turn that references
+ * them, and keeping the id→text map complete costs no messages unless a
+ * surviving `turn/started` references them. A cut inside a turn also keeps
+ * that turn's inputs, so the task itself is never reduced to a paraphrase.
  */
+export const eventsAfter = (events: readonly SessionEvent[], throughSeq: number): SessionEvent[] => {
+  const open = turnOpenAt(events, throughSeq);
+  return events.filter((event) =>
+    event.type === 'input/accepted'
+    || event.seq > throughSeq
+    || (open !== null && (event.type === 'turn/started' || event.type === 'turn/steered') && event.turnId === open));
+};
+
+/** Messages left after a cut at `throughSeq`, without the summary. */
+export const projectFrom = (events: readonly SessionEvent[], throughSeq: number, maxToolResultChars: number): ChatMessage[] =>
+  capToolMessages(deriveMessages(eventsAfter(events, throughSeq)), maxToolResultChars);
+
+/** Projects model history: the latest summary first, then every event after its coverage boundary. */
 export const createProjectHistory = (options: ProjectOptions = {}): ContextProvider['project'] => (events) => {
   const anchor = latestCompaction(events);
-  const base = anchor === null
-    ? deriveMessages(events)
-    : [summaryMessage(anchor.summary), ...deriveMessages(events.filter((event) => event.type === 'input/accepted' || event.seq > anchor.throughSeq))];
-  return capToolMessages(base, options.maxToolResultChars ?? 0);
+  const maxChars = options.maxToolResultChars ?? 0;
+  if (anchor === null) return capToolMessages(deriveMessages(events), maxChars);
+  return [summaryMessage(anchor.summary), ...projectFrom(events, anchor.throughSeq, maxChars)];
 };
 
 export const projectHistory = createProjectHistory();

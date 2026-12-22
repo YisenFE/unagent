@@ -92,7 +92,7 @@ export class ClientConnection {
       const unsubscribe = session.subscribe((update) => {
         if (update.kind === 'event') this.peer.notify('session.event', { sessionId: session.id, event: update.event });
         else if (update.kind === 'delta') this.peer.notify('session.delta', { sessionId: session.id, turnId: update.turnId, text: update.text });
-        else if (update.kind === 'compact') this.peer.notify('session.compact', { sessionId: session.id, turnId: update.turnId, progress: update.progress });
+        else if (update.kind === 'compact') this.peer.notify('session.compact', { sessionId: session.id, ...(update.turnId === undefined ? {} : { turnId: update.turnId }), progress: update.progress });
         else this.peer.notify('session.reasoning', { sessionId: session.id, turnId: update.turnId, text: update.text });
       });
       this.subscriptions.set(session.id, unsubscribe);

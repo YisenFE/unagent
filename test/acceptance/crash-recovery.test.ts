@@ -39,6 +39,29 @@ const crashAt = async (point: 'A' | 'B' | 'C' | 'D'): Promise<{ dir: string; ses
   return { dir, sessionId: asSessionId((JSON.parse(line) as { sessionId: string }).sessionId) };
 };
 
+const crashOnCompletionNotification = async (): Promise<{ dir: string; sessionId: SessionId }> => {
+  const dir = await mkdtemp(join(tmpdir(), 'unagent-crash-notify-'));
+  const child = spawn(process.execPath, [CHILD, dir, 'E'], { stdio: ['ignore', 'pipe', 'pipe'] });
+  let stderr = '';
+  child.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString()));
+  const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
+    child.on('exit', (code, signal) => resolve({ code, signal }));
+  });
+  const line = await new Promise<string>((resolve, reject) => {
+    let out = '';
+    child.stdout.on('data', (chunk: Buffer) => {
+      out += chunk.toString();
+      if (out.includes('\n')) resolve(out.split('\n')[0] ?? '');
+    });
+    child.on('exit', (code) => reject(new Error(`child exited before completion notification (${code}): ${stderr}`)));
+  });
+  const exit = await exited;
+  if (exit.signal !== 'SIGKILL') {
+    throw new Error(`expected SIGKILL after turn/completed, got code=${exit.code} signal=${exit.signal}: ${stderr}`);
+  }
+  return { dir, sessionId: asSessionId((JSON.parse(line) as { sessionId: string }).sessionId) };
+};
+
 const restart = async (dir: string, model: FakeModel): Promise<Kernel> => {
   const kernel = await createKernel({
     plugins: [
@@ -130,6 +153,26 @@ describe('acceptance: kill -9 and resume (script 3)', () => {
     expect(repaired?.droppedBytes).toBe(20);
     expect(tailTypes(session.log.events, (repaired?.seq ?? 0) - 1).slice(0, 3)).toEqual(['log/repaired', 'turn/completed', 'session/resumed']);
     expect(eventsOfType(session.log.events, 'tool/result')[0]?.result).toEqual({ status: 'ok', output: { text: 'x' } });
+  });
+
+  it('E. SIGKILL immediately after turn/completed notification keeps the answer and completion', async () => {
+    const { dir, sessionId } = await crashOnCompletionNotification();
+    const model = new FakeModel([say('after restart')]);
+    const kernel = await restart(dir, model);
+    const { session, recovery } = await kernel.sessions.resume(sessionId);
+    await session.whenIdle();
+
+    expect(recovery).toMatchObject({ interruptedCalls: [], expiredApprovals: [], requeued: [] });
+    const completed = eventsOfType(session.log.events, 'turn/completed');
+    expect(completed).toHaveLength(1);
+    expect(completed[0]?.outcome).toEqual({ status: 'completed' });
+    const answer = eventsOfType(session.log.events, 'model/message').find(
+      (event) => event.turnId === completed[0]?.turnId && !event.partial,
+    );
+    expect(answer?.type).toBe('model/message');
+    if (answer?.type !== 'model/message') throw new Error('missing durable final answer');
+    expect(answer.message.text).toBe('the answer that survives an immediate kill');
+    expect(session.log.events.map((event) => event.seq)).toEqual(session.log.events.map((_, index) => index + 1));
   });
 });
 
