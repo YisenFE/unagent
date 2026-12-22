@@ -18,12 +18,18 @@ export const latestObservedInput = (events: readonly SessionEvent[], compactorOw
   return undefined;
 };
 
+/** Share of the limit the request must grow by after a salvage before the next one. */
+const SALVAGE_REGROWTH = 0.1;
+
 /**
- * After a salvage, the next one waits until a request drops below this share
- * of the high-water mark. A turn that fills the window again is compacted
- * again; one that compaction could not shrink is not summarized on every step.
+ * Per-turn record of the last salvage. Another one waits until the request has
+ * grown since, so a request that compaction cannot shrink is not summarized on
+ * every step, while a turn that keeps working is compacted as often as needed.
  */
-const SALVAGE_REARM_RATIO = 0.8;
+export interface SalvageState {
+  /** Smallest estimated request since the last salvage; absent when a salvage may run. */
+  settledAt?: number;
+}
 
 export interface ContextPressure {
   /** Best available prompt size: the estimate, or the provider's own count when that is higher. */
@@ -33,18 +39,30 @@ export interface ContextPressure {
   salvageDue: boolean;
 }
 
-/** Sizes one request against the limit and clears `state.attempted` once an earlier salvage has paid off. */
+/**
+ * Clears the record once the request has grown enough for another salvage.
+ * Only estimates are compared: the provider's count can sit well above them and
+ * would look like growth right after a salvage. Over the limit any new content
+ * is worth one more try, because the alternative is to fail the turn.
+ */
+const rearm = (state: SalvageState, estimate: number, limit: number): void => {
+  if (state.settledAt === undefined) return;
+  if (estimate > (estimate > limit ? state.settledAt : state.settledAt + limit * SALVAGE_REGROWTH)) delete state.settledAt;
+  else state.settledAt = Math.min(state.settledAt, estimate);
+};
+
+/** Sizes one request against the limit and decides whether to run the compactor first. */
 export const measurePressure = (
   env: { events: () => readonly SessionEvent[]; maxContextTokens: number },
   estimate: number,
   compactor: ContextCompactor | undefined,
-  state: { attempted: boolean },
+  state: SalvageState,
 ): ContextPressure => {
   // The char estimate under-counts dense contexts; never trigger later than the real last usage.
   const pressure = Math.max(estimate, latestObservedInput(env.events(), compactor?.owner) ?? 0);
   const overLimit = estimate > env.maxContextTokens;
   const ratio = compactor?.triggerRatio ?? 1;
   const highWater = ratio > 0 && ratio <= 1 ? env.maxContextTokens * ratio : env.maxContextTokens;
-  if (pressure < highWater * SALVAGE_REARM_RATIO) state.attempted = false;
-  return { pressure, overLimit, salvageDue: !state.attempted && compactor !== undefined && (overLimit || pressure > highWater) };
+  rearm(state, estimate, env.maxContextTokens);
+  return { pressure, overLimit, salvageDue: state.settledAt === undefined && compactor !== undefined && (overLimit || pressure > highWater) };
 };
