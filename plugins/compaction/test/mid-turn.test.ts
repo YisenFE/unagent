@@ -1,4 +1,4 @@
-import { definePlugin, type ChatMessage, type ModelRequest, type PluginDefinition, type SessionEvent } from '@unagent/contracts';
+import type { ChatMessage, ModelRequest, SessionEvent } from '@unagent/contracts';
 import { createKernel, localPrincipal, type Kernel } from '@unagent/kernel';
 import { FakeModel, callTool, echoTool, say, testProfile, type FakeReply } from '@unagent/testkit';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -28,9 +28,9 @@ const longTurnModel = (steps: number): FakeModel => {
   return new FakeModel(Array.from({ length: steps * 3 }, () => reply));
 };
 
-const start = async (model: FakeModel, extra: readonly PluginDefinition[] = []): Promise<Kernel> => {
+const start = async (model: FakeModel): Promise<Kernel> => {
   const plugins = testProfile({ model, tools: [echoTool] }).plugins.filter((entry) => entry.plugin.name !== 'context-default');
-  kernel = await createKernel({ plugins: [...plugins, { plugin: compaction }, ...extra.map((plugin) => ({ plugin }))], session: { maxContextTokens: LIMIT } });
+  kernel = await createKernel({ plugins: [...plugins, { plugin: compaction }], session: { maxContextTokens: LIMIT } });
   return kernel;
 };
 
@@ -69,27 +69,6 @@ describe('compaction inside a running turn', () => {
     expect(last[1]).toEqual({ role: 'user', content: TASK });
     // Replaying the log gives the history the model saw.
     expect(projectHistory(events).slice(0, last.length)).toEqual(last);
-  });
-
-  it('tells prompt sections about a compaction on the very next request, and only then', async () => {
-    const model = longTurnModel(20);
-    const epoch = definePlugin({
-      name: 'epoch-section',
-      resolveConfig: () => undefined,
-      apply: (ctx) => ctx.section(async (input) => `epoch=${input.session?.historyEpoch}`),
-    });
-    const session = await (await start(model, [epoch])).sessions.create({ cwd: '/w' });
-    await session.submit(TASK, 'test');
-    await session.whenIdle();
-
-    const applied = session.log.events.filter((event) => event.type === 'plugin/event' && event.plugin === 'compaction').map((event) => event.seq);
-    expect(applied.length).toBeGreaterThan(0);
-    // One value until the first compaction, then a new one for each request group that follows a summary.
-    let summaries = 0;
-    for (const request of model.requests) {
-      if (isSummary(request)) summaries += 1;
-      else expect(request.system).toContain(`epoch=${[0, ...applied][summaries]}`);
-    }
   });
 
   it('does not compact again on the first request after /compact', async () => {

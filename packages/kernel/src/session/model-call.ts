@@ -26,11 +26,12 @@ import type { Scope } from '../host/scope.ts';
 import type { EventLog } from '../log/event-log.ts';
 import { newCallId } from '../ids.ts';
 import { latestObservedInput, measurePressure } from './context-pressure.ts';
-import { historyEpoch, requireContext, resolveRequestMessages } from './context.ts';
+import { requireContext, resolveRequestMessages } from './context.ts';
 import { renderStructuredOutputNote } from './structured-output.ts';
 import { workflowNoteFor } from '../scripts/workflow.ts';
 import { codeProjectionEnabled, isCodeDirectTool, renderCodeModeNote } from '../scripts/code-mode.ts';
 import { routeTask } from '../scripts/route.ts';
+import { historyEpoch } from './history-epoch.ts';
 
 export interface ModelCallEnv {
   scope: Scope;
