@@ -2,7 +2,7 @@ import { definePlugin } from '@unagent/contracts';
 import { createMemoryCommand } from './command.ts';
 import { applySectionOverrides, resolveMemoryLocalConfig, MEMORY_LOCAL_PLUGIN, type MemoryLocalConfig } from './config.ts';
 import { MemoryLocalStore } from './memory-local-store.ts';
-import { safeMemorySection } from './section.ts';
+import { SessionSections } from './section.ts';
 import { startMemoryScheduler } from './scheduler.ts';
 import { createMemoryTools } from './tools.ts';
 
@@ -45,6 +45,7 @@ export const memoryLocal = definePlugin<MemoryLocalConfig>({
   resolveConfig: resolveMemoryLocalConfig,
   async apply(ctx, config) {
     const store = await MemoryLocalStore.open(config);
+    const sections = new SessionSections();
     const getModel = (): ReturnType<typeof ctx.tryGet<'model'>> => ctx.tryGet('model');
     const toolDeps = { store, config };
 
@@ -59,6 +60,7 @@ export const memoryLocal = definePlugin<MemoryLocalConfig>({
     // value via pluginSettings; standalone embedders fall back to the boot config.
     // Tools already inherited from the profile registry are not re-registered.
     ctx.hook('session/ready', async (input, next) => {
+      sections.renew(input.sessionId);
       const slice = input.pluginSettings?.[MEMORY_LOCAL_PLUGIN] as { registerTools?: unknown } | undefined;
       const enabled = typeof slice?.registerTools === 'boolean' ? slice.registerTools : config.registerTools;
       if (enabled) {
@@ -75,11 +77,12 @@ export const memoryLocal = definePlugin<MemoryLocalConfig>({
       config,
       sessionStore: ctx.get('store'),
       getModel,
+      onAdded: (sessionId) => sections.renew(sessionId),
     })));
 
     ctx.section((input) => {
       const sectionConfig = applySectionOverrides(config, input.session?.settings?.[MEMORY_LOCAL_PLUGIN]);
-      return safeMemorySection({ fs: store.fs, entries: store.entries, config: sectionConfig }, input.cwd);
+      return sections.build({ fs: store.fs, entries: store.entries, config: sectionConfig }, input);
     });
 
     ctx.effect(() => startMemoryScheduler({

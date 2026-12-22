@@ -21,7 +21,9 @@ export const createMemoryCommand = (deps: MemoryCommandDeps): CommandDefinition 
       const action = key === '' ? actions[''] : actions[key];
       if (!action) return print(`unknown /memory subcommand: ${parsed.subcommand}\n${USAGE}`);
       try {
-        return await action(parsed, ctx);
+        const result = await action(parsed, ctx);
+        if (key === 'add' || key === 'approve') deps.onAdded?.(ctx.sessionId);
+        return result;
       } catch (error) {
         return print(`memory: ${error instanceof Error ? error.message : String(error)}\n${USAGE}`);
       }

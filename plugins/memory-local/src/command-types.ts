@@ -8,6 +8,8 @@ export interface MemoryCommandDeps {
   config: MemoryLocalConfig;
   sessionStore: SessionStore;
   getModel?: () => ModelProvider | undefined;
+  /** The user added a memory from this session and expects it in the prompt right away. */
+  onAdded?: (sessionId: string) => void;
 }
 
 export type MemoryAction = (parsed: ParsedMemoryArgs, ctx: CommandContext) => Promise<CommandResult>;

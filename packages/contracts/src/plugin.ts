@@ -163,6 +163,8 @@ export interface PluginContext {
   /**
    * Adds a section to the system prompt of every model request; `null` or '' adds nothing.
    * It runs before each request, so it can reflect state that changed at runtime (installed skills).
+   * The system prompt precedes the history: any change to it makes providers bill the whole
+   * conversation again instead of reading it from their prompt cache, so change it only when needed.
    */
   section(build: PromptSection): void;
 }
@@ -176,7 +178,15 @@ export interface PromptSectionInput {
    * resolved when the session was created. Section plugins read their own
    * slice and validate it; absent for profiles that do not provide one.
    */
-  session?: { settings?: Readonly<Record<string, unknown>> };
+  session?: {
+    settings?: Readonly<Record<string, unknown>>;
+    id?: SessionId;
+    /**
+     * Changes when compaction rewrites the history. The prompt cache is lost at
+     * that point anyway, so text held stable until then can be renewed for free.
+     */
+    historyEpoch?: number;
+  };
 }
 export type PromptSection = (input: PromptSectionInput) => Promise<string | null>;
 

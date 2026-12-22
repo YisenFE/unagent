@@ -100,6 +100,15 @@ Setting either `memory.extraction.enabled` or
 checks each switch independently. Manual `/memory extract` and
 `/memory consolidate` remain available.
 
+## When the prompt section changes
+
+A session keeps the memory section of its first request, so that saving a memory
+does not invalidate the provider's prompt cache for the whole conversation. A
+memory the model saves shows up in new sessions, and in the current one after the
+next compaction; until then it is in the conversation itself and `memory_search`
+finds it. Memories added with `/memory add`, and anything edited, forgotten or
+re-summarized, show up on the next request.
+
 ## Safety model
 
 - Prompt-injected memory is labelled as historical data, not instructions.

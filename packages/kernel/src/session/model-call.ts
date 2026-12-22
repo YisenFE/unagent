@@ -32,6 +32,7 @@ import { renderStructuredOutputNote } from './structured-output.ts';
 import { workflowNoteFor } from '../scripts/workflow.ts';
 import { codeProjectionEnabled, isCodeDirectTool, renderCodeModeNote } from '../scripts/code-mode.ts';
 import { routeTask } from '../scripts/route.ts';
+import { historyEpoch } from './history-epoch.ts';
 
 export interface ModelCallEnv {
   scope: Scope;
@@ -125,8 +126,8 @@ const withNote = (system: string, serverTools: readonly string[], workflowNote?:
 /** Sections plugins add (ctx.section), in registration order; a failing section is left out rather than failing the request. */
 const withSections = async (env: ModelCallEnv, system: string): Promise<string> => {
   const builders = env.scope.hooks('prompt:section') as PromptSection[];
-  const session = env.pluginSettings === undefined ? undefined : { settings: env.pluginSettings() };
-  const parts = await Promise.all(builders.map((build) => build({ cwd: env.cwd, ...(session === undefined ? {} : { session }) }).catch(() => null)));
+  const session = { settings: env.pluginSettings?.(), id: env.log.sessionId, historyEpoch: historyEpoch(env.scope, env.events()) };
+  const parts = await Promise.all(builders.map((build) => build({ cwd: env.cwd, session }).catch(() => null)));
   return [system, ...parts.filter((part): part is string => typeof part === 'string' && part !== '')].filter((part) => part !== '').join('\n\n');
 };
 
