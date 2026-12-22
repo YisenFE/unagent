@@ -241,6 +241,7 @@ const trySalvage = async (env: ModelCallEnv, estimate: number, signal: AbortSign
   if (compactor === undefined || env.pluginEvents === undefined) return false;
   try {
     return await compactor.salvage({
+      sessionId: env.log.sessionId,
       estimate,
       limit: env.maxContextTokens,
       events: env.events(),
@@ -327,7 +328,16 @@ export const runModelStep = async (env: ModelCallEnv, step: number, signal: Abor
       if (rebuiltEstimate > env.maxContextTokens) return failStep(env, turnId, step, rebuiltEstimate);
       return streamWithRecovery(env, rebuilt, step, signal, { state, compactor, pressure });
     }
-    if (overLimit) return failStep(env, turnId, step, estimate);
+    if (overLimit) {
+      // A concurrent /compact (serialized by the compaction lock) may have
+      // already applied a checkpoint while this salvage waited or declined.
+      const rebuilt = await buildRequest(env);
+      const rebuiltEstimate = estimateTokens(rebuilt);
+      if (rebuiltEstimate <= env.maxContextTokens) {
+        return streamWithRecovery(env, rebuilt, step, signal, { state, compactor, pressure });
+      }
+      return failStep(env, turnId, step, rebuiltEstimate);
+    }
   } else if (overLimit) {
     return failStep(env, turnId, step, estimate);
   }

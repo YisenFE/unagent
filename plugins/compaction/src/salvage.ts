@@ -4,9 +4,10 @@ import {
   type ModelProvider,
   type SalvageContext,
 } from '@unagent/contracts';
-import { COMPACTION_EVENT, latestCompaction, type CompactionPayload } from './project.ts';
+import { CompactionCoordinator, commitCompaction } from './coordinator.ts';
+import { latestCompaction, type CompactionPayload } from './project.ts';
 import { planSalvage } from './plan.ts';
-import { buildSummaryRequest } from './summary.ts';
+import { buildSummaryRequest, collectSummary, estimateSummaryTokens } from './summary.ts';
 
 export interface SalvageOptions {
   /** Normal number of recent completed turns to keep at the high-water mark. */
@@ -30,62 +31,85 @@ export const keepForPressure = (ratio: number, normalKeep: number): number => {
   return normalKeep;
 };
 
-const collectSummary = async (model: ModelProvider, messages: Parameters<typeof buildSummaryRequest>[0], signal: AbortSignal): Promise<string> => {
-  let text = '';
-  for await (const event of model.stream(buildSummaryRequest(messages), signal)) {
-    if (event.type === 'text.delta') text += event.text;
-  }
-  return text.trim();
-};
-
 /**
  * The automatic half of the compaction plugin. The kernel calls `salvage` at
  * the high-water mark; it plans one checkpoint, asks the model for a summary
- * and appends the same `compaction/applied` event /compact writes.
+ * and appends the same `compaction/applied` event /compact writes. Runs for a
+ * session are serialized with manual `/compact` via the shared coordinator.
  */
-export const createCompactionSalvage = (model: ModelProvider, options: SalvageOptions): ContextCompactor => ({
+export const createCompactionSalvage = (
+  model: ModelProvider,
+  options: SalvageOptions,
+  coordinator: CompactionCoordinator = new CompactionCoordinator(),
+): ContextCompactor => ({
   contract: 'context-compactor@1',
   owner: 'compaction',
   triggerRatio: options.triggerRatio,
   async salvage(ctx: SalvageContext): Promise<boolean> {
-    const ratio = ctx.estimate / ctx.limit;
-    const keep = keepForPressure(ratio, options.keepRecentTurns);
-    const anchor = latestCompaction(ctx.events);
-    const windowChars = ctx.limit * SOURCE_CHARS_PER_TOKEN;
-    const plan = planSalvage(ctx.events, anchor, {
-      keepRecentTurns: keep,
-      maxSourceChars: options.maxSourceChars <= 0 ? windowChars : Math.min(options.maxSourceChars, windowChars),
-      targetTokens: ctx.limit * TARGET_RATIO,
-      maxToolResultChars: options.maxToolResultChars,
+    return coordinator.run(ctx.sessionId, async () => {
+      const ratio = ctx.estimate / ctx.limit;
+      const keep = keepForPressure(ratio, options.keepRecentTurns);
+      // Read the anchor inside the lock: a manual /compact may have committed
+      // while this salvage waited its turn.
+      const anchor = latestCompaction(ctx.events);
+      const baseGeneration = anchor?.seq ?? 0;
+      const windowChars = ctx.limit * SOURCE_CHARS_PER_TOKEN;
+      const plan = planSalvage(ctx.events, anchor, {
+        keepRecentTurns: keep,
+        maxSourceChars: options.maxSourceChars <= 0 ? windowChars : Math.min(options.maxSourceChars, windowChars),
+        targetTokens: ctx.limit * TARGET_RATIO,
+        maxToolResultChars: options.maxToolResultChars,
+      });
+      if (plan === null) {
+        ctx.report({ phase: 'skipped', text: 'context limit near, but no finished turn or step is old enough to compact' });
+        return false;
+      }
+
+      const request = buildSummaryRequest(plan.sourceMessages);
+      const sourceTokens = estimateRequestTokens(request);
+      const throughText = `compacting history through event #${plan.throughSeq} (keeping ${plan.keepRecentTurns} recent turn${plan.keepRecentTurns === 1 ? '' : 's'})…`;
+      ctx.report({ phase: 'start', text: `context at ~${Math.round(ratio * 100)}% of limit; compacting ${plan.sourceMessages.length} messages…`, sourceTokens });
+      ctx.report({ phase: 'summarizing', text: throughText, sourceTokens });
+
+      // Stream errors propagate to the kernel's trySalvage, which reports a
+      // failed progress event and decides whether the turn can continue.
+      const summary = await collectSummary(model, request, ctx.signal, (progress) => {
+        ctx.report({ phase: 'summarizing', text: throughText, sourceTokens, outputTokens: progress.outputTokens });
+      });
+      if (summary === '') {
+        ctx.report({ phase: 'failed', text: 'compaction model returned an empty summary', sourceTokens, outputTokens: 0 });
+        return false;
+      }
+
+      const payload: CompactionPayload = {
+        version: 1,
+        throughSeq: plan.throughSeq,
+        summary,
+        keepRecentTurns: plan.keepRecentTurns,
+        sourceMessages: plan.sourceMessages.length,
+        omittedGroups: plan.omittedGroups,
+        model: model.displayName ?? model.id,
+      };
+      const commit = await commitCompaction({
+        events: ctx.events,
+        baseGeneration,
+        appendEvent: ctx.appendEvent,
+        payload,
+      });
+      if (!commit.committed) {
+        ctx.report({ phase: 'skipped', text: 'another compaction was committed first; keeping its checkpoint', sourceTokens });
+        return false;
+      }
+
+      // Best-effort post size for the progress line; the kernel re-measures authoritatively.
+      const afterEstimate = estimateRequestTokens({ system: '', messages: [{ role: 'user', content: summary }], tools: [] });
+      ctx.report({
+        phase: 'done',
+        text: `compacted older history into a checkpoint (summary ~${afterEstimate} tokens); continuing`,
+        sourceTokens,
+        outputTokens: estimateSummaryTokens(summary),
+      });
+      return true;
     });
-    if (plan === null) {
-      ctx.report({ phase: 'skipped', text: 'context limit near, but no finished turn or step is old enough to compact' });
-      return false;
-    }
-
-    ctx.report({ phase: 'start', text: `context at ~${Math.round(ratio * 100)}% of limit; compacting ${plan.sourceMessages.length} messages…` });
-    ctx.report({ phase: 'summarizing', text: `compacting history through event #${plan.throughSeq} (keeping ${plan.keepRecentTurns} recent turn${plan.keepRecentTurns === 1 ? '' : 's'})…` });
-
-    const summary = await collectSummary(model, plan.sourceMessages, ctx.signal);
-    if (summary === '') {
-      ctx.report({ phase: 'failed', text: 'compaction model returned an empty summary' });
-      return false;
-    }
-
-    const payload: CompactionPayload = {
-      version: 1,
-      throughSeq: plan.throughSeq,
-      summary,
-      keepRecentTurns: plan.keepRecentTurns,
-      sourceMessages: plan.sourceMessages.length,
-      omittedGroups: plan.omittedGroups,
-      model: model.displayName ?? model.id,
-    };
-    await ctx.appendEvent(COMPACTION_EVENT, payload);
-
-    // Best-effort post size for the progress line; the kernel re-measures authoritatively.
-    const afterEstimate = estimateRequestTokens({ system: '', messages: [{ role: 'user', content: summary }], tools: [] });
-    ctx.report({ phase: 'done', text: `compacted older history into a checkpoint (summary ~${afterEstimate} tokens); continuing` });
-    return true;
   },
 });

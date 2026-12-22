@@ -1,6 +1,6 @@
 import type { SessionEvent } from './events.ts';
 import type { ChatMessage } from './messages.ts';
-import type { JsonValue } from './ids.ts';
+import type { JsonValue, SessionId } from './ids.ts';
 
 /** Contract versions this kernel accepts, newest first. */
 export const CONTEXT_CONTRACTS = ['context@1'] as const;
@@ -27,14 +27,27 @@ export interface ContextProvider {
 export const CONTEXT_COMPACTOR_CONTRACTS = ['context-compactor@1'] as const;
 export type ContextCompactorContract = (typeof CONTEXT_COMPACTOR_CONTRACTS)[number];
 
-/** Live progress of an automatic compaction, surfaced to clients; never logged. */
+/** Live progress of a compaction, surfaced to clients; never logged. */
 export interface CompactProgress {
   phase: 'start' | 'summarizing' | 'done' | 'skipped' | 'failed';
   text: string;
+  /**
+   * Estimated tokens of the messages sent to the summarizer (the kernel's
+   * 4-chars-per-token heuristic). Present from `start` onwards when known.
+   */
+  sourceTokens?: number;
+  /**
+   * Summary tokens streamed so far, estimated from the accumulated deltas.
+   * This is an observable lower bound, not the model's exact total: providers
+   * report output usage only after the stream finishes.
+   */
+  outputTokens?: number;
 }
 
 /** What the kernel hands a compactor when a request estimate is over the limit. */
 export interface SalvageContext {
+  /** Session the salvage runs for; keys the compactor's per-session lock. */
+  sessionId: SessionId;
   estimate: number;
   limit: number;
   /** The session's committed log events. */

@@ -401,7 +401,7 @@ export class Session {
     this.stateValue = 'idle';
   }
 
-  private publish(update: SessionUpdate): void {
+  publish(update: SessionUpdate): void {
     for (const listener of this.listeners) {
       try {
         listener(update);

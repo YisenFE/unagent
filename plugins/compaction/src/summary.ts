@@ -1,4 +1,4 @@
-import { userContentToText, toolContentToText, type ChatMessage, type ModelRequest } from '@unagent/contracts';
+import { userContentToText, toolContentToText, type ChatMessage, type ModelProvider, type ModelRequest } from '@unagent/contracts';
 
 /**
  * Structured checkpoint prompt. The shape follows what long coding tasks need
@@ -51,3 +51,43 @@ export const buildSummaryRequest = (messages: readonly ChatMessage[]): ModelRequ
   ],
   tools: [],
 });
+
+
+
+/** Throttle for streaming compaction progress notifications. */
+export const SUMMARY_PROGRESS_INTERVAL_MS = 150;
+
+/** Same 4-chars-per-token heuristic as the kernel request estimator. */
+export const estimateSummaryTokens = (text: string): number => Math.max(1, Math.ceil(text.length / 4));
+
+export interface SummaryStreamProgress {
+  chars: number;
+  outputTokens: number;
+}
+
+/**
+ * Collects the summarizer's text deltas. `onProgress` fires on the first delta
+ * and at most every {@link SUMMARY_PROGRESS_INTERVAL_MS} afterwards, carrying
+ * the observable output size; the caller turns it into a compact progress event.
+ */
+export const collectSummary = async (
+  model: ModelProvider,
+  request: ModelRequest,
+  signal: AbortSignal,
+  onProgress?: (progress: SummaryStreamProgress) => void,
+): Promise<string> => {
+  let text = '';
+  let lastReportAt = 0;
+  for await (const event of model.stream(request, signal)) {
+    if (event.type !== 'text.delta') continue;
+    text += event.text;
+    if (onProgress) {
+      const now = Date.now();
+      if (lastReportAt === 0 || now - lastReportAt >= SUMMARY_PROGRESS_INTERVAL_MS) {
+        lastReportAt = now;
+        onProgress({ chars: text.length, outputTokens: estimateSummaryTokens(text) });
+      }
+    }
+  }
+  return text.trim();
+};

@@ -98,7 +98,12 @@ export class CommandBus {
     if (command === undefined) throw new HarnessError('command_not_found', `unknown command /${name}`);
     const handle = this.sessionHandle(principal, session, command.owner ?? '');
     try {
-      return await command.run({ sessionId, args: args.trim(), session: handle.handle });
+      return await command.run({
+        sessionId,
+        args: args.trim(),
+        session: handle.handle,
+        reportProgress: (progress) => session.publish({ kind: 'compact', progress }),
+      });
     } finally {
       handle.revoke();
     }
