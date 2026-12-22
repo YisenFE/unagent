@@ -61,9 +61,9 @@ describe('tool pipeline', () => {
     expect(eventsOfType(session.log.events, 'tool/result')).toHaveLength(2);
   });
 
-  it('spills large output to a blob and keeps a preview', async () => {
+  it('spills large output to a blob and keeps its start and end', async () => {
     const { result } = await runEcho({ tool: 'big', spillChars: 10 });
-    expect(result).toMatchObject({ status: 'ok', output: 'y'.repeat(10), truncated: { totalChars: 100 } });
+    expect(result).toMatchObject({ status: 'ok', output: 'yyyyy\n…[90 chars omitted]…\nyyyyy', truncated: { totalChars: 100, headChars: 5, tailChars: 5 } });
   });
 
   it('lets a waterfall hook wrap tool execution', async () => {

@@ -16,6 +16,7 @@ const CONTROL_TOOLS = new Set<string>([
   'plugin_unload',
   'plugin_call',
   'update_plan',
+  'read_output',
   ...AGENT_LAUNCH_TOOL_NAMES,
 ]);
 

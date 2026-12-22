@@ -52,7 +52,7 @@ describe('deriveMessages tool images', () => {
     expect(truncated[0]).toEqual({
       role: 'tool',
       callId: 'call_1',
-      content: 'head\n[output truncated: 999 chars total, stored as blob:abc]',
+      content: 'head\n[output truncated: 999 chars total]',
     });
   });
 

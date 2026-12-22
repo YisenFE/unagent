@@ -33,7 +33,7 @@ export const renderToolResult = (result: ToolResult): string => {
   if (result.status === 'error') return `[error:${result.code}] ${result.message}`;
   const body = typeof result.output === 'string' ? result.output : JSON.stringify(result.output);
   if (result.truncated === undefined) return body;
-  return `${body}\n[output truncated: ${result.truncated.totalChars} chars total, stored as ${result.truncated.locator}]`;
+  return `${body}\n[output truncated: ${result.truncated.totalChars} chars total]`;
 };
 
 /**
@@ -51,6 +51,8 @@ export const OUTPUT_REPAIR_ENVELOPE_PREFIX =
 export interface DeriveMessagesOptions {
   /** Wrap `turn/steered` inputs with the anchoring prefix. Defaults to true. */
   steerEnvelope?: boolean;
+  /** Text of one tool result; `seq` is the event that logged it. Defaults to {@link renderToolResult}. */
+  renderResult?: (result: ToolResult, seq: number) => string;
 }
 
 /**
@@ -58,12 +60,12 @@ export interface DeriveMessagesOptions {
  * become a text block (the rendered result, truncation semantics included)
  * followed by locator-only image blocks; plain results stay a string.
  */
-const toolResultMessage = (callId: CallId, result: ToolResult): ChatMessage => {
+const toolResultMessage = (callId: CallId, result: ToolResult, text: string): ChatMessage => {
   if (result.status !== 'ok' || result.images === undefined || result.images.length === 0) {
-    return { role: 'tool', callId, content: renderToolResult(result) };
+    return { role: 'tool', callId, content: text };
   }
   const blocks: ToolContentBlock[] = [
-    { type: 'text', text: renderToolResult(result) },
+    { type: 'text', text },
     ...result.images.map((image) => ({
       type: 'image' as const,
       mediaType: image.mediaType,
@@ -84,6 +86,7 @@ export const deriveMessages = (
   options: DeriveMessagesOptions = {},
 ): ChatMessage[] => {
   const steerEnvelope = options.steerEnvelope !== false;
+  const renderResult = options.renderResult ?? renderToolResult;
   interface InputRecord {
     text: string;
     attachments?: readonly ImageAttachment[];
@@ -136,7 +139,7 @@ export const deriveMessages = (
         });
         break;
       case 'tool/result':
-        messages.push(toolResultMessage(event.callId, event.result));
+        messages.push(toolResultMessage(event.callId, event.result, renderResult(event.result, event.seq)));
         break;
       default:
         // Other events are not model-visible.
