@@ -1,0 +1,128 @@
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { SessionEvent } from '@unagent/contracts';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createSandbox, startDaemonProcess, type DaemonProcess, type Sandbox } from '../support/daemon-process.ts';
+import { startMockModel, type MockModel, type MockReply, type MockRequest } from '../support/mock-model.ts';
+
+// The path a user takes: settings.toml, the daemon process, its socket, the
+// default plugins and an HTTP model endpoint. Only the model's answers are scripted.
+
+let model: MockModel | undefined;
+let sandbox: Sandbox | undefined;
+let daemon: DaemonProcess | undefined;
+
+afterEach(async () => {
+  await daemon?.kill('SIGTERM');
+  await model?.stop();
+  await sandbox?.remove();
+  daemon = undefined;
+  model = undefined;
+  sandbox = undefined;
+});
+
+interface Options {
+  approval?: 'allow-all' | 'read-only';
+  /** Omitted leaves the choice of protocol to the daemon. */
+  plugin?: 'model-openai-compat';
+}
+
+interface Running {
+  model: MockModel;
+  sandbox: Sandbox;
+  daemon: DaemonProcess;
+}
+
+const start = async (answer: (index: number, request: MockRequest) => MockReply, options: Options = {}): Promise<Running> => {
+  model = await startMockModel(answer);
+  sandbox = await createSandbox([
+    '[models.mock]',
+    ...(options.plugin === undefined ? [] : [`plugin = "${options.plugin}"`]),
+    `base_url = "${model.baseUrl}"`,
+    'model = "mock-model"',
+    'api_key = "not-a-real-key"',
+    '[selected_model]',
+    'name = "mock"',
+    '[approval]',
+    `mode = "${options.approval ?? 'allow-all'}"`,
+    '',
+  ].join('\n'));
+  daemon = await startDaemonProcess(sandbox);
+  return { model, sandbox, daemon };
+};
+
+const compat = { plugin: 'model-openai-compat' } as const;
+
+const outcomeOf = (event: SessionEvent): unknown => (event.type === 'turn/completed' ? event.outcome : undefined);
+
+const texts = (request: MockRequest | undefined, role: string): string[] =>
+  (request?.messages ?? []).filter((message) => message.role === role).map((message) => JSON.stringify(message.content));
+
+describe('daemon end to end', () => {
+  it('runs a tool call against the workspace and returns its result to the model', async () => {
+    const run = await start((index) => (index === 0
+      ? { tool: 'write_file', args: { path: 'hello.txt', content: 'written by the agent' } }
+      : { text: 'done' }), compat);
+    const { client } = run.daemon;
+    const { sessionId } = await client.client.call('session.create', { cwd: run.sandbox.workspace });
+    await client.client.call('turn.submit', { sessionId, text: 'create hello.txt' });
+
+    expect(outcomeOf(await client.waitFor('turn/completed'))).toEqual({ status: 'completed' });
+    expect(await readFile(join(run.sandbox.workspace, 'hello.txt'), 'utf8')).toBe('written by the agent');
+    expect(run.model.requests[0]?.tools).toEqual(expect.arrayContaining(['read_file', 'edit_file', 'shell', 'start_agent']));
+    expect(texts(run.model.requests[1], 'tool').join()).toContain('wrote 20 bytes to hello.txt');
+    expect(client.events.find((event) => event.type === 'model/usage')).toMatchObject({ usage: { input: 100, output: 5, cached: 40 } });
+  });
+
+  it('does not run a tool the user denies, and lets the model go on', async () => {
+    const run = await start((index) => (index === 0
+      ? { tool: 'shell', args: { command: 'echo leaked > denied.txt' } }
+      : { text: 'understood' }), { ...compat, approval: 'read-only' });
+    const { client } = run.daemon;
+    const { sessionId } = await client.client.call('session.create', { cwd: run.sandbox.workspace });
+    await client.client.call('turn.submit', { sessionId, text: 'run it' });
+    const asked = await client.waitFor('approval/requested');
+    if (asked.type !== 'approval/requested') throw new Error('expected an approval request');
+    await client.client.call('approval.respond', { sessionId, requestId: asked.requestId, decision: 'deny', scope: 'once' });
+
+    expect(outcomeOf(await client.waitFor('turn/completed'))).toEqual({ status: 'completed' });
+    await expect(readFile(join(run.sandbox.workspace, 'denied.txt'))).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(texts(run.model.requests[1], 'tool').join()).toContain('[error:denied]');
+  });
+
+  it('reports a model endpoint error and stays usable for the next turn', async () => {
+    const run = await start((index) => (index === 0 ? { status: 401, error: 'bad key' } : { text: 'recovered' }), compat);
+    const { client } = run.daemon;
+    const { sessionId } = await client.client.call('session.create', { cwd: run.sandbox.workspace });
+    await client.client.call('turn.submit', { sessionId, text: 'first' });
+    expect(outcomeOf(await client.waitFor('turn/completed'))).toMatchObject({ status: 'failed', error: expect.stringContaining('HTTP 401') as string });
+
+    await client.client.call('turn.submit', { sessionId, text: 'second' });
+    expect(outcomeOf(await client.waitFor('turn/completed', 2))).toEqual({ status: 'completed' });
+  });
+
+  it('resumes a session with its history after the daemon is killed', async () => {
+    const run = await start((index) => ({ text: `answer ${index}` }), compat);
+    const { sessionId } = await run.daemon.client.client.call('session.create', { cwd: run.sandbox.workspace });
+    await run.daemon.client.client.call('turn.submit', { sessionId, text: 'remember the number 42' });
+    await run.daemon.client.waitFor('turn/completed');
+    await run.daemon.kill('SIGKILL');
+
+    daemon = await startDaemonProcess(run.sandbox);
+    const { client } = daemon;
+    await client.client.call('session.resume', { sessionId, afterSeq: 0 });
+    await client.client.call('turn.submit', { sessionId, text: 'which number?' });
+    expect(outcomeOf(await client.waitFor('turn/completed'))).toEqual({ status: 'completed' });
+    expect(texts(run.model.requests.at(-1), 'user')).toEqual(['"remember the number 42"', '"which number?"']);
+    expect(texts(run.model.requests.at(-1), 'assistant')).toEqual(['"answer 0"']);
+  });
+
+  it('falls back to Chat Completions when the endpoint has no Responses API', async () => {
+    const run = await start(() => ({ text: 'hello' }));
+    const { client } = run.daemon;
+    const { sessionId } = await client.client.call('session.create', { cwd: run.sandbox.workspace });
+    await client.client.call('turn.submit', { sessionId, text: 'hi' });
+    expect(outcomeOf(await client.waitFor('turn/completed'))).toEqual({ status: 'completed' });
+    expect(run.model.requests.map((request) => request.path)).toEqual(['/v1/responses', '/v1/chat/completions']);
+  });
+});
