@@ -31,6 +31,7 @@ import { renderStructuredOutputNote } from './structured-output.ts';
 import { workflowNoteFor } from '../scripts/workflow.ts';
 import { codeProjectionEnabled, isCodeDirectTool, renderCodeModeNote } from '../scripts/code-mode.ts';
 import { routeTask } from '../scripts/route.ts';
+import { streamWithRetry } from './model-retry.ts';
 
 export interface ModelCallEnv {
   scope: Scope;
@@ -185,7 +186,7 @@ const buildRequest = async (env: ModelCallEnv): Promise<ModelRequest> => {
 type Streamed =
   | { kind: 'done'; text: string; reasoning: string; toolCalls: ToolCall[]; raw: ProviderBlocks | undefined; finishReason: FinishReason | undefined }
   | { kind: 'interrupted'; text: string; reasoning: string }
-  | { kind: 'failed'; error: string; text: string };
+  | { kind: 'failed'; error: string; text: string; cause: unknown };
 
 const stream = async (env: ModelCallEnv, request: ModelRequest, step: number, signal: AbortSignal): Promise<Streamed> => {
   let text = '';
@@ -213,7 +214,7 @@ const stream = async (env: ModelCallEnv, request: ModelRequest, step: number, si
     }
   } catch (cause) {
     if (signal.aborted) return { kind: 'interrupted', text, reasoning };
-    return { kind: 'failed', error: errorText(cause), text };
+    return { kind: 'failed', error: errorText(cause), text, cause };
   } finally {
     // Tokens are billed even when the step is interrupted or fails, so record what the provider reported.
     if (usage !== undefined) await env.append({ type: 'model/usage', turnId: env.turnId, step, usage });
@@ -364,7 +365,7 @@ const failEmptyStep = async (env: ModelCallEnv, step: number, message: Assistant
 
 const streamStep = async (env: ModelCallEnv, request: ModelRequest, step: number, signal: AbortSignal): Promise<StepOutcome> => {
   const { turnId } = env;
-  const result = await stream(env, request, step, signal);
+  const result: Streamed = await streamWithRetry(env, step, signal, () => stream(env, request, step, signal));
   if (result.kind === 'interrupted') {
     // Text the user already saw stays model-visible; incomplete tool calls are dropped.
     if (result.text !== '' || result.reasoning !== '') {

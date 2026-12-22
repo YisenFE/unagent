@@ -1343,6 +1343,8 @@ impl App {
                 }
             }
             "model/attempt" => {
+                // A retry streams the answer again from the start.
+                self.stream_text.clear();
                 self.clear_stream_reasoning();
                 self.push_line(
                     format!(
