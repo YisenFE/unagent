@@ -46,7 +46,8 @@ export interface SalvageContext {
 }
 
 /**
- * Optional service the guard calls once, before failing an over-limit request.
+ * Optional service the guard calls before failing an over-limit request. It is
+ * not called again in the same turn until a request is well below the limit.
  * An implementation summarizes/trims history by appending its own compaction
  * event (which its ContextProvider projects); the kernel then rebuilds the
  * request and checks the estimate again. Returning false means nothing changed.

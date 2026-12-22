@@ -13,7 +13,7 @@ import { buildSummaryRequest } from './summary.ts';
 import { createCompactionSalvage } from './salvage.ts';
 
 export { COMPACTION_EVENT, COMPACTION_PLUGIN, latestCompaction, projectHistory, createProjectHistory, capToolMessages, summaryMessage, type CompactionAnchor, type CompactionPayload, type ProjectOptions } from './project.ts';
-export { planCompaction, groupMessages, type CompactPlan } from './plan.ts';
+export { planCompaction, planSalvage, groupMessages, type CompactPlan } from './plan.ts';
 export { createCompactionSalvage, keepForPressure } from './salvage.ts';
 
 export interface CompactionConfig {
@@ -23,7 +23,7 @@ export interface CompactionConfig {
   maxSourceChars: number;
   /** Tool results longer than this many chars are head/tail capped in projection; 0 disables. */
   maxToolResultChars: number;
-  /** Auto-salvage starts above this ratio of the guard limit, once per turn. */
+  /** Auto-salvage starts above this ratio of the guard limit. */
   triggerRatio: number;
   /** Register the automatic contextCompactor service. */
   auto: boolean;
@@ -145,6 +145,7 @@ export const compaction = definePlugin<CompactionConfig>({
       ? createCompactionSalvage(ctx.get('model'), {
         keepRecentTurns: config.keepRecentTurns,
         maxSourceChars: config.maxSourceChars,
+        maxToolResultChars: config.maxToolResultChars,
         triggerRatio: config.triggerRatio,
       })
       : { contract: 'context-compactor@1', owner: COMPACTION_PLUGIN, triggerRatio: 0, salvage: async () => false });
