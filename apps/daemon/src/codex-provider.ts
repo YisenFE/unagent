@@ -1,9 +1,24 @@
 import { existsSync } from 'node:fs';
+import { HarnessError } from '@unagent/contracts';
 import { CODEX_DEFAULT_BASE_URL, DEFAULT_CODEX_MODEL, defaultCodexAuthPath } from '@unagent/plugin-model-codex-subscription';
 
 export const CODEX_PROVIDER_NAME = 'codex';
 
 export const hasCodexLogin = (env: NodeJS.ProcessEnv = process.env): boolean => existsSync(defaultCodexAuthPath(env));
+
+/**
+ * `[codex] auto_detect`: false ignores a local `codex login` unless the file
+ * configures Codex itself. Anything but a boolean is rejected, so a typo never
+ * leaves detection on for someone who meant to turn it off.
+ */
+const readCodexAutoDetect = (file: string, raw: unknown): boolean => {
+  if (raw === undefined) return true;
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new HarnessError('config_invalid', `${file}: [codex] must be a table`);
+  const value = (raw as Record<string, unknown>).auto_detect;
+  if (value === undefined) return true;
+  if (typeof value !== 'boolean') throw new HarnessError('config_invalid', `${file}: codex.auto_detect must be true or false`);
+  return value;
+};
 
 /**
  * Zero-config Codex subscription support.
@@ -38,4 +53,16 @@ export const injectAutoCodexProvider = (root: Record<string, unknown>, env: Node
   const pristine = root.selected_model === undefined && root.models === undefined;
   if (pristine) root.selected_model = { provider: CODEX_PROVIDER_NAME, model: DEFAULT_CODEX_MODEL };
   return root;
+};
+
+export interface CodexDetection {
+  /** `[codex] auto_detect = false`: a local Codex login is used only when Codex is configured explicitly. Absent means detect. */
+  codexAutoDetect?: false;
+}
+
+/** Applies `[codex] auto_detect` to a parsed settings file, adding the detected provider to `root` unless it is off. */
+export const applyCodexDetection = (file: string, root: Record<string, unknown>, env: NodeJS.ProcessEnv): CodexDetection => {
+  if (!readCodexAutoDetect(file, root.codex)) return { codexAutoDetect: false };
+  injectAutoCodexProvider(root, env);
+  return {};
 };

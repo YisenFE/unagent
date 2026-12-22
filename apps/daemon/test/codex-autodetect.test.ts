@@ -139,4 +139,35 @@ model = "${id}"
     const entries = discoveryPluginEntries('/data', settings);
     expect(entries.some((e) => (e.plugin as { name?: string }).name === 'model-codex-source')).toBe(false);
   });
+
+  it('ignores the login with auto_detect = false unless Codex is configured explicitly', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'codex-opt-out-')); dirs.push(dir);
+    process.env.CODEX_HOME = dir;
+    await writeFile(join(dir, 'auth.json'), JSON.stringify({ tokens: { access_token: 'x', account_id: 'test' } }));
+    const main = '[selected_model]\nname = "main"\n';
+    const base = '[codex]\nauto_detect = false\n[models.main]\nbase_url = "https://main.example/v1"\napi_key = "sk-test"\nmodel = "main"\n';
+    const parse = (extra: string): Settings => parseSettings('/tmp/settings.toml', base + extra, process.env);
+    const usesCodex = (value: Settings): boolean => discoveryPluginEntries('/data', value).some((entry) => entry.plugin.name === 'model-codex-source');
+
+    const optedOut = parse(main);
+    expect(optedOut.providers).toBeUndefined();
+    expect(usesCodex(optedOut)).toBe(false);
+    expect(usesCodex(parse('[providers.codex]\nplugin = "model-codex-subscription"\nbase_url = "https://codex.example"\ndiscover = false\n' + main))).toBe(true);
+    expect(() => parseSettings('/tmp/settings.toml', (base + main).replace('false', '"no"'), process.env)).toThrow('codex.auto_detect must be true or false');
+
+    // What a session offers in /model and start_agent.
+    const file = join(dir, 'settings.toml');
+    await writeFile(file, base + main);
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('no request expected'));
+    const root = new Scope('test');
+    try {
+      const discovery = createModelDiscovery(file, dir);
+      const catalog = await createSessionCatalogResolver(file, discovery)({ scope: root.fork('session') });
+      expect(catalog?.view.models.map((model) => model.name)).toEqual(['main']);
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      fetchMock.mockRestore();
+      await root.dispose();
+    }
+  });
 });

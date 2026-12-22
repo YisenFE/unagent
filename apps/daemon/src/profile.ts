@@ -188,13 +188,16 @@ export const discoveryPluginEntries = (dataDir: string, settings: Settings): Plu
   // the full account catalog available in /model with zero settings. An explicit
   // [models.*] codex entry can override authFile/baseUrl. The source fails soft
   // (expired/offline auth yields no entries) and is omitted entirely when no
-  // auth file exists, so users without Codex see no change.
+  // auth file exists, so users without Codex see no change. With `[codex]
+  // auto_detect = false` only an explicit [models.*] or [providers.*] entry counts.
   const codex = (settings.models ?? []).find((entry) => entry.plugin === 'model-codex-subscription');
   const codexAuthFile = codex ? (codex.config as Record<string, unknown>).authFile : undefined;
   const hasCodexLogin = typeof codexAuthFile === 'string'
     ? existsSync(codexAuthFile)
     : existsSync(defaultCodexAuthPath());
-  if (codex || hasCodexLogin) {
+  const mayUseLogin = settings.codexAutoDetect !== false
+    || (settings.providers ?? []).some((entry) => entry.plugin === modelCodexSubscription.name);
+  if (codex || (hasCodexLogin && mayUseLogin)) {
     const cfg = (codex?.config ?? {}) as Record<string, unknown>;
     entries.push({
       plugin: codexModelSource as unknown as PluginDefinition<unknown>,

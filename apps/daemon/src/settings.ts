@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { HarnessError, isHarnessError } from '@unagent/contracts';
 import { resolveApprovalConfig, type ApprovalClientConfig } from '@unagent/plugin-approval-client';
 import { TomlError, parse } from 'smol-toml';
-import { hasCodexLogin, injectAutoCodexProvider } from './codex-provider.ts';
+import { applyCodexDetection, hasCodexLogin, type CodexDetection } from './codex-provider.ts';
 import { allowAllRootWarning } from './root-warning.ts';
 import { BUILTIN_PLUGINS } from './profile.ts';
 import { readAgentExtras, rejectOldSubagents, type AgentExtras } from './agent-settings.ts';
@@ -13,7 +13,7 @@ import type { ProviderEntry } from './provider-settings.ts';
 import { DEFAULT_CONTEXT_WINDOW, PLACEHOLDER_KEY, hasInlineKey, readModels, type ModelEntry } from './model-settings.ts';
 
 /** ~/.unAgent/settings.toml after validation. Keys are snake_case in the file, camelCase here. */
-export interface Settings {
+export interface Settings extends CodexDetection {
   /** Every `[models.<name>]`, plus the earlier `[model]` table as "default". */
   models: ModelEntry[];
   /** `[selected_model] name`: the model the main agent runs on. */
@@ -222,7 +222,8 @@ const readSteerSettings = (file: string, raw: unknown): { envelope?: boolean } |
  * be written into the file.
  */
 export const parseSettings = (file: string, text: string, env: NodeJS.ProcessEnv = process.env): Settings => {
-  const root = injectAutoCodexProvider(parseToml(file, text), env);
+  const root = parseToml(file, text);
+  const codexDetection = applyCodexDetection(file, root, env);
   rejectOldSubagents(file, root.subagents);
   const legacy = root.model === undefined ? undefined : legacyEntry(readModel(file, root.model));
   const { models, selectedModel, selectedEffort, providers } = readModels(file, root, BUILTIN_PLUGINS, legacy);
@@ -234,7 +235,7 @@ export const parseSettings = (file: string, text: string, env: NodeJS.ProcessEnv
   const mcp = readMcpServers(file, root.mcp, env);
   const memory = readMemorySettings(file, root.memory);
   return {
-    models, selectedModel, ...(selectedEffort === undefined ? {} : { selectedEffort }), approval: readApproval(file, root.approval), sandbox: readSandbox(file, root.sandbox), memory,
+    models, selectedModel, ...(selectedEffort === undefined ? {} : { selectedEffort }), approval: readApproval(file, root.approval), sandbox: readSandbox(file, root.sandbox), memory, ...codexDetection,
     ...(agents === undefined ? {} : { agents }),
     ...(maxSteps === undefined ? {} : { maxSteps }),
     ...(maxScriptCalls === undefined ? {} : { maxScriptCalls }),
