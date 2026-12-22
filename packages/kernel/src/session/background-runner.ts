@@ -23,8 +23,8 @@ export interface BackgroundTreePort {
   reserveTeamSlot(parent: Session): { root: SessionId; release: () => void };
   /** Names already used in the team; the set is mutated by `reserveName` during planning. */
   usedTeamNames(root: SessionId): Set<string>;
-  /** Tools of the default profile, the base of every composed agent. */
-  baseTools(): string[];
+  /** Tools a composed agent of `parent` may pick from. */
+  agentTools(parent: Session, composition: Composition): string[];
   /** The composition a session runs with; a subagent inherits its launcher's. */
   compositionOf(id: SessionId): Composition | null;
   /** Opens the child and starts its first task with the detached signal. */
@@ -98,7 +98,7 @@ export class BackgroundTaskRunner {
       const composition = parent.catalog.resolve(agentSpec.profile);
       return planChild(
         parent, agentSpec, names, composition,
-        [...this.port.baseTools(), ...parent.catalog.toolsOf(composition)], 'agent', reserveName,
+        this.port.agentTools(parent, composition), 'agent', reserveName,
       );
     }
     if ((spec as { profile?: unknown }).profile !== undefined) {

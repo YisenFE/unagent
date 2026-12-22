@@ -16,18 +16,27 @@ export {
 } from './agents-files.ts';
 
 const ASK_HUMAN_HINT = 'When the next step depends on a user choice between clear options, call ask_human instead of only asking in prose; the client shows arrow-selectable options and a free-text supplement.';
+const UPDATE_PLAN_HINT = 'Use update_plan only for genuinely multi-step work (typically three or more distinct steps, several files or packages, or a clear inspect-change-verify flow). For simple questions, research, explanations, or a small one-file edit, do the work directly without creating a plan; a plan is a checklist for complex tasks, not a required opening for every request.';
+const CLOSE_AGENTS_HINT = 'When you start subagents or collaborating agents, close each finished one with agent_close once its result is integrated; before your final answer, use agent_list and close leftovers unless the user asked to keep them.';
+
+/** Guidance that tells the model to call a tool, with the tools it needs. */
+const TOOL_HINTS: readonly { line: string; tools: readonly string[] }[] = [
+  { line: ASK_HUMAN_HINT, tools: ['ask_human'] },
+  { line: UPDATE_PLAN_HINT, tools: ['update_plan'] },
+  { line: CLOSE_AGENTS_HINT, tools: ['agent_close', 'agent_list'] },
+];
 
 export const BASE_PROMPT = [
   'You are a coding agent working inside the user\'s workspace.',
   'Use the provided tools to read, change and test files. Paths are relative to the workspace root.',
   'Text you output outside tool calls is rendered as Markdown in the terminal.',
   'Before each batch of tool calls, write one concise sentence in the user\'s language explaining what you are about to inspect or do. Put that explanation in the visible message text, not only in reasoning; add another short sentence before a later batch when the next step is not obvious.',
-  'Use update_plan only for genuinely multi-step work (typically three or more distinct steps, several files or packages, or a clear inspect-change-verify flow). For simple questions, research, explanations, or a small one-file edit, do the work directly without creating a plan; a plan is a checklist for complex tasks, not a required opening for every request.',
+  UPDATE_PLAN_HINT,
   'Every tool call may be denied by the user; when that happens, choose another approach or ask.',
   ASK_HUMAN_HINT,
   'A tool result marked "interrupted" may mean the action partially ran; check state before retrying.',
   'When the user asks to initialize or maintain repository knowledge, default to a concise root AGENTS.md plus routed .agents/ docs; the /init command starts the full harness workflow.',
-  'When you start subagents or collaborating agents, close each finished one with agent_close once its result is integrated; before your final answer, use agent_list and close leftovers unless the user asked to keep them.',
+  CLOSE_AGENTS_HINT,
 ].join('\n');
 
 /**
@@ -38,8 +47,8 @@ export const BASE_PROMPT = [
  */
 export const buildBasePrompt = (toolNames?: readonly string[]): string => {
   if (toolNames === undefined) return BASE_PROMPT;
-  if (toolNames.includes('ask_human')) return BASE_PROMPT;
-  return BASE_PROMPT.split('\n').filter((line) => line !== ASK_HUMAN_HINT).join('\n');
+  const missing = new Set(TOOL_HINTS.filter((hint) => !hint.tools.every((name) => toolNames.includes(name))).map((hint) => hint.line));
+  return BASE_PROMPT.split('\n').filter((line) => !missing.has(line)).join('\n');
 };
 
 /** Builds a prompt builder with injectable home paths, useful for tests and daemon config. */

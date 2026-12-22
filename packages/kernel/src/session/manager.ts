@@ -14,7 +14,7 @@ import { layeredCommandRegistry } from '../commands/registry.ts';
 import { runWaterfall } from '../host/hooks.ts';
 import type { SessionModelResolution } from './directory.ts';
 import type { Composition, PreparedCatalog } from './catalog.ts';
-import { withHostApproval, withHostPluginSettings, withRole, withSystemPrompt } from './prompt.ts';
+import { disabledToolsFor, withHostApproval, withHostPluginSettings, withRole, withSystemPrompt, workspaceOpenOptions } from './prompt.ts';
 import { AgentTree, type ChildPlan } from './agent-tree.ts';
 import type { MountRegistry } from '../mounts/registry.ts';
 
@@ -37,12 +37,9 @@ interface Lineage {
   background?: boolean;
   /** Catalog entries it runs with, resolved: its launcher's for a subagent, its own for an agent; null is the default profile. */
   composition?: Composition | null;
+  /** Every tool its launcher runs without, from settings and host options. */
+  disabledTools?: readonly string[];
 }
-
-const workspaceOpenOptions = (host?: SessionHostOptions) =>
-  host?.allowedReadRoots !== undefined && host.allowedReadRoots.length > 0
-    ? { additionalReadRoots: [...host.allowedReadRoots] }
-    : undefined;
 
 export class SessionManager {
   private readonly profile: Scope;
@@ -73,8 +70,8 @@ export class SessionManager {
   /** Open subagents of live sessions. */
   readonly tree: AgentTree;
   protected readonly live = new Map<SessionId, Session>();
-  /** What each live session was composed from; a subagent inherits its launcher's. */
-  private readonly compositions = new Map<SessionId, Composition | null>();
+  /** What each live session was composed from and the tools it runs without; the agents it starts inherit both. */
+  private readonly origins = new Map<SessionId, { composition: Composition | null; disabledTools: readonly string[] }>();
 
   constructor(
     profile: Scope, config: SessionConfigResolver, events: PluginEventRegistry, teamTools: ReadonlySet<string>, catalog: PreparedCatalog,
@@ -106,7 +103,8 @@ export class SessionManager {
     this.tree = new AgentTree({
       openChild: (parent, callId, plan) => this.openChild(parent, callId, plan),
       catalog,
-      compositionOf: (id) => this.compositions.get(id) ?? null,
+      compositionOf: (id) => this.origins.get(id)?.composition ?? null,
+      disabledToolsOf: (id) => this.origins.get(id)?.disabledTools ?? [],
       now: this.now,
       baseTools: () => {
         const names = this.profile.get('tools').list().map((tool) => tool.name);
@@ -138,6 +136,7 @@ export class SessionManager {
     const inheritedConfig = { ...parent.runtimeConfig, defaultPresentation: parent.presentation() };
     const child = await this.open(plan.cwd, plan.kind, {
       parent: { sessionId: parent.id, callId }, name: plan.name, depth: plan.depth, tools: plan.tools, kind: plan.kind, background: plan.background, composition: plan.composition,
+      disabledTools: this.origins.get(parent.id)?.disabledTools ?? [],
     }, inheritedConfig);
     await child.inheritApprovalPolicy(parent.approvalPolicy());
     // A child starts with what its launcher loaded; later changes on either side stay their own.
@@ -257,15 +256,13 @@ export class SessionManager {
    * tools, then loads its model/capability plugins and role prompt. Plugins
    * loaded here are unloaded with the session.
    */
-  private async compose(scope: Scope, lineage: Lineage, baseTools: ToolRegistry, host?: SessionHostOptions): Promise<void> {
+  private async compose(scope: Scope, lineage: Lineage, baseTools: ToolRegistry, disabledTools: readonly string[], host?: SessionHostOptions): Promise<void> {
     const composition = lineage.composition ?? null;
     const extra = composition === null ? [] : [...(composition.model === null ? [] : [composition.model.plugin]), ...composition.add.flatMap((entry) => entry.plugins)];
     let registry: ToolRegistry = baseTools;
     if (extra.length > 0) registry = layeredToolRegistry(registry);
     if (lineage.tools !== undefined) registry = filteredToolRegistry(registry, lineage.tools, true);
-    if (host?.disabledTools !== undefined && host.disabledTools.length > 0) {
-      registry = denyFilteredToolRegistry(registry, host.disabledTools);
-    }
+    if (disabledTools.length > 0) registry = denyFilteredToolRegistry(registry, disabledTools);
     scope.provide('tools', registry);
     if (extra.length > 0) await loadPlugins(scope, extra);
     if (composition?.prompt != null) scope.provide('prompt', withRole(scope.tryGet('prompt'), composition.prompt));
@@ -303,8 +300,9 @@ export class SessionManager {
     // Session-scoped tools (e.g. per-session MCP) register here and are removed
     // with the scope; inherited profile tools remain visible but unwritable.
     const sessionTools = layeredToolRegistry(this.profile.get('tools'));
+    const disabledTools = disabledToolsFor(config, host, lineage.disabledTools);
     try {
-      await this.compose(scope, lineage, sessionTools, host);
+      await this.compose(scope, lineage, sessionTools, disabledTools, host);
       // Let the composition root shadow process-level services with this
       // session's resolved config and ephemeral host options.
       await this.provideSessionServices?.(scope, effectiveConfig, host, { log });
@@ -369,7 +367,7 @@ export class SessionManager {
       maxScriptCalls: config.maxScriptCalls,
     });
     this.live.set(id, session);
-    this.compositions.set(id, lineage.composition ?? null);
+    this.origins.set(id, { composition: lineage.composition ?? null, disabledTools });
     if (lineage.parent === undefined) this.tree.register(session, null);
     return session;
   }

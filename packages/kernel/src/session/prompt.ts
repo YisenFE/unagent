@@ -63,3 +63,16 @@ export const withHostApproval = (config: SessionConfig, host?: SessionHostOption
     },
   };
 };
+
+/** Workspace options a host asks for: directories the session may read outside its cwd. */
+export const workspaceOpenOptions = (host?: SessionHostOptions) =>
+  host?.allowedReadRoots !== undefined && host.allowedReadRoots.length > 0
+    ? { additionalReadRoots: [...host.allowedReadRoots] }
+    : undefined;
+
+/**
+ * Every tool a session runs without: from settings, from the host and from its
+ * launcher. Kept out of the config, which is logged: host options are ephemeral.
+ */
+export const disabledToolsFor = (config: SessionConfig, host?: SessionHostOptions, inherited: readonly string[] = []): string[] =>
+  [...new Set([...(config.disabledTools ?? []), ...(host?.disabledTools ?? []), ...inherited])];

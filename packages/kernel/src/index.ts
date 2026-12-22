@@ -16,7 +16,7 @@ export { DEFAULT_SESSION_CONFIG, Session, type SessionConfig } from './session/s
 export type { SessionState, SessionUpdate } from './session/session-update.ts';
 export type { SteerResult, SteerDisposition } from './session/steer-inbox.ts';
 export { ToolPipeline, type PipelineOptions } from './tools/pipeline.ts';
-export { createToolRegistry } from './tools/registry.ts';
+export { createToolRegistry, isToolName } from './tools/registry.ts';
 export { ALL_GRANTS, CommandBus, localPrincipal, type Grant, type Principal } from './bus/command-bus.ts';
 export { recoverLog, type RecoveryResult } from './session/recovery.ts';
 export { projectSnapshot } from './session/snapshot.ts';

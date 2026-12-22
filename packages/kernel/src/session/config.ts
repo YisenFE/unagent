@@ -41,6 +41,8 @@ export interface SessionConfig {
    * `presentation/changed` event overrides it on resume.
    */
   defaultPresentation?: 'native' | 'code' | 'auto';
+  /** Tools removed from the session's schemas and execution, from `[agent] disabled_tools`; subagents inherit it. */
+  disabledTools?: readonly string[];
   /** Session-scoped plugin settings slices keyed by plugin name. */
   pluginSettings?: Record<string, unknown>;
 }

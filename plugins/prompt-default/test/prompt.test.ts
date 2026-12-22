@@ -156,9 +156,12 @@ describe('tool-gated base guidance', () => {
     expect(buildBasePrompt(['ask_human', 'shell'])).toContain(askHumanHint);
   });
 
-  it('removes the ask_human hint when the tool is disabled', () => {
-    const prompt = buildBasePrompt(['shell', 'read_file']);
+  it('removes hints for tools that are disabled and keeps the rest', () => {
+    const prompt = buildBasePrompt(['shell', 'read_file', 'update_plan', 'agent_close']);
     expect(prompt).not.toContain('ask_human');
+    expect(prompt).not.toContain('agent_close');
     expect(prompt).toContain('Use update_plan only for genuinely multi-step work');
+    expect(buildBasePrompt(['shell'])).not.toContain('update_plan');
+    expect(buildBasePrompt(['shell'])).toContain('Before each batch of tool calls');
   });
 });

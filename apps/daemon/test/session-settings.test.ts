@@ -18,6 +18,15 @@ describe('sessionConfigFromSettings', () => {
     expect(Object.keys(absent).sort()).toEqual(['approvalBaseline', 'maxContextTokens', 'pluginSettings']);
   });
 
+  it('maps [agent] disabled_tools, omits it when unset and rejects anything but tool names', () => {
+    const settings = (value: string) => parse(`${MODEL}\n[agent]\ndisabled_tools = ${value}\n`);
+    expect(sessionConfigFromSettings(settings('["channel_open", "github.search", "channel_open"]')).disabledTools).toEqual(['channel_open', 'github.search']);
+    expect(sessionConfigFromSettings(parse(MODEL))).not.toHaveProperty('disabledTools');
+    for (const bad of ['"channel_open"', '[1]', '["channel_*"]']) {
+      expect(() => settings(bad)).toThrow(/agent.disabled_tools must be a list of exact tool names/);
+    }
+  });
+
   it('maps [agent] default_presentation to defaultPresentation and omits it when unset', () => {
     const code = sessionConfigFromSettings(parse(`${MODEL}\n[agent]\ndefault_presentation = "code"\n`));
     expect(code.defaultPresentation).toBe('code');
