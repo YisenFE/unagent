@@ -6,6 +6,11 @@ import {
   mapResponsesEvent,
 } from './responses-sse.ts';
 import { readSseData } from './sse.ts';
+import {
+  createResponsesReasoningCapabilities,
+  degradeResponsesReasoning,
+  type ResponsesReasoningCapabilities,
+} from './reasoning.ts';
 
 export interface OpenAiResponsesOptions extends ResponsesBodyOptions {
   baseUrl: string;
@@ -13,6 +18,10 @@ export interface OpenAiResponsesOptions extends ResponsesBodyOptions {
   headers: Record<string, string>;
   includeUsage: boolean;
   fetch?: typeof fetch;
+  /** Shared latch; the auto wrapper passes one instance so degradation persists across steps. */
+  capabilities?: ResponsesReasoningCapabilities;
+  /** Diagnostic sink for the adaptive-degradation warning (defaults to console.warn). */
+  warn?: (message: string) => void;
 }
 
 export class ResponsesHttpError extends Error {
@@ -30,25 +39,42 @@ const errorText = async (response: Response): Promise<string> => {
   return `model endpoint returned HTTP ${response.status}: ${body.slice(0, 500)}`;
 };
 
+const defaultWarn = (message: string): void => console.warn(message);
+
+type OpenAttempt =
+  | { ok: true; stream: ReadableStream<Uint8Array> }
+  | { ok: false; status: number; detail: string };
+
 export class OpenAiResponsesProvider implements ModelProvider {
   readonly id: string;
   readonly displayName: string;
   private readonly options: OpenAiResponsesOptions;
+  private readonly capabilities: ResponsesReasoningCapabilities;
+  private readonly warn: (message: string) => void;
 
   constructor(options: OpenAiResponsesOptions) {
     if (!options.baseUrl || options.baseUrl.trim() === '') throw new Error('model-openai-responses: baseUrl is required');
     if (!options.model || options.model.trim() === '') throw new Error('model-openai-responses: model is required');
     this.options = options;
+    this.capabilities = options.capabilities ?? createResponsesReasoningCapabilities();
+    this.warn = options.warn ?? defaultWarn;
     this.id = `openai-responses:${options.model}`;
     this.displayName = options.model;
   }
 
-  async *stream(request: ModelRequest, signal: AbortSignal): AsyncGenerator<ModelEvent> {
-    const body = buildResponsesBody(request, {
+  /** Snapshot the current capability latch into body options. */
+  private bodyOptions(): ResponsesBodyOptions {
+    return {
       model: this.options.model,
       reasoningEffort: this.options.reasoningEffort ?? null,
       reasoningSummary: this.options.reasoningSummary ?? null,
-    });
+      includeEncryptedContent: this.capabilities.includeEncryptedContent,
+      replayReasoningRaw: this.capabilities.replayReasoningItems,
+    };
+  }
+
+  private async openAttempt(request: ModelRequest, signal: AbortSignal): Promise<OpenAttempt> {
+    const body = buildResponsesBody(request, this.bodyOptions());
     const url = `${this.options.baseUrl.replace(/\/+$/, '')}/responses`;
     const headers: Record<string, string> = {
       'content-type': 'application/json',
@@ -63,12 +89,36 @@ export class OpenAiResponsesProvider implements ModelProvider {
       headers,
       body: JSON.stringify(body),
     });
-    if (!response.ok || response.body === null) throw new ResponsesHttpError(response.status, await errorText(response));
+    if (response.ok && response.body !== null) return { ok: true, stream: response.body };
+    return { ok: false, status: response.status, detail: await errorText(response) };
+  }
 
-    const state = createResponsesStreamState();
+  /**
+   * Open the SSE stream, adapting once to gateways that 400 on the encrypted
+   * reasoning include or on replayed reasoning items: drop both and retry once,
+   * latching the degraded mode so later steps do not repeat the 400.
+   */
+  private async openStream(request: ModelRequest, signal: AbortSignal): Promise<ReadableStream<Uint8Array>> {
+    let attempt = await this.openAttempt(request, signal);
+    if (!attempt.ok && attempt.status === 400 && !this.capabilities.degraded) {
+      this.warn(
+        `model-openai-responses: HTTP 400 from ${this.options.model}; `
+        + 'retrying once without reasoning.encrypted_content include and replayed reasoning items. '
+        + attempt.detail,
+      );
+      degradeResponsesReasoning(this.capabilities, attempt.detail);
+      attempt = await this.openAttempt(request, signal);
+    }
+    if (!attempt.ok) throw new ResponsesHttpError(attempt.status, attempt.detail);
+    return attempt.stream;
+  }
+
+  async *stream(request: ModelRequest, signal: AbortSignal): AsyncGenerator<ModelEvent> {
+    const responseBody = await this.openStream(request, signal);
+    const state = createResponsesStreamState({ model: this.options.model });
     const events = (events: ModelEvent[]): ModelEvent[] =>
       this.options.includeUsage ? events : events.filter((event) => event.type !== 'usage');
-    for await (const data of readSseData(response.body, signal)) {
+    for await (const data of readSseData(responseBody, signal)) {
       if (data.trim() === '[DONE]') break;
       let event: unknown;
       try {

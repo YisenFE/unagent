@@ -1,4 +1,5 @@
 import { toolArgumentsJson, type ChatMessage, type ModelRequest, type ToolContentBlock, type ToolSpec, type UserContentBlock } from '@unagent/contracts';
+import { ENCRYPTED_CONTENT_INCLUDE, readReasoningItems } from './reasoning.ts';
 
 interface ResponsesItem {
   type: string;
@@ -21,7 +22,12 @@ const toolOutput = (content: string | readonly ToolContentBlock[]): string => {
   return content.map((block) => (block.type === 'text' ? block.text : `[image ${block.mediaType}]`)).join('\n');
 };
 
-const convertMessage = (message: ChatMessage): ResponsesItem[] => {
+interface AssistantConversionOptions {
+  model: string;
+  replayReasoningRaw: boolean;
+}
+
+const convertMessage = (message: ChatMessage, options: AssistantConversionOptions): ResponsesItem[] => {
   if (message.role === 'user') {
     return [{ type: 'message', role: 'user', content: userContent(message.content) }];
   }
@@ -29,6 +35,12 @@ const convertMessage = (message: ChatMessage): ResponsesItem[] => {
     return [{ type: 'function_call_output', call_id: message.callId, output: toolOutput(message.content) }];
   }
   const items: ResponsesItem[] = [];
+  // Encrypted reasoning items must lead the assistant turn and precede the
+  // function_call items; the API validates the signed chain around tool calls.
+  // Gate by provider/model inside readReasoningItems; mismatched raw is dropped.
+  if (options.replayReasoningRaw) {
+    items.push(...readReasoningItems(message.raw, options.model) as ResponsesItem[]);
+  }
   if (message.content.trim() !== '') {
     items.push({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: message.content }] });
   }
@@ -45,6 +57,10 @@ export interface ResponsesBodyOptions {
   model: string;
   reasoningEffort?: string | null;
   reasoningSummary?: 'auto' | 'concise' | 'detailed' | null;
+  /** Send `include: ["reasoning.encrypted_content"]`; latched off after a 400. */
+  includeEncryptedContent?: boolean;
+  /** Echo stored reasoning raw items on later turns; latched off after a 400. */
+  replayReasoningRaw?: boolean;
 }
 
 /** Build a stateless Responses request. unAgent owns history, so store=false. */
@@ -58,8 +74,12 @@ export const buildResponsesBody = (request: ModelRequest, options: ResponsesBody
     model: options.model,
     stream: true,
     store: false,
-    input: request.messages.flatMap(convertMessage),
+    input: request.messages.flatMap((message) => convertMessage(message, {
+      model: options.model,
+      replayReasoningRaw: options.replayReasoningRaw !== false,
+    })),
   };
+  if (options.includeEncryptedContent !== false) body.include = [ENCRYPTED_CONTENT_INCLUDE];
   if (request.system.trim() !== '') body.instructions = request.system;
   if (request.tools.length > 0) {
     body.tools = convertTools(request.tools);
