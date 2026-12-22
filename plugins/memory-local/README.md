@@ -78,6 +78,7 @@ max_session_age_days = 30
 min_session_idle_hours = 6
 max_sessions_per_tick = 2
 redact_secrets = true
+min_confidence = 0.55
 
 [memory.consolidation]
 enabled = false
@@ -110,6 +111,19 @@ checks each switch independently. Manual `/memory extract` and
 - IDs are not filesystem paths. The store also realpath-jails all file access.
 - Secret redaction is best-effort and runs before model extraction and on
   generated proposal/summary text.
+- Background extraction uses a strict no-op/quality gate. Models may return
+  `decision: "discard"`; server-side evaluation also rejects empty or
+  low-confidence candidates below `extraction.min_confidence`. Discarded
+  background sessions do not write records; manual `/memory extract` still
+  writes a record for inspection, but Phase 2 only uses eligible records.
+- Extraction records carry `outcome`, `stability`, `confidence`, evidence, and
+  TTL metadata. `ephemeral`/`versioned` signals expire after short defaults
+  (14/90 days) and are excluded from later consolidation once expired; stable
+  preferences do not expire. Phase 2 treats version/SHA/line/path facts as
+  time-bound and must preserve verified/inferred/unverified status.
+- Home, filesystem root, and temp directories are broad scopes. They are not
+  treated as one project for always-on project summaries; memory saved from
+  those cwds defaults to user scope unless `scope = "project"` is explicit.
 - Background extraction has no live approval dialog, so its uncertain writes
   go through the proposal inbox.
 

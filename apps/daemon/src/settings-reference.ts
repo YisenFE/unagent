@@ -135,7 +135,7 @@ export const SETTINGS_REFERENCE_TEMPLATE = `# ==================================
 #   UNAGENT_MODEL_BASE_URL  - override base_url
 #   UNAGENT_MODEL           - override model id
 #   UNAGENT_API_KEY_ENV     - name of env var holding the key (replaces api_key)
-# Example: UNAGENT_MODEL=gpt-4o UNAGENT_API_KEY_ENV=OPENAI_API_KEY unagent
+#   UNAGENT_MODEL=gpt-4o UNAGENT_API_KEY_ENV=OPENAI_API_KEY unagent
 
 
 # =============================================================================
@@ -186,6 +186,7 @@ export const SETTINGS_REFERENCE_TEMPLATE = `# ==================================
 # mode = "auto"   # "auto" (error if no sandbox) | "off" (native shell)
 # network = false # outbound network for sandboxed commands
 # writable = []   # extra dirs writable besides cwd/tmp
+# [network] proxy_url = "http://127.0.0.1:1086"; no_proxy = ["localhost", "127.0.0.1", ".byted.org"]; env UNAGENT_PROXY/HTTPS_PROXY/HTTP_PROXY wins at startup.
 
 
 # =============================================================================
@@ -197,13 +198,11 @@ export const SETTINGS_REFERENCE_TEMPLATE = `# ==================================
 # # Maximum model requests (steps) per turn for every agent. Positive integer.
 # # Stops runaway loops; e.g. 200.
 # max_steps = 200
-# # Maximum run_script calls one code-mode script may make in a turn. Positive
-# # integer; e.g. 50.
+# # Maximum run_script calls one code-mode script may make in a turn; e.g. 50.
 # max_script_calls = 50
-# # After this many direct read-only tool calls in a turn, suggest using
-# # run_script for batching. Non-negative integer; 0 turns the hint off.
+# # After this many direct read-only calls in a turn, suggest run_script batching; 0 off.
 # script_hint_after = 3
-
+# default_presentation = "code"  # native (default) | code (global Code mode) | auto; /code overrides
 # [steer]
 # # Mid-turn steer (press Enter while the agent is working): the message is
 # # injected at the next safe step boundary inside the same turn. The envelope
@@ -246,7 +245,7 @@ export const SETTINGS_REFERENCE_TEMPLATE = `# ==================================
 # max_sessions_per_tick = 2
 # # Redact secrets (keys/tokens) before storing candidates.
 # redact_secrets = true
-#
+# min_confidence = 0.55 # 0..1; higher is stricter for background candidates
 # # Merging/compacting stored memory records on a cooldown.
 # [memory.consolidation]
 # enabled = false

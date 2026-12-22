@@ -24,6 +24,7 @@ export * from './job-store.ts';
 export * from './memory-local-store.ts';
 export * from './note-store.ts';
 export * from './project.ts';
+export * from './quality.ts';
 export * from './proposal-store.ts';
 export * from './record-store.ts';
 export * from './scheduler.ts';

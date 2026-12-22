@@ -229,7 +229,10 @@ export const memoryProfileConfig = (dataDir: string, settings: Settings) => {
     maxSessionsPerTick: settings.memory.extraction.maxSessionsPerTick,
     maxRecords: settings.memory.consolidation.maxRecords,
     cooldownMs: settings.memory.consolidation.cooldownMinutes * 60_000,
-    extraction: { enabled: settings.memory.extraction.enabled },
+    extraction: {
+      enabled: settings.memory.extraction.enabled,
+      minConfidence: settings.memory.extraction.minConfidence,
+    },
     consolidation: { enabled: settings.memory.consolidation.enabled },
     // Either background phase turns the scheduler on; its tick checks each phase switch too.
     scheduler: { enabled: settings.memory.extraction.enabled || settings.memory.consolidation.enabled },

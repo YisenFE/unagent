@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
+import { homedir, tmpdir } from 'node:os';
 import { realpath, stat } from 'node:fs/promises';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, parse, resolve } from 'node:path';
+import type { ProjectScopeKind } from './types.ts';
 
 export interface ProjectScope {
   cwd: string;
@@ -8,6 +10,8 @@ export interface ProjectScope {
   projectKey: string;
   projectName: string;
   isGit: boolean;
+  kind: ProjectScopeKind;
+  broad: boolean;
 }
 
 export const projectKeyForPath = (canonicalPath: string): string =>
@@ -30,25 +34,45 @@ export const findGitRoot = async (startCwd: string): Promise<string | null> => {
   return null;
 };
 
-export const deriveProject = async (cwd: string): Promise<ProjectScope> => {
-  let canonicalCwd: string;
+const canonicalOr = async (path: string): Promise<string> => {
   try {
-    canonicalCwd = await realpath(cwd);
+    return await realpath(path);
   } catch {
-    canonicalCwd = resolve(cwd);
+    return resolve(path);
   }
+};
+
+export const isBroadRoot = (root: string, home: string, temp: string): boolean => {
+  const normalizedRoot = resolve(root);
+  const broadRoots = new Set([
+    resolve('/'),
+    resolve(home),
+    resolve(temp),
+    resolve(parse(home).root),
+  ]);
+  return broadRoots.has(normalizedRoot);
+};
+
+export const deriveProject = async (cwd: string): Promise<ProjectScope> => {
+  const canonicalCwd = await canonicalOr(cwd);
   const gitRoot = await findGitRoot(canonicalCwd);
+  const home = await canonicalOr(homedir());
+  const temp = await canonicalOr(tmpdir());
   let root = gitRoot === null ? canonicalCwd : gitRoot;
   try {
     root = await realpath(root);
   } catch {
     // Keep the lexical root when a test or deleted cwd cannot be canonicalized.
   }
+  const broad = gitRoot === null && isBroadRoot(root, home, temp);
+  const kind: ProjectScopeKind = gitRoot !== null ? 'git' : broad ? 'broad' : 'directory';
   return {
     cwd: canonicalCwd,
     root,
     projectKey: projectKeyForPath(root),
     projectName: basename(root) || 'workspace',
     isGit: gitRoot !== null,
+    kind,
+    broad,
   };
 };

@@ -26,8 +26,8 @@
     "@unagent/plugin-model-codex-subscription": "workspace:*",
     "@unagent/plugin-model-openai-compat": "workspace:*",
     "@unagent/plugin-model-openai-responses": "workspace:*",
-    "@unagent/plugin-model-source-reasoning-efforts": "workspace:*",
     "@unagent/plugin-model-source-http": "workspace:*",
+    "@unagent/plugin-model-source-reasoning-efforts": "workspace:*",
     "@unagent/plugin-multiagent-default": "workspace:*",
     "@unagent/plugin-packages-local": "workspace:*",
     "@unagent/plugin-plugin-runner-node": "workspace:*",
@@ -42,7 +42,8 @@
     "@unagent/plugin-validator-ajv": "workspace:*",
     "@unagent/plugin-workspace-local": "workspace:*",
     "@unagent/protocol": "workspace:*",
-    "smol-toml": "1.9.0"
+    "smol-toml": "1.9.0",
+    "undici": "^6.29.2"
   },
   "devDependencies": {
     "@unagent/testkit": "workspace:*"

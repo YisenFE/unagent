@@ -65,6 +65,9 @@ describe('settings.toml', () => {
     expect(parse(`${MODEL}\n[agent]\nmax_script_calls = 40\n`).maxScriptCalls).toBe(40);
     expect(parse(`${MODEL}\n[agent]\nscript_hint_after = 0\n`).scriptHintAfter).toBe(0);
     expect(() => parse(`${MODEL}\n[agent]\nscript_hint_after = -1\n`)).toThrow(/agent.script_hint_after must be 0 or a positive integer/);
+    expect(parse(`${MODEL}\n[agent]\ndefault_presentation = "code"\n`).defaultPresentation).toBe('code');
+    expect(parse(`${MODEL}\n[agent]\ndefault_presentation = "auto"\n`).defaultPresentation).toBe('auto');
+    expect(() => parse(`${MODEL}\n[agent]\ndefault_presentation = "everything"\n`)).toThrow(/agent.default_presentation must be one of native, code, auto/);
     expect(() => parse(`${MODEL}[approval]\nmode = "everything"\n`)).toThrow(/approval.mode must be one of ask, read-only, allow-all/);
     expect(() => parse(`${MODEL}[approval]\ndeny_tools = "shell"\n`)).toThrow(/approval.deny_tools must be a list of tool names/);
     expect(() => parse('model = "flat"\n')).toThrow(/\[model\] must be a table/);
@@ -167,6 +170,7 @@ describe('[memory] settings', () => {
         minSessionIdleHours: 6,
         maxSessionsPerTick: 2,
         redactSecrets: true,
+        minConfidence: 0.55,
       },
       consolidation: {
         enabled: false,
@@ -192,6 +196,7 @@ max_session_age_days = 7
 min_session_idle_hours = 1.5
 max_sessions_per_tick = 4
 redact_secrets = false
+min_confidence = 0.42
 
 [memory.consolidation]
 enabled = true
@@ -210,6 +215,7 @@ summary_max_chars = 5000
         minSessionIdleHours: 1.5,
         maxSessionsPerTick: 4,
         redactSecrets: false,
+        minConfidence: 0.42,
       },
       consolidation: {
         enabled: true,
