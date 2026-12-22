@@ -1,12 +1,20 @@
 import { SESSION_FORMAT_VERSION, asInputId, asSessionId, isHarnessError, type LoadedLog, type SessionLogHandle } from '@unagent/contracts';
 import { MemorySessionStore, eventTypes } from '@unagent/testkit';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { EventLog, upgradeLog } from '../src/index.ts';
 
 const sessionId = asSessionId('s1');
 const header = { formatVersion: SESSION_FORMAT_VERSION, sessionId, createdAt: 0 };
 const input = (n: number) => ({ type: 'input/accepted', inputId: asInputId(`i${n}`), text: `hi ${n}`, source: 'test' }) as const;
 const step = (n: number) => ({ type: 'step/started', turnId: 't1', step: n }) as never;
+
+const deferred = <T>(): { promise: Promise<T>; resolve: (value: T) => void } => {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((resolvePromise) => {
+    resolve = resolvePromise;
+  });
+  return { promise, resolve };
+};
 
 describe('EventLog', () => {
   it('assigns monotonic seq and notifies subscribers in order', async () => {
@@ -37,6 +45,79 @@ describe('EventLog', () => {
     const log = new EventLog(sessionId, handle, []);
     await expect(log.append(input(1))).rejects.toThrow('log write failed');
     await expect(log.append(input(2))).rejects.toSatisfy((error) => isHarnessError(error, 'log_corrupt'));
+  });
+
+  it('keeps notifications in seq order while durable fsyncs are blocked', async () => {
+    const store = new MemorySessionStore();
+    const base = await store.create(header);
+    const firstFsync = deferred<void>();
+    const secondFsync = deferred<void>();
+    const firstAppendStarted = deferred<void>();
+    const secondAppendStarted = deferred<void>();
+    let durableBatch = 0;
+    const handle: SessionLogHandle = {
+      ...base,
+      async append(events, options) {
+        if (options.durable) {
+          durableBatch += 1;
+          if (durableBatch === 1) {
+            firstAppendStarted.resolve();
+            await firstFsync.promise;
+          } else if (durableBatch === 2) {
+            secondAppendStarted.resolve();
+            await secondFsync.promise;
+          }
+        }
+        await base.append(events, options);
+      },
+    };
+    const log = new EventLog(sessionId, handle, []);
+    const seen: number[] = [];
+    log.subscribe((event) => seen.push(event.seq));
+
+    const first = log.append(input(1));
+    await firstAppendStarted.promise;
+    const second = log.append(step(1));
+    const third = log.append(input(2));
+    await Promise.resolve();
+    expect(seen).toEqual([]);
+
+    firstFsync.resolve();
+    await vi.waitFor(() => expect(seen).toEqual([1, 2]));
+    await secondAppendStarted.promise;
+    // Seq 3 is in the blocked durable batch, so it cannot notify ahead of fsync.
+    expect(seen).toEqual([1, 2]);
+
+    secondFsync.resolve();
+    await Promise.all([first, second, third]);
+    await vi.waitFor(() => expect(seen).toEqual([1, 2, 3]));
+    expect(store.events(sessionId).map((event) => event.seq)).toEqual([1, 2, 3]);
+    await log.close();
+  });
+
+  it('withholds notifications after a durable batch fails and poisons the log', async () => {
+    const store = new MemorySessionStore();
+    const base = await store.create(header);
+    let appendCount = 0;
+    const handle: SessionLogHandle = {
+      ...base,
+      async append(events, options) {
+        appendCount += 1;
+        if (appendCount === 2 && options.durable) throw new Error('disk full');
+        await base.append(events, options);
+      },
+    };
+    const log = new EventLog(sessionId, handle, []);
+    const seen: number[] = [];
+    log.subscribe((event) => seen.push(event.seq));
+
+    await log.append(input(1));
+    await expect(log.append(input(2))).rejects.toThrow('log write failed');
+    await expect(log.append(step(2))).rejects.toThrow('log is not writable');
+    await expect(log.close()).rejects.toThrow('log write failed');
+
+    expect(seen).toEqual([1]);
+    expect(store.events(sessionId).map((event) => event.seq)).toEqual([1]);
   });
 
   it('rejects logs written by a newer format', () => {
