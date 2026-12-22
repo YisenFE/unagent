@@ -53,6 +53,15 @@ const start = async (answer: (index: number, request: MockRequest) => MockReply,
 
 const compat = { plugin: 'model-openai-compat' } as const;
 
+/**
+ * Waits until the finished turn is in the session log. Clients hear about an
+ * event before it is written, so a crash test must not rely on the notification.
+ */
+const turnOnDisk = async (home: string, sessionId: string): Promise<void> => {
+  const log = join(home, 'sessions', sessionId, 'events.jsonl');
+  await expect.poll(() => readFile(log, 'utf8'), { timeout: 10_000 }).toContain('"type":"turn/completed"');
+};
+
 const outcomeOf = (event: SessionEvent): unknown => (event.type === 'turn/completed' ? event.outcome : undefined);
 
 const texts = (request: MockRequest | undefined, role: string): string[] =>
@@ -105,7 +114,7 @@ describe('daemon end to end', () => {
     const run = await start((index) => ({ text: `answer ${index}` }), compat);
     const { sessionId } = await run.daemon.client.client.call('session.create', { cwd: run.sandbox.workspace });
     await run.daemon.client.client.call('turn.submit', { sessionId, text: 'remember the number 42' });
-    await run.daemon.client.waitFor('turn/completed');
+    await turnOnDisk(run.sandbox.home, sessionId);
     await run.daemon.kill('SIGKILL');
 
     daemon = await startDaemonProcess(run.sandbox);
