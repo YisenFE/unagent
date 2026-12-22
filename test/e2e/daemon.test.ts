@@ -83,32 +83,6 @@ describe('daemon end to end', () => {
     expect(client.events.find((event) => event.type === 'model/usage')).toMatchObject({ usage: { input: 100, output: 5, cached: 40 } });
   });
 
-  it('keeps the system prompt unchanged when the model saves a memory, and drops a forgotten one at once', async () => {
-    const memoryId = (request: MockRequest): string => /mem_[A-Za-z0-9_-]{6,}/.exec(JSON.stringify(request.messages[0]))?.[0] ?? 'none';
-    const answers: ((request: MockRequest) => MockReply)[] = [
-      () => ({ tool: 'memory_save', args: { text: 'deploys run on Fridays', scope: 'user' } }),
-      () => ({ text: 'saved' }),
-      (request) => ({ tool: 'memory_forget', args: { id: memoryId(request) } }),
-      () => ({ text: 'forgotten' }),
-    ];
-    const run = await start((index, request) => answers[index]?.(request) ?? { text: 'done' }, compat);
-    const { client } = run.daemon;
-    const ask = async (text: string): Promise<void> => {
-      const { sessionId } = await client.client.call('session.create', { cwd: run.sandbox.workspace });
-      const answered = run.model.requests.length + 2;
-      await client.client.call('turn.submit', { sessionId, text });
-      await expect.poll(() => run.model.requests.length, { timeout: 10_000 }).toBe(answered);
-    };
-    await ask('remember when we deploy');
-    await ask('forget when we deploy');
-
-    const [before, saved, next, forgotten] = run.model.requests.map((request) => JSON.stringify(request.messages[0]));
-    expect(before).toContain('<local-memory>');
-    expect(saved).toBe(before);
-    expect(next).toContain('deploys run on Fridays');
-    expect(forgotten).not.toContain('deploys run on Fridays');
-  });
-
   it('does not run a tool the user denies, and lets the model go on', async () => {
     const run = await start((index) => (index === 0
       ? { tool: 'shell', args: { command: 'echo leaked > denied.txt' } }
@@ -159,5 +133,31 @@ describe('daemon end to end', () => {
     await client.client.call('turn.submit', { sessionId, text: 'hi' });
     expect(outcomeOf(await client.waitFor('turn/completed'))).toEqual({ status: 'completed' });
     expect(run.model.requests.map((request) => request.path)).toEqual(['/v1/responses', '/v1/chat/completions']);
+  });
+
+  it('keeps the system prompt unchanged when the model saves a memory, and drops a forgotten one at once', async () => {
+    const memoryId = (request: MockRequest): string => /mem_[A-Za-z0-9_-]{6,}/.exec(JSON.stringify(request.messages[0]))?.[0] ?? 'none';
+    const answers: ((request: MockRequest) => MockReply)[] = [
+      () => ({ tool: 'memory_save', args: { text: 'deploys run on Fridays', scope: 'user' } }),
+      () => ({ text: 'saved' }),
+      (request) => ({ tool: 'memory_forget', args: { id: memoryId(request) } }),
+      () => ({ text: 'forgotten' }),
+    ];
+    const run = await start((index, request) => answers[index]?.(request) ?? { text: 'done' }, compat);
+    const { client } = run.daemon;
+    const ask = async (text: string): Promise<void> => {
+      const { sessionId } = await client.client.call('session.create', { cwd: run.sandbox.workspace });
+      const answered = run.model.requests.length + 2;
+      await client.client.call('turn.submit', { sessionId, text });
+      await expect.poll(() => run.model.requests.length, { timeout: 10_000 }).toBe(answered);
+    };
+    await ask('remember when we deploy');
+    await ask('forget when we deploy');
+
+    const [before, saved, next, forgotten] = run.model.requests.map((request) => JSON.stringify(request.messages[0]));
+    expect(before).toContain('<local-memory>');
+    expect(saved).toBe(before);
+    expect(next).toContain('deploys run on Fridays');
+    expect(forgotten).not.toContain('deploys run on Fridays');
   });
 });
