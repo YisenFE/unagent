@@ -92,7 +92,7 @@ model = "${id}"
       expect(next?.defaultModel).toBe(`codex/${id}`);
       expect(next?.directory.list().map((choice) => choice.name).sort()).toEqual(expected);
       expect((await next?.directory.open(`codex/${id}`))?.choice.info?.effortLevels).toEqual(['high']);
-      expect((await next?.directory.open(`relay/${id}`))?.provider.id).toBe(`openai-compat:${id}`);
+      expect((await next?.directory.open(`relay/${id}`))?.provider.id).toBe(`openai-auto:${id}`);
       const catalog = await createSessionCatalogResolver(file, discovery)({ scope });
       expect(catalog?.view.models.map((model) => model.name).sort()).toEqual(expected);
       expect(fetchMock.mock.calls.some(([url]) => String(url).includes('disabled.example'))).toBe(false);

@@ -5,6 +5,8 @@ export interface ProviderEntry {
   name: string;
   /** A built-in plugin that serves this endpoint's models, e.g. "model-openai-compat". */
   plugin: string;
+  /** Built-in discovery plugin; defaults to "model-source-http". */
+  source?: string;
   baseUrl: string;
   apiKey?: string;
   apiKeyEnv?: string;
@@ -23,9 +25,10 @@ export interface ProviderEntry {
   extra?: Record<string, unknown>;
 }
 
-const DEFAULT_PLUGIN = 'model-openai-compat';
+export const DEFAULT_MODEL_PLUGIN = 'model-openai-auto';
+const DEFAULT_PLUGIN = DEFAULT_MODEL_PLUGIN;
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
-const OWN_KEYS = new Set(['plugin', 'base_url', 'api_key', 'api_key_env', 'headers', 'allow', 'context_window', 'effort_levels', 'effort_levels_by_model', 'discover']);
+const OWN_KEYS = new Set(['plugin', 'source', 'base_url', 'api_key', 'api_key_env', 'headers', 'allow', 'context_window', 'effort_levels', 'effort_levels_by_model', 'discover']);
 const camel = (key: string): string => key.replace(/_([a-z])/g, (_match, letter: string) => letter.toUpperCase());
 
 const fail: (file: string, message: string) => never = (file, message) => {
@@ -74,6 +77,12 @@ const readKey = (file: string, entry: Record<string, unknown>, path: string): { 
   };
 };
 
+const readSource = (file: string, entry: Record<string, unknown>, path: string): string | undefined => {
+  if (entry.source === undefined) return undefined;
+  if (typeof entry.source !== 'string' || entry.source === '') fail(file, `${path}.source must name a built-in model source plugin`);
+  return entry.source;
+};
+
 const readAllow = (file: string, entry: Record<string, unknown>, path: string): string[] | undefined => {
   const allow = entry.allow;
   if (allow === undefined) return undefined;
@@ -116,12 +125,14 @@ const readProvider = (file: string, name: string, raw: unknown, builtins: Record
   for (const [key, value] of Object.entries(entry)) if (!OWN_KEYS.has(key)) extra[camel(key)] = value;
   const headers = readStringTable(file, entry.headers, `${path}.headers`);
   const window = readWindow(file, entry, path);
+  const source = readSource(file, entry, path);
   const allow = readAllow(file, entry, path);
   const effortLevels = readStringList(file, entry.effort_levels, path, 'effort_levels');
   const effortLevelsByModel = readLevelsByModel(file, entry.effort_levels_by_model, path);
   return {
     name,
     plugin: readPluginName(file, entry, path, builtins),
+    ...(source === undefined ? {} : { source }),
     baseUrl: readBaseUrl(file, entry, path),
     ...readKey(file, entry, path),
     ...(headers === undefined ? {} : { headers }),

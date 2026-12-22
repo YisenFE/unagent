@@ -140,9 +140,15 @@ importers:
       '@unagent/plugin-model-openai-compat':
         specifier: workspace:*
         version: link:../../plugins/model-openai-compat
+      '@unagent/plugin-model-openai-responses':
+        specifier: workspace:*
+        version: link:../../plugins/model-openai-responses
       '@unagent/plugin-model-source-http':
         specifier: workspace:*
         version: link:../../plugins/model-source-http
+      '@unagent/plugin-model-source-reasoning-efforts':
+        specifier: workspace:*
+        version: link:../../plugins/model-source-reasoning-efforts
       '@unagent/plugin-multiagent-default':
         specifier: workspace:*
         version: link:../../plugins/multiagent-default
@@ -410,7 +416,19 @@ importers:
         specifier: workspace:*
         version: link:../../packages/testkit
 
+  plugins/model-openai-responses:
+    dependencies:
+      '@unagent/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+
   plugins/model-source-http:
+    dependencies:
+      '@unagent/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+
+  plugins/model-source-reasoning-efforts:
     dependencies:
       '@unagent/contracts':
         specifier: workspace:*

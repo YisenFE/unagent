@@ -36,7 +36,7 @@ export const SETTINGS_REFERENCE_TEMPLATE = `# ==================================
 # -----------------------------------------------------------------------------
 # [models.deepseek]
 # # Built-in model plugin:
-# #   "model-openai-compat" (default) - any OpenAI-compatible /chat/completions API
+# #   "model-openai-auto" (default) - try /responses, fall back to /chat/completions; explicit compat/responses force one protocol
 # #   "model-anthropic"              - the Anthropic Messages API
 # plugin = "model-openai-compat"
 #
@@ -94,7 +94,7 @@ export const SETTINGS_REFERENCE_TEMPLATE = `# ==================================
 # base_url = "https://api.deepseek.com"
 # api_key_env = "DEEPSEEK_API_KEY"
 # # Fetch the model list from GET /models at startup and on /model refresh.
-# discover = true
+# discover = true  # optional source = "model-source-http" (default) or "model-source-reasoning-efforts"
 # # Only model ids matching these globs are offered (omit to offer all).
 # allow = ["deepseek-chat", "deepseek-reasoner"]
 # context_window = 1000000
