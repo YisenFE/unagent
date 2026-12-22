@@ -81,6 +81,32 @@ describe('git ignore exception patterns', () => {
     ]);
   });
 
+  it('keeps skipping ignored folders that a wildcard below a named folder merely covers', async () => {
+    const root = await makeRepo({
+      '.gitignore': 'dist/\n*.log\n',
+      'packages/web/src/a.js': 'a',
+      'packages/web/dist/b.js': 'b',
+      'packages/web/debug.log': 'log',
+    });
+
+    for (const pattern of ['packages/**/*.js', 'packages/**', 'packages/web/**', '{packages,apps}/**/*', 'packages/*/*/*.js']) {
+      const found = await walkWithGitIgnore(root, pattern);
+      expect(found, pattern).toContain('packages/web/src/a.js');
+      expect(found, pattern).not.toContain('packages/web/dist/b.js');
+    }
+    await expect(walkWithGitIgnore(root, 'packages/**/dist/*.js')).resolves.toEqual(['packages/web/dist/b.js']);
+    await expect(walkWithGitIgnore(root, 'packages/web/*.log')).resolves.toEqual(['packages/web/debug.log']);
+  });
+
+  it('reaches a named folder below folders that hold nothing but ignored files', async () => {
+    const root = await makeRepo({ '.gitignore': 'dist/\n', 'apps/web/dist/a.js': 'a', 'src/b.js': 'b' });
+
+    await expect(walkWithGitIgnore(root, 'apps/**')).resolves.not.toContain('apps/web/dist/a.js');
+    for (const pattern of ['**/dist/**', 'apps/*/dist/*.js', 'apps/web/dist/a.js']) {
+      await expect(walkWithGitIgnore(root, pattern), pattern).resolves.toContain('apps/web/dist/a.js');
+    }
+  });
+
   it('keeps tracked files inside an ignored directory by default', async () => {
     const root = await makeRepo({
       '.gitignore': 'dist/\n',
