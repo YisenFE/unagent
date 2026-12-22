@@ -9,7 +9,7 @@
 // package's dependencies; only @unagent/* workspace sources are bundled.
 
 import { build } from 'esbuild';
-import { chmodSync, copyFileSync, existsSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, rmSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,6 +19,10 @@ const cliRoot = resolve(here, '..');
 const repoRoot = resolve(cliRoot, '../..');
 const dist = join(cliRoot, 'dist');
 await mkdir(dist, { recursive: true });
+// install.json is created by the installed package's postinstall hook. Never
+// ship a manifest recorded on the maintainer/build machine.
+rmSync(join(dist, 'install.json'), { force: true });
+rmSync(join(dist, 'postinstall.mjs'), { force: true });
 
 // Externalize every bare third-party specifier (including subpaths) while
 // bundling the @unagent/* workspace sources and relative imports.
@@ -63,6 +67,34 @@ await build({
   legalComments: 'none',
 });
 
+
+console.log('[cli] bundling app proxy -> dist/app-proxy.mjs');
+await build({
+  entryPoints: [join(cliRoot, 'src/app-proxy.ts')],
+  outfile: join(dist, 'app-proxy.mjs'),
+  bundle: true,
+  format: 'esm',
+  platform: 'node',
+  target: 'node20',
+  plugins: [externalThirdParty],
+  logLevel: 'info',
+  legalComments: 'none',
+});
+chmodSync(join(dist, 'app-proxy.mjs'), 0o755);
+
+console.log('[cli] bundling upgrade supervisor -> dist/upgrade-supervisor.mjs');
+await build({
+  entryPoints: [join(cliRoot, 'src/upgrade-supervisor.ts')],
+  outfile: join(dist, 'upgrade-supervisor.mjs'),
+  bundle: true,
+  format: 'esm',
+  platform: 'node',
+  target: 'node20',
+  plugins: [externalThirdParty],
+  logLevel: 'info',
+  legalComments: 'none',
+});
+chmodSync(join(dist, 'upgrade-supervisor.mjs'), 0o755);
 console.log('[cli] bundling launcher -> dist/unagent.mjs');
 await build({
   entryPoints: [join(cliRoot, 'bin/unagent.ts')],
