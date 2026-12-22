@@ -1,5 +1,5 @@
-import { readdir, readFile, stat } from 'node:fs/promises';
-import { basename, dirname, join, resolve } from 'node:path';
+import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { CommandDefinition, CommandRegistry } from '@unagent/contracts';
 import { parseFrontmatter } from './frontmatter.ts';
 import { slug, type Skill } from './scan.ts';
@@ -18,6 +18,51 @@ const isDir = async (path: string): Promise<boolean> =>
   stat(path).then((entry) => entry.isDirectory(), () => false);
 
 const exists = async (path: string): Promise<boolean> => stat(path).then(() => true, () => false);
+
+/** True when `target` is `root` itself or a path below it (both absolute). */
+const isInside = (root: string, target: string): boolean => {
+  const rel = relative(root, target);
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+};
+
+/**
+ * Validate a project convention directory (`base` + `entry`) against the
+ * project boundary. Every path component from `base` down to the convention
+ * root is `lstat`'d so symlinks are detected without following them; each
+ * symlink's resolved target must stay inside the realpath'd base, and the
+ * convention root itself is realpath-checked as the final containment gate.
+ *
+ * Returns the lexical convention directory when it is safe to scan, or
+ * `null` when it is missing, a broken link, or resolves outside the project.
+ * Fail-closed: any resolution error skips the convention.
+ */
+export const containedConventionDir = async (base: string, entry: string): Promise<string | null> => {
+  const baseAbs = resolve(base);
+  const dir = resolve(baseAbs, entry);
+  const realBase = await realpath(baseAbs).catch(() => null);
+  if (realBase === null) return null;
+  // Reject lexical escapes (e.g. an `entry` containing `..`).
+  const rel = relative(baseAbs, dir);
+  if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return null;
+  const parts = rel === '' ? [] : rel.split(sep);
+  const prefixes: string[] = [baseAbs];
+  let prefix = baseAbs;
+  for (const part of parts) {
+    prefix = join(prefix, part);
+    prefixes.push(prefix);
+  }
+  for (const candidate of prefixes) {
+    const info = await lstat(candidate).catch(() => null);
+    if (info === null) return null;
+    if (!info.isSymbolicLink()) continue;
+    const target = await realpath(candidate).catch(() => null);
+    // A broken symlink, or a root/parent link pointing outside the project.
+    if (target === null || !isInside(realBase, target)) return null;
+  }
+  const realDir = await realpath(dir).catch(() => null);
+  if (realDir === null || !isInside(realBase, realDir)) return null;
+  return dir;
+};
 
 /** Walk up to the nearest Git root (a .git file or directory); fall back to start. */
 export const findGitRoot = async (start: string): Promise<string> => {
@@ -63,6 +108,13 @@ export interface SkillScanOptions {
    * in a project the repository's author controls where a link points.
    */
   followLinks?: boolean;
+  /**
+   * Enforce the project boundary: the convention root and every parent
+   * component between `base` and it must not resolve outside `base`.
+   * Project scans enable this; user-global scans keep following the
+   * owner-provided links without a boundary.
+   */
+  confineRoot?: boolean;
 }
 
 /** Scan one convention directory: a direct SKILL.md or one folder per skill. Symlinked folders are skipped unless `followLinks` is set. */
@@ -72,7 +124,16 @@ export const scanSkillConvention = async (
   prefix: string,
   options: SkillScanOptions = {},
 ): Promise<Skill[]> => {
-  const dir = resolve(base, entry);
+  let dir = resolve(base, entry);
+  // Project-style scans (child links skipped) get the root/parent boundary by
+  // default; user-global scans opt into following owner-provided links and opt
+  // out of the boundary. `confineRoot` overrides either default.
+  const confineRoot = options.confineRoot ?? options.followLinks !== true;
+  if (confineRoot) {
+    const contained = await containedConventionDir(base, entry);
+    if (contained === null) return [];
+    dir = contained;
+  }
   if (!(await isDir(dir))) return [];
   const out: Skill[] = [];
   const direct = await readScopedSkill(dir, prefix);
@@ -103,7 +164,7 @@ export const discoverProjectSkills = async (cwd: string): Promise<Skill[]> => {
   const skills: Skill[] = [];
   for (const base of bases) {
     for (const entry of PROJECT_SKILL_DIRS) {
-      const found = await scanSkillConvention(base, entry, 'project');
+      const found = await scanSkillConvention(base, entry, 'project', { confineRoot: true });
       for (const skill of found) {
         if (byDir.has(skill.dir) || byId.has(skill.id)) continue;
         byDir.add(skill.dir);
