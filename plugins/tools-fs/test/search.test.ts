@@ -153,3 +153,35 @@ describe('glob and grep in a git repository', () => {
     expect(await run(globTool, root, { pattern: '**/*.js' })).toEqual(['dist/bundle.js', 'packages/web/dist/b.js']);
   });
 });
+
+describe('grep over many files', () => {
+  it('reads several files at once and still reports matches in file order, up to the limit', async () => {
+    const files = Array.from({ length: 30 }, (_, n) => `f${String(n).padStart(2, '0')}.txt`);
+    let open = 0;
+    let mostOpen = 0;
+    const read: string[] = [];
+    const fs = {
+      glob: async () => files,
+      readText: async (path: string) => {
+        read.push(path);
+        open += 1;
+        mostOpen = Math.max(mostOpen, open);
+        // Later files answer first.
+        await new Promise((resolve) => setTimeout(resolve, 10 - (files.indexOf(path) % 10)));
+        open -= 1;
+        if (path === 'f01.txt') throw new Error('unreadable');
+        return 'needle\n'.repeat(20);
+      },
+    };
+    const result = await grepTool.execute({ pattern: 'needle' }, { fs, signal: new AbortController().signal } as unknown as ExecContext);
+    if (result.status !== 'ok') throw new Error(result.message);
+
+    const lines = String(result.output).split('\n');
+    expect(lines).toHaveLength(200);
+    // 20 matches in each file, the unreadable one skipped.
+    expect([...new Set(lines.map((line) => line.split(':')[0]))]).toEqual(files.filter((file) => file !== 'f01.txt').slice(0, 10));
+    expect(mostOpen).toBeGreaterThan(1);
+    expect(mostOpen).toBeLessThanOrEqual(8);
+    expect(read.length).toBeLessThan(files.length);
+  });
+});

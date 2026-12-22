@@ -210,6 +210,8 @@ export const listDirTool: ToolDefinition = {
 const MAX_GLOB_RESULTS = 500;
 const MAX_GREP_MATCHES = 200;
 const MAX_GREP_LINE = 400;
+/** Files read at the same time; a batch is scanned in order, so results do not depend on which read ends first. */
+const GREP_READS = 8;
 /** Characters kept before the match when a long line is shortened. */
 const GREP_LEAD = 100;
 
@@ -233,6 +235,15 @@ export const globTool: ToolDefinition = {
   }),
 };
 
+/** Appends the matching lines of one file, up to the limit for the whole search. */
+const collectMatches = (file: string, text: string, regex: RegExp, matches: string[]): void => {
+  for (const [index, line] of text.split('\n').entries()) {
+    if (matches.length >= MAX_GREP_MATCHES) return;
+    const at = line.search(regex);
+    if (at >= 0) matches.push(`${file}:${index + 1}: ${grepExcerpt(line, at)}`);
+  }
+};
+
 export const grepTool: ToolDefinition = {
   name: 'grep',
   description: 'Search file contents with a JavaScript regular expression. Returns "path:line: text" lines. Skips files git ignores unless `glob` names their path.',
@@ -246,14 +257,14 @@ export const grepTool: ToolDefinition = {
   execute: guarded(async (input, ctx) => {
     const regex = new RegExp(field<string>(input, 'pattern'));
     const matches: string[] = [];
-    for (const file of await ctx.fs.glob(field<string | undefined>(input, 'glob') ?? '**/*')) {
+    const files = await ctx.fs.glob(field<string | undefined>(input, 'glob') ?? '**/*');
+    for (let start = 0; start < files.length; start += GREP_READS) {
       if (ctx.signal.aborted || matches.length >= MAX_GREP_MATCHES) break;
-      const text = await ctx.fs.readText(file).catch(() => null);
-      if (text === null || text.includes('\u0000')) continue;
-      text.split('\n').forEach((line, index) => {
-        if (matches.length >= MAX_GREP_MATCHES) return;
-        const at = line.search(regex);
-        if (at >= 0) matches.push(`${file}:${index + 1}: ${grepExcerpt(line, at)}`);
+      const batch = files.slice(start, start + GREP_READS);
+      const texts = await Promise.all(batch.map((file) => ctx.fs.readText(file).catch(() => null)));
+      batch.forEach((file, index) => {
+        const text = texts[index] ?? null;
+        if (text !== null && !text.includes('\u0000')) collectMatches(file, text, regex, matches);
       });
     }
     return ok(matches.length === 0 ? 'no matches' : matches.join('\n'));
